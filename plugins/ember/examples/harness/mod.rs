@@ -37,6 +37,7 @@ fn built(kind: Kind) -> PathBuf {
             std::fs::write(dir.join("plugin.json"), manifest).expect("write the manifest");
         }
         Kind::Native => {
+            stage_helper();
             let library = format!("{}ember{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
             std::fs::copy(root.join("target/release").join(&library), dir.join(&library)).expect("copy the library");
             let entry = format!(r#""entry": {{ "native": {{ "{}": "{library}" }} }}"#, craft_plugin::native_target());
@@ -44,6 +45,19 @@ fn built(kind: Kind) -> PathBuf {
         }
     }
     dir
+}
+
+fn stage_helper() {
+    let running = std::env::current_exe().expect("the running program has a path");
+    let beside = running.with_file_name("craft-plugin-helper");
+    let built = running.parent().expect("the running program is in a folder").with_file_name("examples").join("craft-plugin-helper");
+    assert!(built.is_file(), "{} is missing: build it with `cargo build --example craft-plugin-helper`", built.display());
+    if built == beside {
+        return;
+    }
+    let staged = beside.with_extension(std::process::id().to_string());
+    std::fs::copy(&built, &staged).expect("copy the helper");
+    std::fs::rename(&staged, &beside).expect("stage the helper beside the running program");
 }
 
 pub fn camera(size: [f64; 2], turn: f64, zoom: f64) -> Scene {

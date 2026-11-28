@@ -9,10 +9,10 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-craft-plugin = { git = "https://github.com/arnav-hiwarkar/craft-libs-plugin-beta", rev = "9b93c995d795d4766d36c04022385ea8293cfca7" }
+craft-plugin = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "8420bd85060d5149c5706c2ddc694860d6f226f6" }
 
 [dev-dependencies]
-craft-plugin-host = { git = "https://github.com/arnav-hiwarkar/craft-libs-plugin-beta", rev = "9b93c995d795d4766d36c04022385ea8293cfca7", features = ["testing"] }
+craft-plugin-host = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "8420bd85060d5149c5706c2ddc694860d6f226f6", features = ["testing"] }
 
 [profile.release]
 opt-level = 3

@@ -6,9 +6,11 @@ pub struct Pin {
 }
 
 fn add_null(name: &str, at: [f64; 2]) -> Result<()> {
-    let added = host::command("layer.newNull", json!({ "name": name }))?;
-    let layer = added["layer"].as_u64().ok_or("layer.newNull did not return the new layer")?;
-    host::command("prop.set", json!({ "layer": layer, "path": "transform/position", "value": [at[0], at[1], 0.0] }))?;
+    let steps = json!([
+        { "command": "layer.newNull", "params": { "name": name } },
+        { "command": "prop.set", "params": { "layer": "$1.layer", "path": "transform/position", "value": [at[0], at[1], 0.0] } },
+    ]);
+    host::command("engine.batch", json!({ "label": "Add Pin", "steps": steps }))?;
     Ok(())
 }
 

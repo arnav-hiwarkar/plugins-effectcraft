@@ -5,8 +5,9 @@ version = 4
 [[package]]
 name = "craft-plugin"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/craft-libs-plugin-beta?rev=9b93c995d795d4766d36c04022385ea8293cfca7#9b93c995d795d4766d36c04022385ea8293cfca7"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6#8420bd85060d5149c5706c2ddc694860d6f226f6"
 dependencies = [
+ "semver",
  "serde",
  "serde_json",
 ]
@@ -49,6 +50,12 @@ checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
 ]
+
+[[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"

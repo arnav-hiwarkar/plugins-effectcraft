@@ -219,10 +219,10 @@ impl Effect for Posterize {
     }
 
     fn pass(&self, _cx: &Cx, pass: &Pass, out: &mut Frame) -> Result<()> {
-        let levels = pass.f[0];
+        let (levels, left) = (pass.f[0], out.origin[0]);
         for (y, row) in out.rows_mut() {
             for (x, pixel) in row.iter_mut().enumerate() {
-                let c = pass.src.at(x as isize, y as isize);
+                let c = pass.src.at((left + x) as isize, y as isize);
                 *pixel = [(c[0] * levels + 0.5).floor() / levels, (c[1] * levels + 0.5).floor() / levels, (c[2] * levels + 0.5).floor() / levels, c[3]];
             }
         }
@@ -496,7 +496,8 @@ impl Panel for Follow {
 
 Work longer than a panel call is a task. It runs on its own instance, reports progress (an error after the
 user cancels, so `?` ends it) and returns JSON. The panel starts it, polls it on a timer and shows an
-error when the start or a poll fails. Reading frames needs `document.read`.
+error when the start or a poll fails. The task asks `comp.info` for the frame rate, so each sample is one
+frame of the comp. Reading frames needs `document.read`.
 
 `plugins/cookbook/src/measure.rs`:
 
@@ -505,10 +506,11 @@ use craft_plugin::prelude::*;
 
 pub fn measure(task: &Task) -> Result<serde_json::Value> {
     let frames = task.args()["frames"].as_u64().unwrap_or(10).max(1);
+    let fps = host::command("comp.info", json!({}))?["frameRate"].as_f64().filter(|fps| *fps > 0.0).ok_or("the composition has no frame rate")?;
     let mut total = 0.0;
     for n in 0..frames {
         task.progress(n as f64 / frames as f64, &format!("Frame {} of {frames}", n + 1))?;
-        let image = host::frame(FrameRequest { time: n as f64 / 10.0, scale: 0.25, ..Default::default() })?;
+        let image = host::frame(FrameRequest { time: n as f64 / fps, scale: 0.25, ..Default::default() })?;
         let sum: f32 = image.pixels().iter().map(|p| (p[0] + p[1] + p[2]) / 3.0).sum();
         total += f64::from(sum) / image.pixels().len() as f64;
     }
@@ -627,8 +629,8 @@ fn a_panic_reaches_the_test_and_the_log_with_its_file_and_line() {
 
 A tool has a toolbar button. While it is picked the plugin gets the pointer on the Composition viewer and
 draws its own overlay; `event.comp` is the pointer in comp pixels at any zoom, which is also the position
-of a layer in the comp. The tool records a pin only after the app made the null, so a failed click leaves
-nothing behind.
+of a layer in the comp. The null and its position go in one `engine.batch`, so one undo removes the pin. The
+tool records a pin only after the app made the null, so a failed click leaves nothing behind.
 
 `plugins/cookbook/src/pin.rs`:
 
@@ -641,9 +643,11 @@ pub struct Pin {
 }
 
 fn add_null(name: &str, at: [f64; 2]) -> Result<()> {
-    let added = host::command("layer.newNull", json!({ "name": name }))?;
-    let layer = added["layer"].as_u64().ok_or("layer.newNull did not return the new layer")?;
-    host::command("prop.set", json!({ "layer": layer, "path": "transform/position", "value": [at[0], at[1], 0.0] }))?;
+    let steps = json!([
+        { "command": "layer.newNull", "params": { "name": name } },
+        { "command": "prop.set", "params": { "layer": "$1.layer", "path": "transform/position", "value": [at[0], at[1], 0.0] } },
+    ]);
+    host::command("engine.batch", json!({ "label": "Add Pin", "steps": steps }))?;
     Ok(())
 }
 
@@ -662,16 +666,18 @@ impl Tool for Pin {
 }
 ```
 
-`plugins/cookbook/src/tests.rs#the_pin_tool_adds_a_null_where_it_is_clicked_and_rings_the_pointer`:
+`plugins/cookbook/src/tests.rs#the_pin_tool_adds_a_null_where_it_is_clicked_in_one_undo_step_and_rings_the_pointer`:
 
-```rust plugins/cookbook/src/tests.rs#the_pin_tool_adds_a_null_where_it_is_clicked_and_rings_the_pointer
+```rust plugins/cookbook/src/tests.rs#the_pin_tool_adds_a_null_where_it_is_clicked_in_one_undo_step_and_rings_the_pointer
 #[test]
-fn the_pin_tool_adds_a_null_where_it_is_clicked_and_rings_the_pointer() {
+fn the_pin_tool_adds_a_null_where_it_is_clicked_in_one_undo_step_and_rings_the_pointer() {
     let plugin = TestPlugin::of(crate::plugin);
-    plugin.answer("layer.newNull", json!({ "layer": 3 }));
     let overlay = plugin.tool("pin", pointer(ToolEventKind::Down, [10.0, 20.0])).unwrap();
-    let position = json!({ "layer": 3, "path": "transform/position", "value": [10.0, 20.0, 0.0] });
-    assert_eq!(plugin.commands(), [("layer.newNull".to_string(), json!({ "name": "Pin 1" })), ("prop.set".to_string(), position)]);
+    let steps = json!([
+        { "command": "layer.newNull", "params": { "name": "Pin 1" } },
+        { "command": "prop.set", "params": { "layer": "$1.layer", "path": "transform/position", "value": [10.0, 20.0, 0.0] } },
+    ]);
+    assert_eq!(plugin.commands(), [("engine.batch".to_string(), json!({ "label": "Add Pin", "steps": steps }))]);
     let Shape::Circle { center, radius, .. } = &overlay.marks[1].shape else { panic!("{:?}", overlay.marks) };
     assert_eq!((*center, *radius), ([10.0, 20.0], 8.0));
 }

@@ -136,10 +136,8 @@ pub fn plan(curve: Curve, segments: &[Segment]) -> Vec<Value> {
 
 fn summary(gathered: &Gathered) -> String {
     let segments = &gathered.segments;
-    let mut keys: Vec<(u64, u64, u64)> = segments
-        .iter()
-        .flat_map(|s| [s.pair.start, s.pair.end].map(|k| (s.pair.property.layer, s.pair.property.prop, k.time.to_bits())))
-        .collect();
+    let mut keys: Vec<(u64, u64, u64)> =
+        segments.iter().flat_map(|s| [s.pair.start, s.pair.end].map(|k| (s.pair.property.layer, s.pair.property.prop, k.time.to_bits()))).collect();
     keys.sort_unstable();
     keys.dedup();
     let mut properties: Vec<(u64, u64)> = keys.iter().map(|(layer, prop, _)| (*layer, *prop)).collect();
@@ -184,5 +182,12 @@ pub fn read(host: &dyn Host) -> Result<(Curve, String), String> {
         }
     }
     let any_pairs_possible = properties.iter().any(|p| p.keys.len() >= 2);
-    Err(if any_pairs_possible { NO_NEIGHBOURS } else if properties.is_empty() { NOTHING_SELECTED } else { ONLY_SINGLE_KEYS }.into())
+    Err(if any_pairs_possible {
+        NO_NEIGHBOURS
+    } else if properties.is_empty() {
+        NOTHING_SELECTED
+    } else {
+        ONLY_SINGLE_KEYS
+    }
+    .into())
 }

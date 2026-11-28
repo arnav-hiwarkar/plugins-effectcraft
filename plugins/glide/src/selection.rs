@@ -105,13 +105,7 @@ pub fn parse(info: &Value) -> Result<Vec<PropertyKeys>, String> {
         };
         match properties.iter_mut().find(|p| p.layer == key.layer && p.prop == key.prop) {
             Some(property) => property.keys.push(selected),
-            None => properties.push(PropertyKeys {
-                layer: key.layer,
-                prop: key.prop,
-                name: key.name,
-                spatial: key.spatial.is_some(),
-                keys: vec![selected],
-            }),
+            None => properties.push(PropertyKeys { layer: key.layer, prop: key.prop, name: key.name, spatial: key.spatial.is_some(), keys: vec![selected] }),
         }
     }
     for property in &mut properties {
@@ -134,9 +128,7 @@ impl Pair<'_> {
 
     pub fn component_deltas(&self) -> Option<Vec<f64>> {
         match (&self.start.value, &self.end.value) {
-            (KeyValue::Components(a), KeyValue::Components(b)) if a.len() == b.len() => {
-                Some(a.iter().zip(b).map(|(a, b)| b - a).collect())
-            }
+            (KeyValue::Components(a), KeyValue::Components(b)) if a.len() == b.len() => Some(a.iter().zip(b).map(|(a, b)| b - a).collect()),
             _ => None,
         }
     }

@@ -154,6 +154,7 @@ fn follow_shows_the_selection_and_the_time() {
 #[test]
 fn the_measure_task_reports_the_average_brightness() {
     let plugin = TestPlugin::of(crate::plugin);
+    plugin.answer("comp.info", json!({ "frameRate": 24.0 }));
     let brightness = plugin.task("measure", json!({ "frames": 2 })).unwrap()["brightness"].as_f64().unwrap();
     assert!((0.3..0.6).contains(&brightness), "{brightness}");
     let mut meter = plugin.panel("meter").unwrap();
@@ -163,12 +164,42 @@ fn the_measure_task_reports_the_average_brightness() {
 }
 
 #[test]
-fn the_pin_tool_adds_a_null_where_it_is_clicked_and_rings_the_pointer() {
+fn the_measure_task_samples_one_frame_per_frame_of_the_comp() {
     let plugin = TestPlugin::of(crate::plugin);
-    plugin.answer("layer.newNull", json!({ "layer": 3 }));
+    assert_eq!(plugin.task("measure", json!({ "frames": 3 })).unwrap_err(), "the composition has no frame rate");
+    plugin.answer("comp.info", json!({ "frameRate": 25.0 }));
+    let times = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let asked = times.clone();
+    plugin.frames(move |request| {
+        asked.lock().unwrap().push(request.time);
+        Ok(Pattern::Photo.picture(80, 45))
+    });
+    plugin.task("measure", json!({ "frames": 3 })).unwrap();
+    let times = times.lock().unwrap();
+    assert_eq!(times.len(), 3);
+    assert!(times.windows(2).all(|pair| (pair[1] - pair[0] - 1.0 / 25.0).abs() < 1e-9), "{times:?}");
+}
+
+#[test]
+fn posterize_reads_the_source_at_the_column_its_output_starts_at() {
+    let source: Vec<craft_plugin::Pixel> = (0..4).map(|x| [x as f32 / 4.0, 0.0, 1.0, 1.0]).collect();
+    let src = Rows { width: 4, height: 1, first_row: 0, pixels: &source };
+    let pass = Pass { kernel: "posterize", f: &[4.0], u: &[], src, aux: None, out_size: [4, 1] };
+    let mut right_half = [[0.0; 4]; 2];
+    let mut out = Frame::new(2, 1, [2, 0], &mut right_half, Rows { width: 2, height: 0, first_row: 0, pixels: &[] });
+    crate::kernel::Posterize.pass(&Cx::new(Default::default()), &pass, &mut out).unwrap();
+    assert_eq!(right_half, source[2..]);
+}
+
+#[test]
+fn the_pin_tool_adds_a_null_where_it_is_clicked_in_one_undo_step_and_rings_the_pointer() {
+    let plugin = TestPlugin::of(crate::plugin);
     let overlay = plugin.tool("pin", pointer(ToolEventKind::Down, [10.0, 20.0])).unwrap();
-    let position = json!({ "layer": 3, "path": "transform/position", "value": [10.0, 20.0, 0.0] });
-    assert_eq!(plugin.commands(), [("layer.newNull".to_string(), json!({ "name": "Pin 1" })), ("prop.set".to_string(), position)]);
+    let steps = json!([
+        { "command": "layer.newNull", "params": { "name": "Pin 1" } },
+        { "command": "prop.set", "params": { "layer": "$1.layer", "path": "transform/position", "value": [10.0, 20.0, 0.0] } },
+    ]);
+    assert_eq!(plugin.commands(), [("engine.batch".to_string(), json!({ "label": "Add Pin", "steps": steps }))]);
     let Shape::Circle { center, radius, .. } = &overlay.marks[1].shape else { panic!("{:?}", overlay.marks) };
     assert_eq!((*center, *radius), ([10.0, 20.0], 8.0));
 }
@@ -192,11 +223,10 @@ fn an_effect_with_a_reversed_range_is_refused_when_it_loads() {
 fn two_harnesses_in_one_test_each_have_their_own_plugin_and_data_folder() {
     let (first, second) = (TestPlugin::of(crate::plugin), TestPlugin::of(crate::plugin));
     for plugin in [&first, &second] {
-        plugin.answer("layer.newNull", json!({ "layer": 3 }));
         plugin.tool("pin", pointer(ToolEventKind::Down, [1.0, 1.0])).unwrap();
     }
-    let named = |plugin: &TestPlugin| plugin.commands().into_iter().find(|(id, _)| id == "layer.newNull").map(|(_, params)| params);
-    assert_eq!((named(&first), named(&second)), (Some(json!({ "name": "Pin 1" })), Some(json!({ "name": "Pin 1" }))));
+    let named = |plugin: &TestPlugin| plugin.commands().first().map(|(_, params)| params["steps"][0]["params"]["name"].clone());
+    assert_eq!((named(&first), named(&second)), (Some(json!("Pin 1")), Some(json!("Pin 1"))));
     assert_ne!(first.data_dir(), second.data_dir());
 }
 

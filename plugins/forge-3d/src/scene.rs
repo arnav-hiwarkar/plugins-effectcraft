@@ -107,18 +107,18 @@ mod tests {
     fn a_grid_is_centred_on_the_position_and_ramps_the_colour() {
         let grid = Replicator::Grid { columns: 3, rows: 1, spacing: [40.0, 0.0, 20.0] };
         let data = instances(&PLACEMENT, grid, RED, BLUE);
-        let all: Vec<&[f32]> = data.chunks_exact(FLOATS_PER_INSTANCE).collect();
+        let all = data.as_chunks::<FLOATS_PER_INSTANCE>().0;
         assert_eq!(all.len(), 3);
-        assert_eq!(origin_of(all[0]), [60.0, 50.0, -20.0]);
-        assert_eq!(origin_of(all[1]), [100.0, 50.0, 0.0]);
-        assert_eq!(origin_of(all[2]), [140.0, 50.0, 20.0]);
+        assert_eq!(origin_of(&all[0]), [60.0, 50.0, -20.0]);
+        assert_eq!(origin_of(&all[1]), [100.0, 50.0, 0.0]);
+        assert_eq!(origin_of(&all[2]), [140.0, 50.0, 20.0]);
         assert_eq!((&all[0][16..], &all[1][16..], &all[2][16..]), (&RED[..], &[0.5, 0.0, 0.5, 1.0][..], &BLUE[..]));
     }
 
     #[test]
     fn a_ring_stands_its_instances_around_the_vertical_axis() {
         let data = instances(&PLACEMENT, Replicator::Ring { count: 4, radius: 30.0 }, RED, RED);
-        let origins: Vec<Vec3> = data.chunks_exact(FLOATS_PER_INSTANCE).map(origin_of).collect();
+        let origins: Vec<Vec3> = data.as_chunks::<FLOATS_PER_INSTANCE>().0.iter().map(|instance| origin_of(instance)).collect();
         let expected = [[100.0, 50.0, -30.0], [70.0, 50.0, 0.0], [100.0, 50.0, 30.0], [130.0, 50.0, 0.0]];
         for (origin, expected) in origins.iter().zip(expected) {
             assert!(crate::math::length(crate::math::sub(*origin, expected)) < 1e-3, "{origins:?}");

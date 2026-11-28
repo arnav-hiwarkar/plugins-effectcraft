@@ -192,7 +192,7 @@ impl DrawList {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<DrawList> {
-        let words: Vec<u32> = bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let words: Vec<u32> = bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
         let [count, starts, items, samples, flags] = *words.get(..5)? else { return None };
         let (count, starts, items) = (count as usize, starts as usize, items as usize);
         if !bytes.len().is_multiple_of(4) || words.len() != 5 + count * FLOATS + starts + items {

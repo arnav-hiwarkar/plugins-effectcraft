@@ -27,7 +27,6 @@ impl Effect for LumenGlow {
             None => layout,
         }
     }
-
 }
 
 fn plugin() -> Plugin {

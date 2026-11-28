@@ -163,16 +163,19 @@ fn apply_refuses_separated_3d_or_parented_targets_before_writing() {
 }
 
 #[test]
-fn track_samples_the_comp_frame_grid_and_reads_the_box_at_its_first_frame() {
+fn track_samples_the_comp_frame_grid_and_reads_the_box_of_its_own_effect_by_id_at_its_first_frame() {
     let plugin = TestPlugin::of(super::plugin);
+    let own = format!("effects/{}.{}/", plugin.plugin().manifest().id, plugin.plugin().contributions().effects[0].id);
     plugin.frames(square);
     plugin.answer("comp.info", json!({"id": COMP, "frameRate": FPS, "workArea": [0.06, 0.24]}));
-    plugin.reply("prop.get", |params| {
-        Ok(match params["path"].as_str() {
-            Some("effects/Track and Stabilise/min") => json!({"value": [50.3, 39.7]}),
-            Some("effects/Track and Stabilise/max") => json!({"value": [74.3, 63.7]}),
-            _ => json!({"value": 6.0}),
-        })
+    plugin.reply("prop.get", move |params| {
+        let path = params["path"].as_str().unwrap_or_default();
+        match path.strip_prefix(&own) {
+            Some("min") => Ok(json!({"value": [50.3, 39.7]})),
+            Some("max") => Ok(json!({"value": [74.3, 63.7]})),
+            Some("search") => Ok(json!({"value": 6.0})),
+            _ => Err(format!("no property `{path}`")),
+        }
     });
     let mut panel = plugin.panel("tracker").unwrap();
     panel.app_event(craft_plugin::AppEvent::Selection { layers: vec![LAYER], properties: vec![], keyframes: 0 }).unwrap();
