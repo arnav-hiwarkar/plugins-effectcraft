@@ -1,7 +1,9 @@
 use craft_plugin::prelude::*;
 
-use crate::stabilise::NAME;
+use crate::stabilise::ID;
 use crate::track::{KEY, Request, Track, frame_grid};
+
+const PLUGIN: &str = "org.craftkit.tracker";
 
 #[derive(Default)]
 pub struct TrackerPanel {
@@ -11,7 +13,7 @@ pub struct TrackerPanel {
 }
 
 fn param(comp: u64, layer: u64, id: &str, time: f64) -> Result<serde_json::Value> {
-    let found = host::command("prop.get", json!({"comp": comp, "layer": layer, "path": format!("effects/{NAME}/{id}"), "time": time}))?;
+    let found = host::command("prop.get", json!({"comp": comp, "layer": layer, "path": format!("effects/{PLUGIN}.{ID}/{id}"), "time": time}))?;
     Ok(found["value"].clone())
 }
 

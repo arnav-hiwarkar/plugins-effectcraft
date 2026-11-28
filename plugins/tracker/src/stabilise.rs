@@ -2,7 +2,7 @@ use craft_plugin::prelude::*;
 
 use crate::track::{KEY, Track};
 
-pub const NAME: &str = "Track and Stabilise";
+pub const ID: &str = "stabilise";
 
 params! {
     pub struct Settings {
@@ -25,7 +25,7 @@ fn sample(input: Rows, x: f64, y: f64) -> Pixel {
 
 impl Effect for Stabilise {
     fn spec(&self) -> EffectSpec {
-        EffectSpec::new("stabilise", NAME, "Distort").version(1).params(Settings::params()).time_dependent()
+        EffectSpec::new(ID, "Track and Stabilise", "Distort").version(1).params(Settings::params()).time_dependent()
     }
 
     fn overlay(&self, cx: &Cx, overlay: &mut Overlay) {
