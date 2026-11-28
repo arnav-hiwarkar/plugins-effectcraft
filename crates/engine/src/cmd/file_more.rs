@@ -501,7 +501,8 @@ fn collect_files(s: &mut Session, p: &Value) -> Result<Value> {
             f.sequence = new_paths;
         }
     }
-    s.write_guarded(&protected, &out, proj.to_json().as_bytes())?;
+    let json = super::file::project_json(&proj, &s.saved_view(), false)?;
+    s.write_guarded(&protected, &out, json.as_bytes())?;
     s.toast(format!("Collected {copied} file(s) into {folder}"));
     Ok(json!({"project": out, "copied": copied, "errors": errors}))
 }
