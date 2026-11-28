@@ -126,7 +126,8 @@ craft-ext build plugins/lumen-glow
 ```
 
 This writes `plugin.wasm` into the folder and the package
-`plugins/lumen-glow/org.craftkit.lumen-glow-<version>.craftplugin`.
+`plugins/lumen-glow/org.craftkit.lumen-glow-<version>.craftplugin`. `craft-ext pack plugins/lumen-glow --native`
+puts this machine's native build in the package too.
 
 To install the package, use **Window ▸ Plug-ins ▸ Manage Plug-ins ▸ Install Plug-in...** and approve it, or:
 
@@ -135,16 +136,16 @@ shown=$(effectcraft-cli exec plugin.install '{"path": "plugins/lumen-glow/org.cr
 effectcraft-cli exec plugin.approve "$(jq -c '{id, digest, installation}' <<< "$shown")"
 ```
 
-To try a build without installing it, list folders that hold only a bundle (`plugin.json`, `plugin.wasm` and
-`assets/`) in `EFFECTCRAFT_PLUGIN_PATH`, separated like `PATH`. `craft-ext dev` keeps such a folder in
-`<plugin>/target/craft-dev/<id>`:
+To try a build without installing it, list unpacked bundle folders in `EFFECTCRAFT_PLUGIN_PATH`, separated like
+`PATH`. After `build`, `pack --out` writes one:
 
 ```sh
-EFFECTCRAFT_PLUGIN_PATH="$PWD/plugins/lumen-glow/target/craft-dev/org.craftkit.lumen-glow" cargo run -p effectcraft
+craft-ext pack plugins/lumen-glow --out plugins/dist
+EFFECTCRAFT_PLUGIN_PATH="$PWD/plugins/dist/org.craftkit.lumen-glow" cargo run -p effectcraft
 ```
 
-To write a plugin, run `craft-ext new <name>` in this folder, then `craft-ext dev plugins/<name>` with the app
-running (`cargo run -p effectcraft -- --control 9877`); the
+To write a plugin, run `craft-ext new <name>` in this folder (`--template` picks what to start from), then
+`craft-ext dev plugins/<name>` with the app running (`cargo run -p effectcraft -- --control 9877`); the
 [quickstart](../docs/plugin-quickstart.md) goes step by step.
 
 `cargo test -p effectcraft-plugin reference::` builds every plugin here, installs Plasma Beam from a

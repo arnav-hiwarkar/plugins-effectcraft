@@ -18,7 +18,8 @@ craft-ext dev plugins/tint                     # rebuilds and reloads into the r
 ```
 
 `craft-ext` is the kit's command line tool; the quickstart says how to install it at the app's kit commit.
-In the app, apply **Tint** from Effects & Presets, Color Correction. `dev`
+`craft-ext new <name> --template gpu-effect|panel|tool|task|data` starts from something else than the default
+tint effect. In the app, apply **Tint** from Effects & Presets, Color Correction. `dev`
 prints one line per reload, and the plugin's `log!` lines, panics and failed calls with their file and line:
 
 ```
@@ -178,7 +179,7 @@ in tests, `plugin.logs()`:
 
 | Command | Does |
 |---|---|
-| `craft-ext check [--bless] <dir>` | Loads the built plugin (run `craft-ext build` first) with the checks the app runs (manifest, permissions, reserved and malformed ids), renders every effect and compares each fixture under `fixtures/`; `--bless` stores the expected pictures. It refuses a module built without `simd128` and exits non-zero at the first fault. |
+| `craft-ext check [--bless] <dir>` | Loads the built plugin (run `craft-ext build` first) with the checks the app runs (manifest, permissions, reserved and malformed ids), renders every effect and compares each fixture under `fixtures/`; `--bless` stores the expected pictures. It refuses a module built without `simd128`, an effect whose frames change over time without `.time_dependent()`, an id another Cargo plugin in the folder beside it also has and a package over the app's limits, warns about a missing licence or description and a package over 32 MiB, and exits non-zero at the first fault. |
 | `craft-ext render <dir> [--effect id] [--set id=value]… [--pattern photo\|gradient\|checker\|shapes\|text\|empty] [--in a.png] [--size WxH] [--time s] [--scale f] [--rounds n] [--native] [--out b.png]` | Builds and renders one effect to a PNG and prints the time. `--set` is read as the kind its parameter declares: a number for a slider, percent or angle; `true`/`false`/`on`/`off` for a checkbox; an option name or its number for a menu; `x,y` or `x,y,z` for a point; `r,g,b` or `r,g,b,a` for a colour; anything for text. A wrong value names the parameter and what it takes. An unknown flag or a flag without its value is an error that lists the valid flags. A folder without `Cargo.toml` is taken as a built bundle. |
 | `craft-ext bench <dir> [--rounds n] [--size WxH]…` | Builds the sandboxed and the native module and prints, for every effect at 1080p and 4K (or the sizes given), the best sandboxed and native time and their ratio, with the machine's load average before and after. A native build runs in `craft-plugin-helper`, installed beside `craft-ext`. |
 
@@ -563,8 +564,8 @@ See [Presets](plugin-reference.md#presets).
 
 ## Ship presets and LUTs with no code
 
-Presets for any effect and `.cube` LUT files need no Rust. A folder holds `plugin.json` and the LUT files it
-names, and `craft-ext pack film-looks` packs it:
+Presets for any effect and `.cube` LUT files need no Rust. `craft-ext new film-looks --template data` writes
+`plugin.json` and a `warm.cube`, and `craft-ext pack film-looks` packs them. Presets go in the same manifest:
 
 ```json
 { "id": "com.example.film-looks", "name": "Film Looks", "version": "0.1.0",
@@ -1358,15 +1359,14 @@ Test it with `plugin.migrate("glow", 0, saved)`, which returns the migrated valu
 Add a native build only for work the sandbox cannot do. The source does not change.
 
 ```sh
-cargo build --release --manifest-path plugins/my-plugin/Cargo.toml
-cp plugins/my-plugin/target/release/libmy_plugin.dylib plugins/my-plugin/libx.dylib   # .so on Linux, .dll on Windows
+craft-ext pack plugins/my-plugin --native
 ```
 
-Name the library in the manifest's `entry`, then run `craft-ext build plugins/my-plugin`. The package holds
-both builds:
+This builds the module and this machine's native library and packs both; add `--out DIR` to also get the
+unpacked bundle. The package's manifest names each build:
 
 ```json
-"entry": { "wasm": "plugin.wasm", "native": { "macos-aarch64": "libx.dylib" } }
+"entry": { "wasm": "plugin.wasm", "native": { "macos-aarch64": "libmy_plugin.dylib" } }
 ```
 
 The plugin runs sandboxed. For a plugin with both builds, the manager shows **Run Unsandboxed**. It

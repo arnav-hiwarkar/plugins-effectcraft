@@ -9,7 +9,7 @@ workflow, read [Write a plugin](plugin-sdk.md).
 |---|---|
 | `id` | Reverse-domain, lower case, at least two segments. Effect ids become `<id>.<effect>`. |
 | `name`, `version` | Shown in the plugin manager. Required. |
-| `author`, `description`, `license` | Optional. |
+| `author`, `description`, `license` | Optional; `craft-ext check` warns when the description or the licence is missing. |
 | `entry` | `{"wasm": "plugin.wasm"}`, `{"native": {"macos-aarch64": "libx.dylib", "linux-x86_64": "libx.so", "windows-x86_64": "x.dll"}}`, or both keys together. File names only; they live in the plugin folder. A plugin with `wasm` runs sandboxed unless the user chooses Run Unsandboxed and the plugin has a native build for this machine. |
 | `permissions` | Any of `document.read`, `document.write`, `files.read`, `files.write`, `clipboard`. |
 | `contributes` | Data a plugin ships with no code: `{"presets": [{"effect", "name", "values"}], "luts": ["look.cube"]}`. See [Data-only plugins](#data-only-plugins). |
@@ -33,7 +33,7 @@ parameters it has), a value has the wrong type, a LUT file is missing, too large
 `.cube` file, a name is listed twice, or the manifest gives neither an `entry` nor `contributes`. A plugin
 that fails the same checks at startup shows as Failed with the same message. A preset for another plugin's
 effect needs that plugin installed and running; data-only plugins start last.
-`craft-ext pack <dir>` packs one.
+`craft-ext new <name> --template data` makes one; `craft-ext pack <dir>` packs it.
 
 ## Plugin
 
@@ -1195,7 +1195,7 @@ the app uses, with the permissions `plugin.json` asks for. Commands the plugin r
 |---|---|
 | `TestPlugin::of(plugin)` | Runs the plugin that the function `plugin` (the one given to `export!`) makes, with the `plugin.json` of the crate under test. One test binary runs one plugin. |
 | `assert_frame!(plugin.render("tint").set("amount", 100.0), "name")` | Renders and compares with `tests/frames/<name>.png`. By default each straight (not premultiplied) RGBA channel may differ by one level of 255; `.tolerance(0)` on the render asks for an exact match and `.tolerance(n)` allows `n` levels. `<name>` is a plain name of letters, digits, `-` and `_`; a stored frame that is a link is refused. A missing frame is stored, except when `CI` is set: then the test fails and writes the rendered frame to `target/frames/<name>.actual.png`. A frame of another size fails the same way. A different one fails, writes `<name>.actual.png` and `<name>.diff.png` under the plugin's `target/frames/` and prints their paths. Only `UPDATE_FRAMES=1` stores every rendered frame; any other value is ignored. |
-| `plugin.render("tint").time_check()` | Renders at the set time and half a second later; an effect whose frames differ without `.time_dependent()` on its `EffectSpec` is an error naming that call. |
+| `plugin.render("tint").time_check()` | Renders at the set time and half a second later; an effect whose frames differ without `.time_dependent()` on its `EffectSpec` is an error naming that call. `craft-ext check` runs it for every effect. |
 | `plugin.render(effect)` | A `Render` builder: `.set(id, value)`, `.with(json)`, `.on(Pattern)`, `.input(Picture)`, `.size(w, h)` (320x180 by default), `.layer(param, Picture)`, `.mask(points, closed)`, `.time(s)`, `.scale(f)`, `.float()`, `.tolerance(levels)`. A `.set` value passes through `Param::fit` as in the app: clamped to the hard range, and an error when its kind is wrong. |
 | `render.run()`, `render.timed(rounds)` | The output `Picture` (padded by the layout's padding), and the best time. When the layout or a pass of its plan has a reach, the render in bands is also compared with a whole render, and a difference is an error naming the first pixel. |
 | `render.layout()`, `render.overlay()`, `render.source()` | The effect's `Layout`, its `Overlay` (in layer pixels), and the input picture. |
@@ -1218,11 +1218,11 @@ the same parameters at every time.
 
 | Command | Does |
 |---|---|
-| `craft-ext new <name>` | Writes the folder `<name>` here: a tint effect with one fixture |
+| `craft-ext new <name> [--template effect\|gpu-effect\|panel\|tool\|task\|data]` | Writes the folder `<name>` here: by default a tint effect with one fixture; the other code templates come with tests, `data` is a LUT with no code |
 | `craft-ext build <dir>` | Builds the sandboxed module into the folder and packs the `.craftplugin` file |
-| `craft-ext pack <dir>` | Packs the folder as it is: the files `plugin.json` names and `assets/` |
+| `craft-ext pack <dir> [--native] [--out DIR]` | Packs the files `plugin.json` names and `assets/`; `--native` builds the module and this machine's native library first, `--out` writes the package and the unpacked bundle there |
 | `craft-ext dev <dir> [--bridge PORT]` | Rebuilds on every save, loads the bundle into the app on the control port (9877) with `plugin.load`, and prints compile errors and the plugin's log as they happen |
 | `craft-ext render <dir> …` | Renders one effect to a PNG; see [Write a plugin](plugin-sdk.md#check-render-and-benchmark) |
 | `craft-ext bench <dir> [--rounds N] [--size WxH]…` | Sandboxed and native times per effect, the ratio and the load average |
-| `craft-ext check [--bless] <dir>` | Loads the built plugin, renders every effect and compares the fixtures; exits non-zero on a fault |
+| `craft-ext check [--bless] <dir>` | Loads the built plugin, renders every effect and compares the fixtures; reports what to fix and exits non-zero on a fault |
 | `craft-ext pin --check <dir>` | Checks that every kit dependency under the folder pins one commit |

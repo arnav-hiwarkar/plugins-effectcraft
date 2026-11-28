@@ -33,7 +33,11 @@ The folder holds `Cargo.toml`, `plugin.json` (the id, name, licence and the perm
 `src/lib.rs` and one fixture, `fixtures/tint-white`. `Cargo.toml` takes the SDK, `craft-plugin`, by git at
 the commit `craft-ext` was built from, so the plugin builds against the app's SDK. The parameters are
 declared once with `params!`, the effect reads them into a struct, and `export!` makes the plugin loadable.
-This is the whole `src/lib.rs` the command wrote:
+
+`--template` picks another start: `gpu-effect` (a GPU kernel with the same pass on the CPU), `panel` (a panel
+that keeps a count with the project), `tool` (a viewer tool that keeps a pin where you click), `task` (a
+background task with progress and cancel) or `data` (a LUT with no code). The code templates come with their
+own tests; the default, `effect`, comes with one fixture. This is the whole `src/lib.rs` the default wrote:
 
 `plugins/my-tint/src/lib.rs`:
 
@@ -114,11 +118,13 @@ Checked com.example.my-tint and rendered 1 effect(s).
 warning: plugin id `com.example.my-tint` is the placeholder `craft-ext new` writes; give it your own before publishing
 ```
 
-`build` writes `plugin.wasm` into the folder and packs it. `check` loads that build with the same checks the
+`build` writes `plugin.wasm` into the folder and packs it; `craft-ext pack` takes `--native` to add this
+machine's native library and `--out DIR` to put the package and the unpacked bundle somewhere else. `check` loads that build with the same checks the
 app runs (the manifest, the permissions it asks for, reserved and malformed ids), renders every effect and
 compares each fixture. A fixture is a folder under `fixtures/` with `params.json`, an `input.png` (or a
 `size`) and the `expected.png` the render must match. `params.json` names the effect and may set `params`,
-`tolerance`, `time`, `scale`, `float`, `masks` and `layers`.
+`tolerance`, `time`, `scale`, `float`, `masks` and `layers`. `check` also refuses an effect that changes over
+time without saying so with `.time_dependent()`.
 
 ## 4. Change it
 
