@@ -653,6 +653,9 @@ pub trait EffectHost: Sync {
     fn param_history(&self) -> Option<u64> {
         None
     }
+    fn comp_time_of(&self, _layer_time: f64) -> Option<f64> {
+        None
+    }
     fn shown(&self) -> Option<Shown> {
         None
     }
@@ -673,6 +676,13 @@ pub trait EffectHost: Sync {
     fn particles(&self) -> Option<&dyn psim::ParticleSim> {
         None
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CompFrame {
+    pub pixel_aspect: f64,
+    pub duration: f64,
+    pub layer_in_out: [f64; 2],
 }
 
 /// Extra context the renderer may supply (all optional; `Default` is "nothing known").
@@ -703,6 +713,7 @@ pub struct EffectEnv<'a> {
     /// source has no duration (stills, solids, text, shapes) or the renderer does not know it.
     /// Retimers clamp their source requests to it.
     pub layer_span: Option<(f64, f64)>,
+    pub comp: Option<CompFrame>,
     pub instance: u64,
     pub quantize_output: Option<f32>,
     pub input_quantized: bool,

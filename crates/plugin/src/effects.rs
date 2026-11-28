@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
+use craft_plugin::{PixelAspect, Shutter, WorkingSpace};
 use craft_plugin_host::kernels::{self, Lowered, StepImage};
 use craft_plugin_host::{
     AuxPlanes, Blend, Call, Camera, Channel, Cull, Draw, EffectRegistry, EffectSpec, Focus, Gradient as WireGradient, Host, LayerPlacement, Layout, Light,
     LightKind, MaskPath, Memo, Param, ParamKind, ParamValues, ParamsAt, Pixels, Place, PlanData, PlanImage, Rect, RenderCx, Scene, Value as Wire,
 };
+use effectcraft_engine::color::ColorSpace;
 use effectcraft_engine::effects::dynamic::{
     self, DynamicEffect, DynamicParam, GpuBlend, GpuBytes, GpuCull, GpuDraw, GpuPass, GpuPicture, GpuProgram, GpuSlot, Grid, Planning,
 };
@@ -16,7 +18,7 @@ use effectcraft_engine::project::ParamUi;
 use effectcraft_engine::raster::AuxChannels;
 use effectcraft_engine::raster::channels3d::{self, AuxLookup};
 
-use crate::manage::Loaded;
+use crate::manage::{Loaded, Plugins, effect_owner};
 
 const PROBE_SIDE: u32 = 256;
 const MAX_STAMPED_FILES: usize = 256;
@@ -151,9 +153,13 @@ fn stamp_folders(folders: &[std::path::PathBuf]) -> u64 {
 
 fn declare(param: &Param) -> DynamicParam {
     let (default, ui) = match &param.kind {
-        ParamKind::Slider { default, min, max, soft, log, percent } => {
+        ParamKind::Slider { default, min, max, soft, log, percent, integer } => {
             let [slider_min, slider_max] = soft.map(|[low, high]| [low.max(*min), high.min(*max)]).filter(|[low, high]| low < high).unwrap_or([*min, *max]);
-            let decimals = if slider_max - slider_min <= 10.0 { 2 } else { 1 };
+            let decimals = match slider_max - slider_min {
+                _ if *integer => 0,
+                ..=10.0 => 2,
+                _ => 1,
+            };
             let log = *log && slider_min > 0.0;
             let ui = if log || *percent {
                 ParamUi::Scaled { min: *min, max: *max, slider_min, slider_max, decimals, log, percent: *percent }
@@ -347,6 +353,37 @@ fn render_cx(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid) ->
         instance: ctx.env.instance,
         float: ctx.env.float_depth,
         linear: ctx.env.working_linear,
+        seed: ctx.seed,
+        pixel_aspect: ctx.env.comp.map_or_else(PixelAspect::default, |comp| pixel_aspect(comp.pixel_aspect)),
+        working_space: ctx.env.working_space.and_then(|space| working_space(space, ctx.env.working_linear)),
+        shutter: ctx.env.shutter.map(|(angle, phase, samples)| Shutter { angle, phase, samples }),
+        span: ctx.env.comp.map(|comp| comp.layer_in_out),
+        comp_duration: ctx.env.comp.map_or(0.0, |comp| comp.duration),
+        adjustment: ctx.adjustment,
+    }
+}
+
+pub(crate) fn pixel_aspect(aspect: f64) -> PixelAspect {
+    if aspect.is_finite() && aspect > 0.0 { PixelAspect(aspect) } else { PixelAspect::default() }
+}
+
+fn working_space(space: ColorSpace, linear: bool) -> Option<WorkingSpace> {
+    Some(match space {
+        ColorSpace::Srgb if linear => WorkingSpace::SrgbLinear,
+        ColorSpace::Srgb => WorkingSpace::Srgb,
+        ColorSpace::Rec709 => WorkingSpace::Rec709,
+        ColorSpace::Rec2020 => WorkingSpace::Rec2020,
+        ColorSpace::DisplayP3 => WorkingSpace::DisplayP3,
+        ColorSpace::AcesCg => WorkingSpace::Acescg,
+        ColorSpace::Aces2065 => WorkingSpace::Aces2065,
+        ColorSpace::Rec2100Pq | ColorSpace::Rec2100Hlg => return None,
+    })
+}
+
+impl Plugins {
+    pub fn instance_error(&self, effect_id: &str, instance: u64) -> Option<String> {
+        let kept = effect_owner(effect_id).ok().and_then(|(_, loaded, local)| loaded.plugin.render_error(&local, instance));
+        kept.or_else(|| self.render_error(effect_id))
     }
 }
 
@@ -447,7 +484,11 @@ impl Host for RenderHost<'_, '_> {
     fn params_at(&mut self, layer_time: f64) -> Option<ParamsAt> {
         let host = self.ctx.env.host?;
         let params = host.params_at(layer_time)?;
-        Some(ParamsAt { params: wire_params(self.spec, &params, self.ctx.layer_size, self.grid), history: host.param_history() })
+        Some(ParamsAt {
+            params: wire_params(self.spec, &params, self.ctx.layer_size, self.grid),
+            history: host.param_history(),
+            comp_time: host.comp_time_of(layer_time),
+        })
     }
 
     fn scene(&mut self) -> Option<Scene> {

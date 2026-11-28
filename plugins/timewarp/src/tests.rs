@@ -70,3 +70,18 @@ fn both_neighbouring_frames_of_a_dci_4k_layer_fit_the_plan_budget() {
         assert_eq!(plan.validate(dci), Ok(()), "method {method} at {time}");
     }
 }
+
+#[test]
+fn a_speed_ramp_moves_the_source_continuously() {
+    let speed = |time: f64| if time < 1.01 { 0.5 + time } else { 0.05 };
+    let (rate, fastest) = (30.0, 1.51);
+    let mut totals = Vec::new();
+    let at = |frame: u32, totals: &mut Vec<f64>| crate::integrate(f64::from(frame) / rate, 1.0 / rate, totals, speed);
+    let sources: Vec<f64> = (0..90).map(|frame| at(frame, &mut totals)).collect();
+    for pair in sources.windows(2) {
+        let moved = pair[1] - pair[0];
+        assert!(moved > 0.0 && moved <= fastest / rate, "the source moved {moved} s in one frame");
+    }
+    assert_eq!(sources[75], at(75, &mut Vec::new()), "kept totals give what a fresh integration gives");
+    assert!((sources[30] - 1.0).abs() < 1e-9, "the ramp from 0.5 to 1.5 plays one second of source in one second");
+}

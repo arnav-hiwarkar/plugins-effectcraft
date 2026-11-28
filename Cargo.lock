@@ -3272,6 +3272,7 @@ dependencies = [
  "craft-ext-core",
  "craft-ext-market",
  "craft-ext-store",
+ "craft-plugin",
  "craft-plugin-host",
  "effectcraft-automation",
  "effectcraft-engine",

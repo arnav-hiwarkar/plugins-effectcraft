@@ -43,8 +43,31 @@ impl Panel for Relay {
     }
 }
 
+struct Later;
+
+impl Effect for Later {
+    fn spec(&self) -> EffectSpec {
+        EffectSpec::new("later", "Later", "Probe").param(Param::checkbox("fail", "Fail", false)).reads_other_frames()
+    }
+
+    fn render(&self, cx: &Cx, _frame: &mut Frame) -> Result<()> {
+        if cx.f("fail") > 0.5 {
+            return Err("asked to fail".into());
+        }
+        let later = cx.at(0.75).ok_or("no parameters at 0.75 s")?;
+        let seen = json!({
+            "comp_time_at_0_75": later.comp_time,
+            "seed": cx.seed,
+            "pixel_aspect": cx.pixel_aspect.0,
+            "span": cx.span,
+            "comp_duration": cx.comp_duration,
+        });
+        host::write_file(Root::Data, "later.json", seen.to_string().as_bytes())
+    }
+}
+
 fn plugin() -> Plugin {
-    Plugin::new().effect(Aim).tool("stamp", "Stamp", Stamp).panel("relay", "Relay", Relay::default()).command("greet", "Greet", || {
+    Plugin::new().effect(Aim).effect(Later).tool("stamp", "Stamp", Stamp).panel("relay", "Relay", Relay::default()).command("greet", "Greet", || {
         host::notify("3 layers renamed");
         Ok(())
     })

@@ -690,3 +690,50 @@ fn warming_up_a_gpu_plan_leaves_the_cache_entries_of_a_live_frame_alone() {
     assert_ne!(warmed, live, "the warm-up planned other corners from its default reach");
     assert_eq!(corners().as_deref(), Some(&*live), "the warm-up's corners do not replace the live frame's");
 }
+
+fn later_probe(app: &App) -> String {
+    let id = "test.later";
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-lanes-probe");
+    let source = tempfile::tempdir().unwrap();
+    std::fs::copy(crate::build_plugin::wasm(&fixture, "native_lanes_probe"), source.path().join("later.wasm")).unwrap();
+    let manifest = json!({"id": id, "name": "Later", "version": "1.0.0", "api": 2, "entry": {"wasm": "later.wasm"}, "permissions": []});
+    std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
+    app.plugins.load_for_session(source.keep().as_path()).expect("the later probe loads");
+    id.into()
+}
+
+#[test]
+fn cx_at_on_a_200_percent_layer_reads_twice_the_comp_time() {
+    let mut app = app("test.render-later", &[]);
+    let id = later_probe(&app);
+    app.session.execute("comp.settings", json!({"pixelAspect": 2.0})).unwrap();
+    app.session.execute("layer.newSolid", json!({"name": "Slow", "color": "#ff3300", "width": 64, "height": 36})).unwrap();
+    app.session.execute("layer.timeStretch", json!({"percent": 200})).unwrap();
+    app.session.execute("effect.apply", json!({"effect": format!("{id}.later")})).unwrap();
+    centre_pixel(&app);
+    let data = app.plugins.get(&id).expect("the later probe runs").data_dir.clone();
+    let seen: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("later.json")).unwrap()).unwrap();
+    let layer = app.session.active_comp().unwrap().layers.iter().find(|layer| layer.name == "Slow").unwrap();
+    let uid = layer.effects().unwrap().groups().next().unwrap().uid;
+    assert_eq!(seen["comp_time_at_0_75"], 1.5);
+    assert_eq!((&seen["seed"], &seen["pixel_aspect"], &seen["comp_duration"]), (&json!(uid as u32), &json!(2.0), &json!(2.0)));
+    assert_eq!(seen["span"], json!([layer.in_point.seconds(), layer.out_point.seconds()]));
+}
+
+#[test]
+fn a_failing_effect_instance_keeps_its_error_while_another_instance_of_the_effect_renders() {
+    let mut app = app("test.render-instance", &[]);
+    let id = later_probe(&app);
+    let effect = format!("{id}.later");
+    for name in ["Failing", "Working"] {
+        app.session.execute("layer.newSolid", json!({"name": name, "color": "#ff3300", "width": 64, "height": 36})).unwrap();
+        app.session.execute("effect.apply", json!({"layer": name, "effect": effect})).unwrap();
+    }
+    app.session.execute("prop.set", json!({"layer": "Failing", "path": "effects/#1/fail", "value": true})).unwrap();
+    centre_pixel(&app);
+    let comp = app.session.active_comp().unwrap();
+    let layer = comp.layers.iter().find(|layer| layer.name == "Failing").unwrap();
+    let instance = effectcraft_engine::render::effect_instance(layer, layer.effects().unwrap().groups().next().unwrap());
+    let shown = app.plugins.instance_error(&effect, instance).expect("the failing instance has an error");
+    assert!(shown.contains("asked to fail"), "{shown}");
+}
