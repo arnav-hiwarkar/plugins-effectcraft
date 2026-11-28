@@ -6,15 +6,7 @@ use std::process::Command;
 pub const CRT: &str = "org.craftkit.retro.crt";
 pub const NEON: &str = "org.craftkit.retro.neon";
 
-const BARS: [[f32; 3]; 7] = [
-    [0.75, 0.75, 0.75],
-    [0.75, 0.75, 0.0],
-    [0.0, 0.75, 0.75],
-    [0.0, 0.75, 0.0],
-    [0.75, 0.0, 0.75],
-    [0.75, 0.0, 0.0],
-    [0.0, 0.0, 0.75],
-];
+const BARS: [[f32; 3]; 7] = [[0.75, 0.75, 0.75], [0.75, 0.75, 0.0], [0.0, 0.75, 0.75], [0.0, 0.75, 0.0], [0.75, 0.0, 0.75], [0.75, 0.0, 0.0], [0.0, 0.0, 0.75]];
 
 const GLYPHS: [[u8; 5]; 5] = [
     [0b111, 0b101, 0b111, 0b101, 0b101],
@@ -41,11 +33,7 @@ pub fn test_card(width: u32, height: u32) -> Vec<[f32; 4]> {
                 let gy = (y - text_top) / cell;
                 let glyph = (gx / 4) as usize % GLYPHS.len();
                 let column = gx % 4;
-                let lit = y >= text_top
-                    && (0..5).contains(&gy)
-                    && column < 3
-                    && x >= cell
-                    && GLYPHS[glyph][gy as usize] >> (2 - column) & 1 == 1;
+                let lit = y >= text_top && (0..5).contains(&gy) && column < 3 && x >= cell && GLYPHS[glyph][gy as usize] >> (2 - column) & 1 == 1;
                 if lit { [1.0, 1.0, 1.0] } else { [0.04, 0.04, 0.06] }
             };
             pixels.push([rgb[0], rgb[1], rgb[2], 1.0]);
@@ -62,7 +50,8 @@ pub fn build_bundle(dir: &Path, native: bool) -> PathBuf {
     let plugin = plugin_dir();
     let manifest = plugin.join("Cargo.toml");
     let target = plugin.join("target");
-    let mut args = vec!["build", "--release", "--quiet", "--manifest-path", manifest.to_str().expect("utf-8 path"), "--target-dir", target.to_str().expect("utf-8 path")];
+    let mut args =
+        vec!["build", "--release", "--quiet", "--manifest-path", manifest.to_str().expect("utf-8 path"), "--target-dir", target.to_str().expect("utf-8 path")];
     if !native {
         args.extend(["--target", "wasm32-unknown-unknown"]);
     }

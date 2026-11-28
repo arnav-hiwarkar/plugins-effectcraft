@@ -15,7 +15,9 @@ fn compare(id: &str, cases: &[(&str, Vec<(&str, f64)>, f64)]) {
         let cpu = effects::apply(spec, &ctx(&params, SIZE, *time), picture(SIZE));
         let (changed, _) = worst(&cpu.img, &picture(SIZE).img);
         assert!(changed > 0.1, "{id} {name}: the effect changes the picture");
-        let out = gpu.effects(&[FxStep { spec, ctx: ctx(&params, SIZE, *time) }], &picture(SIZE), None).unwrap_or_else(|| panic!("{id} {name}: the GPU ran the plan"));
+        let out = gpu
+            .effects(&[FxStep { spec, ctx: ctx(&params, SIZE, *time) }], &picture(SIZE), None)
+            .unwrap_or_else(|| panic!("{id} {name}: the GPU ran the plan"));
         assert_eq!((out.img.width, out.img.height), (cpu.img.width, cpu.img.height), "{id} {name}: frame size");
         let (difference, at) = worst(&cpu.img, &out.img);
         eprintln!("{id} {name}: worst {difference:.2e} at pixel {at}");
