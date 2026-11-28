@@ -7,7 +7,7 @@ use serde_json::json;
 fn installed(root: &Path, id: &str) -> (Plugins, tempfile::TempDir) {
     let source = tempfile::tempdir().unwrap();
     std::fs::copy(super::probe_wasm(), source.path().join("probe.wasm")).unwrap();
-    let manifest = json!({"id": id, "name": "Trust", "version": "1.0.0", "entry": {"wasm": "probe.wasm"}});
+    let manifest = json!({"id": id, "name": "Trust", "version": "1.0.0", "api": 2, "entry": {"wasm": "probe.wasm"}});
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
     let plugins = Plugins::open(root, false);
     let shown = plugins.install(source.path()).unwrap();
@@ -28,7 +28,7 @@ fn plugins_that_were_live_when_the_app_closed_unexpectedly_stay_off_until_turned
     let (first, _source) = installed(root.path(), id);
     let running = first.get(id).unwrap().bundle.folder_digest().unwrap();
     drop(first);
-    craft_plugin_host::Registry::open(root.path()).mark_running(&BTreeMap::from([(id.to_string(), running)])).unwrap();
+    craft_plugin_host::Registry::open(root.path(), &effectcraft_plugin::app()).mark_running(&BTreeMap::from([(id.to_string(), running)])).unwrap();
 
     let next = Plugins::open(root.path(), false);
     assert!(next.get(id).is_none());
@@ -70,7 +70,7 @@ fn approval_requires_the_reviewed_digest_and_installation() {
     let id = "test.trust-reviewed";
     let source = tempfile::tempdir().unwrap();
     std::fs::copy(super::probe_wasm(), source.path().join("probe.wasm")).unwrap();
-    let manifest = |version| json!({"id": id, "name": "Reviewed", "version": version, "entry": {"wasm": "probe.wasm"}}).to_string();
+    let manifest = |version| json!({"id": id, "name": "Reviewed", "version": version, "api": 2, "entry": {"wasm": "probe.wasm"}}).to_string();
     let install = |session: &mut effectcraft_engine::Session| session.execute_checked("plugin.install", json!({"path": source.path()})).unwrap();
     let approval = |shown: &serde_json::Value| json!({"id": id, "digest": shown["digest"], "installation": shown["installation"]});
     std::fs::write(source.path().join("plugin.json"), manifest("1.0.0")).unwrap();
@@ -109,7 +109,7 @@ fn a_native_run_marker_survives_refresh_and_quarantines_the_run_after_an_unclean
     std::fs::copy(&library, source.path().join(file)).unwrap();
     let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     let id = "test.trust-native-marker";
-    let manifest = json!({"id": id, "name": "Native", "version": "1.0.0", "entry": {"native": {target: file.to_str().unwrap()}}});
+    let manifest = json!({"id": id, "name": "Native", "version": "1.0.0", "api": 2, "entry": {"native": {target: file.to_str().unwrap()}}});
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
     let first = Plugins::open(root.path(), false);
     let shown = first.install(source.path()).unwrap();
@@ -220,7 +220,7 @@ fn a_session_plugin_reloads_the_entry_its_changed_manifest_names() {
     let id = "test.trust-session-entry";
     std::fs::copy(super::probe_wasm(), source.path().join("probe.wasm")).unwrap();
     std::fs::write(source.path().join("other.wasm"), b"not a module").unwrap();
-    let manifest = |entry: &str| json!({"id": id, "name": "Trust", "version": "1.0.0", "entry": {"wasm": entry}}).to_string();
+    let manifest = |entry: &str| json!({"id": id, "name": "Trust", "version": "1.0.0", "api": 2, "entry": {"wasm": entry}}).to_string();
     std::fs::write(source.path().join("plugin.json"), manifest("probe.wasm")).unwrap();
     assert_eq!(plugins.load_for_session(source.path()).unwrap().state, PluginState::Running);
 

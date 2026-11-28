@@ -12,7 +12,7 @@ use craft_ext_store::{APPS_DIR, Consent, Source, location};
 
 use craft_plugin_host::PluginImage;
 use craft_plugin_host::ui::PanelPlace;
-use craft_plugin_host::{Bundle, BundleError, EffectRegistry, Limits, Permission, Plugin, Refusal, Registry, RunMode, TaskState};
+use craft_plugin_host::{App, Bundle, BundleError, EffectRegistry, Limits, Permission, Plugin, Refusal, Registry, RunMode, TaskState};
 use effectcraft_engine::effects::dynamic::Registered;
 use effectcraft_engine::{EngineError, PluginContext, PluginItem, Session};
 use serde::{Deserialize, Serialize};
@@ -304,7 +304,7 @@ impl Inner {
     }
 
     fn reconcile_store(&mut self, restart: Option<&str>) -> bool {
-        self.reconcile_store_with(restart, craft_ext_market::cached_revocations)
+        self.reconcile_store_with(restart, cached_revocations)
     }
 
     fn catalogue_disables(&self, bundle: &Bundle) -> bool {
@@ -340,10 +340,10 @@ impl Inner {
     fn refresh_store(&mut self, read_revocations: impl FnOnce(&Path) -> Vec<Revocation>) {
         self.generation = self.registry.generation();
         let Some(suite) = &self.suite else {
-            self.registry = Registry::open(self.registry.root());
+            self.registry = Registry::open(self.registry.root(), &app());
             return;
         };
-        self.registry = Registry::for_app(suite, APP_ID);
+        self.registry = Registry::for_app(suite, &app());
         let modified = catalogue_modified(suite);
         if modified != self.catalogue_modified {
             self.revocations = read_revocations(suite);
@@ -375,7 +375,7 @@ impl Inner {
     }
 
     fn reload(&mut self) {
-        self.refresh_store(craft_ext_market::cached_revocations);
+        self.refresh_store(cached_revocations);
         self.reload_bundles();
     }
 
@@ -485,6 +485,17 @@ const NATIVE_UNAVAILABLE: &str = "native plug-ins run only on Linux and macOS, s
 const SAFE_MODE_NOTE: &str = "EffectCraft started in safe mode, so no plug-ins were started";
 pub const APP_ID: &str = "effectcraft";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub fn app() -> App {
+    App::new(APP_ID, "EffectCraft", APP_VERSION)
+}
+
+fn cached_revocations(suite: &Path) -> Vec<Revocation> {
+    craft_ext_market::cached_revocations(suite).unwrap_or_else(|error| {
+        log::warn!("the cached plug-in catalogue could not be read, so its revocations are not applied: {error}");
+        Vec::new()
+    })
+}
 const STORE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 fn catalogue_modified(suite: &Path) -> Option<SystemTime> {
@@ -511,14 +522,14 @@ fn issues_url(source: &str) -> Option<String> {
 
 impl Plugins {
     pub fn open(root: &Path, safe_mode: bool) -> Plugins {
-        Self::with_registry(Registry::open(root), None, safe_mode)
+        Self::with_registry(Registry::open(root, &app()), None, safe_mode)
     }
 
     fn with_registry(mut registry: Registry, suite: Option<PathBuf>, safe_mode: bool) -> Plugins {
         if let Err(error) = recover(&mut registry) {
             log::warn!("the last run's plug-in marker was not read: {error}");
         }
-        let run_registry = suite.as_deref().map_or_else(|| Registry::open(registry.root()), |root| Registry::for_app(root, APP_ID));
+        let run_registry = suite.as_deref().map_or_else(|| Registry::open(registry.root(), &app()), |root| Registry::for_app(root, &app()));
         let mut inner = Inner {
             registry,
             run_registry,
@@ -553,7 +564,7 @@ impl Plugins {
 
     pub fn poll_store(&self, session: &mut Session) {
         let before = effectcraft_engine::effects::dynamic::snapshot();
-        if self.lock().poll_store(craft_ext_market::cached_revocations) {
+        if self.lock().poll_store(cached_revocations) {
             self.refresh_session(session, &before);
         }
     }
@@ -929,16 +940,16 @@ fn migrate(legacy: &Path, suite: &Path) -> Result<(), Box<dyn std::error::Error>
         return Ok(());
     }
 
-    let mut target = Registry::for_app(suite, APP_ID);
+    let mut target = Registry::for_app(suite, &app());
     if target.root().canonicalize().ok().as_deref() == Some(&legacy.canonicalize()?) {
         return Err("the old plug-in folder is also the shared bundle folder".into());
     }
-    target.set_revocations(craft_ext_market::cached_revocations(suite));
+    target.set_revocations(cached_revocations(suite));
     recover(&mut target)?;
-    let mut source = Registry::open(legacy);
+    let mut source = Registry::open(legacy, &app());
     readable(&mut source)?;
     recover(&mut source)?;
-    let existing = Registry::for_app(suite, APP_ID);
+    let existing = Registry::for_app(suite, &app());
     let mut retry = false;
     for bundle in source.bundles() {
         let result = bundle.and_then(|bundle| migrate_bundle(&source, &mut target, &existing, &bundle));
@@ -981,7 +992,7 @@ fn open_store(store: Store, safe_mode: bool) -> Plugins {
                 {
                     log::warn!("the old plug-in store was not migrated: {error}");
                 }
-                Plugins::with_registry(Registry::for_app(&suite, APP_ID), Some(suite), safe_mode)
+                Plugins::with_registry(Registry::for_app(&suite, &app()), Some(suite), safe_mode)
             }
             Err(error) => {
                 log::warn!("the shared plug-in store could not be opened: {error}");
@@ -1192,7 +1203,7 @@ mod tests {
         let manifest = r#"{"id": "test.swapped", "name": "Swapped", "version": "1.0.0", "contributes": {"luts": ["a.cube"]}}"#;
         std::fs::write(dir.join("plugin.json"), manifest).unwrap();
         std::fs::write(dir.join("a.cube"), "").unwrap();
-        let mut registry = Registry::open(&root.path().join("registry"));
+        let mut registry = Registry::open(&root.path().join("registry"), &app());
         let (installed, shown) = {
             let installed = registry.install(&dir).unwrap();
             let shown = installed.folder_digest().unwrap();
@@ -1235,7 +1246,7 @@ mod tests {
         let bundle = dir.join(id);
         fs::create_dir_all(&bundle).unwrap();
         fs::copy(wasm, bundle.join("probe.wasm")).unwrap();
-        let manifest = json!({"id": id, "name": "Probe", "version": version, "entry": entry});
+        let manifest = json!({"id": id, "name": "Probe", "version": version, "api": 2, "entry": entry});
         fs::write(bundle.join("plugin.json"), manifest.to_string()).unwrap();
         bundle
     }
@@ -1244,7 +1255,7 @@ mod tests {
     fn the_old_plugin_folder_moves_into_the_suite_once_with_its_consent_and_data() {
         let root = tempfile::tempdir().unwrap();
         let (legacy, suite) = (root.path().join("Plugins"), root.path().join("suite"));
-        let mut old = Registry::open(&legacy);
+        let mut old = Registry::open(&legacy, &app());
         let installed = old.install(&data_bundle(root.path(), "test.moved")).unwrap();
         old.approve(&installed).unwrap();
         std::fs::create_dir_all(old.data_dir("test.moved")).unwrap();
@@ -1252,7 +1263,7 @@ mod tests {
 
         migrate(&legacy, &suite).unwrap();
 
-        let moved = Registry::for_app(&suite, APP_ID);
+        let moved = Registry::for_app(&suite, &app());
         assert!(moved.consent("test.moved").is_some_and(|consent| consent.enabled));
         assert_eq!(std::fs::read_to_string(moved.data_dir("test.moved").join("prefs.json")).unwrap(), "{}");
         assert!(!legacy.exists() && legacy.with_extension("migrated").is_dir());
@@ -1267,7 +1278,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (legacy, suite) = (root.path().join("Plugins"), root.path().join("suite"));
         let id = "test.truncated-store";
-        let mut old = Registry::open(&legacy);
+        let mut old = Registry::open(&legacy, &app());
         let installed = old.install(&data_bundle(root.path(), id)).unwrap();
         old.approve(&installed).unwrap();
         drop(old);
@@ -1279,12 +1290,12 @@ mod tests {
 
         assert_eq!(fs::read(&store).unwrap(), &whole[..whole.len() / 2]);
         assert!(!legacy.with_extension("migrated").exists());
-        assert!(Registry::for_app(&suite, APP_ID).current(id).is_none());
+        assert!(Registry::for_app(&suite, &app()).current(id).is_none());
 
         fs::write(&store, &whole).unwrap();
         migrate(&legacy, &suite).unwrap();
 
-        assert!(Registry::for_app(&suite, APP_ID).consent(id).is_some_and(|consent| consent.enabled));
+        assert!(Registry::for_app(&suite, &app()).consent(id).is_some_and(|consent| consent.enabled));
         assert!(!legacy.exists() && legacy.with_extension("migrated").is_dir());
     }
 
@@ -1294,14 +1305,14 @@ mod tests {
         let (legacy, suite) = (root.path().join("Plugins"), root.path().join("suite"));
         let id = "test.catalogue-migrated";
         let origin = Origin::store("aa", "vendor");
-        let mut old = Registry::open(&legacy);
+        let mut old = Registry::open(&legacy, &app());
         let installed = old.install_from_store(&data_bundle(root.path(), id), origin.clone()).unwrap();
         old.approve(&installed).unwrap();
         drop(old);
 
         migrate(&legacy, &suite).unwrap();
 
-        let mut target = Registry::for_app(&suite, APP_ID);
+        let mut target = Registry::for_app(&suite, &app());
         assert_eq!(target.origin(id), Some(origin));
         let migrated = target.current(id).unwrap();
         assert!(target.approved(&migrated).is_ok());
@@ -1313,7 +1324,7 @@ mod tests {
     fn one_unreadable_old_plugin_does_not_stop_the_others_from_moving() {
         let root = tempfile::tempdir().unwrap();
         let (legacy, suite) = (root.path().join("Plugins"), root.path().join("suite"));
-        let mut old = Registry::open(&legacy);
+        let mut old = Registry::open(&legacy, &app());
         let installed = old.install(&data_bundle(root.path(), "test.good")).unwrap();
         old.approve(&installed).unwrap();
         std::fs::create_dir_all(old.data_dir("test.good")).unwrap();
@@ -1321,13 +1332,13 @@ mod tests {
         let broken = legacy.join("test.broken");
         std::fs::create_dir_all(&broken).unwrap();
         std::fs::write(broken.join("plugin.json"), "not json").unwrap();
-        let interrupted = Registry::for_app(&suite, APP_ID).data_dir("test.good").with_file_name(".test.good.migrating");
+        let interrupted = Registry::for_app(&suite, &app()).data_dir("test.good").with_file_name(".test.good.migrating");
         std::fs::create_dir_all(&interrupted).unwrap();
         std::fs::write(interrupted.join("half.json"), "{").unwrap();
 
         migrate(&legacy, &suite).unwrap();
 
-        let moved = Registry::for_app(&suite, APP_ID);
+        let moved = Registry::for_app(&suite, &app());
         assert!(moved.consent("test.good").is_some_and(|consent| consent.enabled));
         assert!(moved.data_dir("test.good").join("prefs.json").is_file());
         assert!(!moved.data_dir("test.good").join("half.json").exists());
@@ -1339,8 +1350,8 @@ mod tests {
     fn failed_data_copy_stays_disabled_and_retries_without_undoing_other_migrations() {
         let root = tempfile::tempdir().unwrap();
         let (legacy, suite) = (root.path().join("Plugins"), root.path().join("suite"));
-        let mut source = Registry::open(&legacy);
-        let target = Registry::for_app(&suite, APP_ID);
+        let mut source = Registry::open(&legacy, &app());
+        let target = Registry::for_app(&suite, &app());
         for id in ["test.copy-good", "test.copy-failed"] {
             let bundle = source.install(&data_bundle(root.path(), id)).unwrap();
             source.approve(&bundle).unwrap();
@@ -1353,7 +1364,7 @@ mod tests {
 
         migrate(&legacy, &suite).unwrap();
 
-        let mut target = Registry::for_app(&suite, APP_ID);
+        let mut target = Registry::for_app(&suite, &app());
         assert!(target.consent("test.copy-good").unwrap().enabled);
         assert_eq!(fs::read_to_string(target.data_dir("test.copy-good").join("settings.json")).unwrap(), "test.copy-good");
         assert!(target.consent("test.copy-failed").is_none());
@@ -1364,7 +1375,7 @@ mod tests {
         fs::remove_file(blocked).unwrap();
         migrate(&legacy, &suite).unwrap();
 
-        let target = Registry::for_app(&suite, APP_ID);
+        let target = Registry::for_app(&suite, &app());
         assert!(!target.consent("test.copy-good").unwrap().enabled);
         assert!(target.consent("test.copy-failed").unwrap().enabled);
         assert_eq!(fs::read_to_string(target.data_dir("test.copy-failed").join("settings.json")).unwrap(), "test.copy-failed");
@@ -1376,12 +1387,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let suite = root.path().join("suite");
         let id = "test.migration-keeps-choice";
-        let mut source = Registry::open(&root.path().join("Plugins"));
-        let mut launcher = Registry::for_app(&suite, APP_ID);
+        let mut source = Registry::open(&root.path().join("Plugins"), &app());
+        let mut launcher = Registry::for_app(&suite, &app());
         let installed = source.install(&data_bundle(root.path(), id)).unwrap();
         source.approve(&installed).unwrap();
         launcher.install(&installed.dir).unwrap();
-        let mut target = Registry::for_app(&suite, APP_ID);
+        let mut target = Registry::for_app(&suite, &app());
         assert!(target.consent(id).is_none());
         launcher.disable(id).unwrap();
 
@@ -1396,7 +1407,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (legacy, suite) = (root.path().join("Plugins"), root.path().join("suite"));
         let id = "test.migration-crash";
-        let mut source = Registry::open(&legacy);
+        let mut source = Registry::open(&legacy, &app());
         let installed = source.install(&data_bundle(root.path(), id)).unwrap();
         source.approve(&installed).unwrap();
         source.mark_running(&BTreeMap::from([(id.to_string(), installed.folder_digest().unwrap())])).unwrap();
@@ -1404,18 +1415,18 @@ mod tests {
 
         migrate(&legacy, &suite).unwrap();
 
-        let target = Registry::for_app(&suite, APP_ID);
+        let target = Registry::for_app(&suite, &app());
         assert_eq!(target.grants(&target.current(id).unwrap()), Err(Refusal::Disabled));
     }
 
     #[test]
     fn migration_does_not_transfer_consent_to_a_changed_shared_bundle() {
         let root = tempfile::tempdir().unwrap();
-        let mut source = Registry::open(&root.path().join("Plugins"));
-        let mut target = Registry::for_app(&root.path().join("suite"), APP_ID);
+        let mut source = Registry::open(&root.path().join("Plugins"), &app());
+        let mut target = Registry::for_app(&root.path().join("suite"), &app());
         let bundle = source.install(&data_bundle(root.path(), "test.changed-migration")).unwrap();
         source.approve(&bundle).unwrap();
-        let existing = Registry::for_app(&root.path().join("suite"), APP_ID);
+        let existing = Registry::for_app(&root.path().join("suite"), &app());
         let installed = target.install(&bundle.dir).unwrap();
         fs::write(installed.dir.join("a.cube"), "LUT_1D_SIZE 2\n1 1 1\n0 0 0\n").unwrap();
 
@@ -1428,7 +1439,7 @@ mod tests {
     fn a_store_change_restarts_only_the_plugins_it_touched() {
         let root = tempfile::tempdir().unwrap();
         let suite = root.path().join("suite");
-        let mut registry = Registry::for_app(&suite, APP_ID);
+        let mut registry = Registry::for_app(&suite, &app());
         for id in ["test.kept", "test.turned"] {
             let installed = registry.install(&data_bundle(root.path(), id)).unwrap();
             registry.approve(&installed).unwrap();
@@ -1444,7 +1455,7 @@ mod tests {
             assert!(!inner.reconcile_store(None));
         }
 
-        Registry::for_app(&suite, APP_ID).disable("test.turned").unwrap();
+        Registry::for_app(&suite, &app()).disable("test.turned").unwrap();
         let mut inner = plugins.lock();
         assert_ne!(inner.generation, inner.registry.generation());
         assert!(inner.reconcile_store(None));
@@ -1457,14 +1468,14 @@ mod tests {
     fn a_local_approval_also_applies_a_launcher_disable() {
         let root = tempfile::tempdir().unwrap();
         let suite = root.path().join("suite");
-        let mut registry = Registry::for_app(&suite, APP_ID);
+        let mut registry = Registry::for_app(&suite, &app());
         let running = registry.install(&data_bundle(root.path(), "test.launcher-disabled")).unwrap();
         registry.approve(&running).unwrap();
         registry.install(&data_bundle(root.path(), "test.locally-approved")).unwrap();
         let plugins = Plugins::with_registry(registry, Some(suite.clone()), false);
         assert!(plugins.lock().data.contains_key("test.launcher-disabled"));
 
-        Registry::for_app(&suite, APP_ID).disable("test.launcher-disabled").unwrap();
+        Registry::for_app(&suite, &app()).disable("test.launcher-disabled").unwrap();
         let shown = plugins.list().into_iter().find(|info| info.id == "test.locally-approved").unwrap();
         assert_eq!(plugins.approve(&shown.id, shown.digest.as_deref().unwrap(), shown.installation.as_deref().unwrap()).unwrap().state, PluginState::Running);
 
@@ -1477,7 +1488,7 @@ mod tests {
     fn a_plugin_the_catalogue_disables_is_refused_at_load_without_a_network() {
         let root = tempfile::tempdir().unwrap();
         let suite = root.path().join("suite");
-        let mut registry = Registry::for_app(&suite, APP_ID);
+        let mut registry = Registry::for_app(&suite, &app());
         let installed = registry.install(&data_bundle(root.path(), "test.revoked")).unwrap();
         registry.approve(&installed).unwrap();
         let plugins = Plugins::with_registry(registry, Some(suite), false);
@@ -1494,7 +1505,7 @@ mod tests {
     fn a_catalogue_revocation_stops_the_plugin_it_disables_and_leaves_the_others_running_with_their_tasks() {
         let root = tempfile::tempdir().unwrap();
         let suite = root.path().join("suite");
-        let mut registry = Registry::for_app(&suite, APP_ID);
+        let mut registry = Registry::for_app(&suite, &app());
         for id in ["test.revocation-kept", "test.revocation-disabled"] {
             let installed = registry.install(&probe_bundle(root.path(), id, "1.0.0", json!({"wasm": "probe.wasm"}))).unwrap();
             registry.approve(&installed).unwrap();
@@ -1525,7 +1536,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let suite = root.path().join("suite");
         let id = "test.shared-crash";
-        let mut registry = Registry::for_app(&suite, APP_ID);
+        let mut registry = Registry::for_app(&suite, &app());
         let installed = registry.install(&probe_bundle(root.path(), id, "1.0.0", json!({"wasm": "probe.wasm"}))).unwrap();
         registry.approve(&installed).unwrap();
         registry.mark_running(&BTreeMap::from([(id.to_owned(), installed.folder_digest().unwrap())])).unwrap();
@@ -1557,7 +1568,7 @@ mod tests {
     fn a_revocation_of_an_installed_release_a_session_copy_shadows_leaves_the_session_copy_running() {
         let root = tempfile::tempdir().unwrap();
         let suite = root.path().join("suite");
-        let mut registry = Registry::for_app(&suite, APP_ID);
+        let mut registry = Registry::for_app(&suite, &app());
         let id = "test.shadowed";
         let installed = registry.install(&probe_bundle(&root.path().join("installed"), id, "1.0.0", json!({"wasm": "probe.wasm"}))).unwrap();
         registry.approve(&installed).unwrap();
@@ -1586,7 +1597,7 @@ mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let suite = root.path().join("suite");
-        let mut registry = Registry::for_app(&suite, APP_ID);
+        let mut registry = Registry::for_app(&suite, &app());
         let id = "test.repacked";
         let archive = root.path().join("looks.craftplugin");
         let pack = |version: &str| {
@@ -1617,7 +1628,7 @@ mod tests {
         assert_eq!(inner.refused.get(id), Some(&Refusal::Revoked(Severity::Disable)));
 
         pack("1.1.0");
-        Registry::for_app(&suite, APP_ID).install_and_rebind(&archive, craft_ext_store::Origin::store("bb", "vendor")).unwrap();
+        Registry::for_app(&suite, &app()).install_and_rebind(&archive, craft_ext_store::Origin::store("bb", "vendor")).unwrap();
         assert!(inner.reconcile_store_with(None, |_| unreachable!("the catalogue file did not change")));
         assert_eq!(inner.data[id].manifest.version, "1.1.0");
         assert_eq!(inner.refused.get(id), None);
@@ -1627,7 +1638,7 @@ mod tests {
     fn a_native_plugin_is_unavailable_where_native_plugins_cannot_run_and_a_sandboxed_one_still_starts() {
         let root = tempfile::tempdir().unwrap();
         let suite = root.path().join("suite");
-        let mut registry = Registry::for_app(&suite, APP_ID);
+        let mut registry = Registry::for_app(&suite, &app());
         let native_entry = json!({"wasm": "probe.wasm", "native": {format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH): "probe.wasm"}});
         for (id, entry, native) in [("test.unavailable-native", native_entry, true), ("test.unavailable-sandboxed", json!({"wasm": "probe.wasm"}), false)] {
             let installed = registry.install(&probe_bundle(root.path(), id, "1.0.0", entry)).unwrap();
@@ -1648,7 +1659,7 @@ mod tests {
     fn a_store_poll_applies_revocation_and_consent_changes_together() {
         let root = tempfile::tempdir().unwrap();
         let suite = root.path().join("suite");
-        let mut registry = Registry::for_app(&suite, APP_ID);
+        let mut registry = Registry::for_app(&suite, &app());
         for id in ["test.poll-revoked", "test.poll-disabled"] {
             let installed = registry.install(&data_bundle(root.path(), id)).unwrap();
             registry.approve(&installed).unwrap();
@@ -1658,7 +1669,7 @@ mod tests {
         assert!(inner.data.contains_key("test.poll-revoked"));
         assert!(inner.data.contains_key("test.poll-disabled"));
 
-        Registry::for_app(&suite, APP_ID).disable("test.poll-disabled").unwrap();
+        Registry::for_app(&suite, &app()).disable("test.poll-disabled").unwrap();
         let catalogue = suite.join(craft_ext_store::CATALOGUE_DIR);
         fs::create_dir_all(&catalogue).unwrap();
         fs::write(catalogue.join(SNAPSHOT), "").unwrap();
