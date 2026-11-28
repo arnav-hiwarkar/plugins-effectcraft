@@ -14,6 +14,11 @@ const EFFECT: &str = "test.refs.glow.glow";
 fn register() -> MutexGuard<'static, ()> {
     static REGISTERED: Mutex<()> = Mutex::new(());
     let serial = REGISTERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    register_params(vec![DynamicParam { id: "amount".into(), name: "Amount".into(), default: KV::Scalar(1.0), ui: ParamUi::default() }]);
+    serial
+}
+
+fn register_params(params: Vec<DynamicParam>) {
     dynamic::register(DynamicEffect {
         owner: OWNER.into(),
         owner_name: "Refs Glow Pack".into(),
@@ -21,7 +26,7 @@ fn register() -> MutexGuard<'static, ()> {
         id: EFFECT.into(),
         name: "Refs Glow".into(),
         category: "Test".into(),
-        params: vec![DynamicParam { id: "amount".into(), name: "Amount".into(), default: KV::Scalar(1.0), ui: ParamUi::default() }],
+        params,
         render: Box::new(|ctx, buf| ctx.unchanged(buf)),
         shader: None,
         gpu: None,
@@ -39,7 +44,6 @@ fn register() -> MutexGuard<'static, ()> {
         aux: Vec::new(),
         identity: None,
     });
-    serial
 }
 
 fn effect_group(path: &std::path::Path) -> Value {
@@ -244,4 +248,27 @@ fn a_recovered_autosave_and_every_project_copy_name_their_missing_plugin() {
         assert_eq!(opened["plugins"], json!([{"id": OWNER, "version": "2.1.0", "installed": null, "status": "missing"}]), "{copy}");
         assert_eq!(crate::plugin_refs::plugin_name(&s.project, OWNER), "Refs Glow Pack", "{copy}");
     }
+}
+
+#[test]
+fn a_plugin_that_restarts_with_new_params_upgrades_its_effects_without_an_undo_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let _registered = register();
+    let mut s = Session::new();
+    s.execute("comp.new", json!({"name": "Main"})).unwrap();
+    let layer = s.execute("layer.newSolid", json!({})).unwrap()["layer"].clone();
+    s.execute("effect.apply", json!({"layer": layer, "effect": EFFECT})).unwrap();
+    s.execute("file.saveAs", json!({"path": dir.path().join("p.ecproj")})).unwrap();
+    let undo = s.history.undo.len();
+    let before = dynamic::snapshot();
+    register_params(vec![
+        DynamicParam { id: "amount".into(), name: "Amount".into(), default: KV::Scalar(1.0), ui: ParamUi::default() },
+        DynamicParam { id: "spread".into(), name: "Spread".into(), default: KV::Scalar(2.0), ui: ParamUi::default() },
+    ]);
+    let changed = dynamic::changed_since(&before);
+    assert!(changed.contains(EFFECT), "{changed:?}");
+    s.upgrade_plugin_effects(&changed);
+    assert!(s.execute("prop.get", json!({"layer": layer, "path": "effects/#1/spread"})).is_ok(), "the effect has the new param");
+    assert_eq!(s.history.undo.len(), undo, "no undo step");
+    assert!(!s.is_dirty(), "a saved project stays saved");
 }

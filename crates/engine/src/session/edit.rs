@@ -177,6 +177,33 @@ impl Session {
         true
     }
 
+    /// Bring the instances of `effects`, plug-in effects that started, stopped or changed, up to
+    /// date with the registry as opening the project does: no undo step, and a project without
+    /// unsaved changes stays without them. Only layers holding one of them are looked at.
+    pub fn upgrade_plugin_effects(&mut self, effects: &std::collections::BTreeSet<String>) -> Upgraded {
+        use effectcraft_project::{GroupKind, Node};
+        let holds = |l: &effectcraft_project::Layer| {
+            l.effects().is_some_and(|fx| {
+                fx.children.iter().any(|n| matches!(n, Node::Group(g) if matches!(&g.kind, GroupKind::Effect { effect } if effects.contains(effect))))
+            })
+        };
+        if !self.project.comps().any(|(_, c)| c.layers.iter().any(holds)) {
+            return Upgraded::default();
+        }
+        let mut p = (*self.project).clone();
+        let upgraded = upgrade_layers(&mut p, holds);
+        if p.same_content(&self.project) {
+            return upgraded;
+        }
+        let clean = !self.is_dirty();
+        self.project = Arc::new(p);
+        if clean {
+            self.saved_project = self.project.clone();
+        }
+        self.bump();
+        upgraded
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.revision != self.saved_revision
     }
@@ -272,19 +299,29 @@ impl Session {
 /// (`Layer: Effect: Parameter`).
 #[must_use = "what lost its animation or kept its state is reported to the user"]
 pub fn upgrade_effects(p: &mut Project) -> Upgraded {
+    upgrade_layers(p, |_| true)
+}
+
+/// [`upgrade_effects`] of the layers `picked` chooses; every layer when the project is from
+/// before effect space.
+fn upgrade_layers(p: &mut Project, picked: impl Fn(&effectcraft_project::Layer) -> bool) -> Upgraded {
     let mut upgraded = Upgraded::default();
     let to_effect_space = p.schema < effectcraft_project::SCHEMA_EFFECT_SPACE;
+    let picked = |l: &effectcraft_project::Layer| to_effect_space || picked(l);
     // Effect bounds per layer: (size, top-left in layer coordinates).
     let mut bounds = std::collections::HashMap::new();
     for (cid, c) in p.comps() {
-        for l in &c.layers {
+        for l in c.layers.iter().filter(|l| picked(l)) {
             bounds.insert((*cid, l.id), effectcraft_render::effect_bounds(p, c, l));
         }
     }
     let mut next = p.next_id;
     for (cid, it) in p.items.iter_mut() {
         let effectcraft_project::ItemKind::Comp(c) = &mut it.kind else { continue };
-        for l in &mut std::sync::Arc::make_mut(c).layers {
+        if !c.layers.iter().any(&picked) {
+            continue;
+        }
+        for l in std::sync::Arc::make_mut(c).layers.iter_mut().filter(|l| picked(l)) {
             let (size, origin) = bounds.get(&(*cid, l.id)).copied().unwrap_or(([100.0, 100.0], [0.0; 2]));
             // Effect space starts at the bounds' top-left: positions move by minus that corner.
             // Adjustment layers run their effects on the comp below as it is: nothing moves.

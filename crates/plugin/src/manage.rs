@@ -13,6 +13,7 @@ use craft_ext_store::{APPS_DIR, Consent, location};
 use craft_plugin_host::PluginImage;
 use craft_plugin_host::ui::PanelPlace;
 use craft_plugin_host::{Bundle, BundleError, EffectRegistry, Limits, Permission, Plugin, Refusal, Registry, RunMode, TaskState};
+use effectcraft_engine::effects::dynamic::Registered;
 use effectcraft_engine::{EngineError, PluginContext, PluginItem, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -509,22 +510,19 @@ impl Plugins {
     }
 
     pub fn poll_store(&self, session: &mut Session) {
-        let before = effectcraft_engine::effects::dynamic::generation();
+        let before = effectcraft_engine::effects::dynamic::snapshot();
         if self.lock().poll_store(craft_ext_market::cached_revocations) {
-            self.refresh_session(session, before);
+            self.refresh_session(session, &before);
         }
     }
 
-    fn refresh_session(&self, session: &mut Session, effects_before: u64) {
+    fn refresh_session(&self, session: &mut Session, effects_before: &[Arc<Registered>]) {
         session.set_plugin_items(self.items());
-        if effectcraft_engine::effects::dynamic::generation() != effects_before {
-            match session.edit("Update Plug-in Effects", None, |project, _| Ok(effectcraft_engine::upgrade_effects(project))) {
-                Ok(upgraded) => {
-                    upgraded.lost.iter().for_each(|lost| log::warn!("{lost} lost its animation when its plug-in started"));
-                    upgraded.kept.into_iter().for_each(|kept| session.toast(kept));
-                }
-                Err(error) => log::warn!("the open project's plug-in effects were not updated: {error}"),
-            }
+        let changed = effectcraft_engine::effects::dynamic::changed_since(effects_before);
+        if !changed.is_empty() {
+            let upgraded = session.upgrade_plugin_effects(&changed);
+            upgraded.lost.iter().for_each(|lost| log::warn!("{lost} lost its animation when its plug-in started"));
+            upgraded.kept.into_iter().for_each(|kept| session.toast(kept));
         }
     }
 
@@ -1072,7 +1070,7 @@ fn command(session: &mut Session, id: &str, params: &Value) -> effectcraft_engin
     let plugins = plugins().ok_or_else(|| failed("plugins are not available".into()))?;
     let text = |key: &str| params.get(key).and_then(Value::as_str).ok_or_else(|| failed(format!("`{id}` needs a `{key}` string")));
     let info = |info: PluginInfo| serde_json::to_value(info).map_err(|e| failed(e.to_string()));
-    let effects_before = effectcraft_engine::effects::dynamic::generation();
+    let effects_before = effectcraft_engine::effects::dynamic::snapshot();
     let result = match id {
         "plugin.list" => Ok(json!(plugins.list())),
         "plugin.install" => plugins.install(Path::new(text("path")?)).map_err(failed).and_then(info),
@@ -1123,7 +1121,7 @@ fn command(session: &mut Session, id: &str, params: &Value) -> effectcraft_engin
         }
         _ => Err(failed(format!("unknown plugin command `{id}`"))),
     };
-    plugins.refresh_session(session, effects_before);
+    plugins.refresh_session(session, &effects_before);
     result
 }
 
