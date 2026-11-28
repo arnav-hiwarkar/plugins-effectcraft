@@ -1,12 +1,14 @@
+use craft_plugin::{CoreCall, RasterCall};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
-use craft_plugin::{PixelAspect, Shutter, WorkingSpace};
+use craft_plugin::{PixelAspect, Primaries, Shutter, TimeCx, Transfer, WorkingSpace};
 use craft_plugin_host::kernels::{self, Lowered, StepImage};
 use craft_plugin_host::{
-    AuxPlanes, Blend, Call, Camera, Channel, Cull, Draw, EffectRegistry, EffectSpec, Focus, Gradient as WireGradient, Host, LayerPlacement, Layout, Light,
-    LightKind, MaskPath, Memo, Param, ParamKind, ParamValues, ParamsAt, Pixels, Place, PlanData, PlanImage, Rect, RenderCx, Scene, Value as Wire,
+    AuxPlanes, Blend, Call, CallHost, Camera, Channel, Cull, Draw, EffectSpec, Focus, Gradient as WireGradient, Headless, LayerPlacement, Layout, Light,
+    LightKind, MaskPath, Memo, Offer, Param, ParamKind, ParamValues, ParamsAt, Pixels, Place, PlanData, PlanImage, RasterCx, RasterRegistry, Read, Rect, Scene,
+    Value as Wire,
 };
 use effectcraft_engine::color::ColorSpace;
 use effectcraft_engine::effects::dynamic::{
@@ -30,8 +32,17 @@ pub(crate) fn effect_id(plugin: &str, effect: &str) -> String {
 
 pub(crate) struct Engine;
 
-impl EffectRegistry for Engine {
-    type Loaded = Loaded;
+/// What EffectCraft answers of what an effect may read.
+impl Offer for Engine {
+    fn offers(&self, read: &Read) -> bool {
+        matches!(read, Read::OtherFrames | Read::Scene | Read::Aux(_) | Read::Masks | Read::ParamHistory)
+    }
+}
+
+impl RasterRegistry for Engine {
+    fn supports(&self, _kind: &craft_plugin_host::ParamKind) -> bool {
+        true
+    }
 
     fn register(&self, loaded: &Arc<Loaded>) {
         register(loaded);
@@ -65,9 +76,9 @@ fn register(loaded: &Arc<Loaded>) {
             shader: Some(Arc::from(spec.shader.as_deref().unwrap_or_default())),
             gpu: Some(gpu),
             time_dependent: spec.time_dependent,
-            reads_other_frames: spec.reads_other_frames,
-            reads_comp_scene: spec.reads_scene,
-            reads_param_history: spec.reads_param_history,
+            reads_other_frames: spec.reads.contains(&Read::OtherFrames),
+            reads_comp_scene: spec.reads.contains(&Read::Scene),
+            reads_param_history: spec.reads.contains(&Read::ParamHistory),
             presets: spec.presets.iter().map(|preset| (preset.name.clone(), preset_values(spec, &preset.values))).collect(),
             revision: loaded.revision,
             files: Some(revision_stamp(loaded.clone())),
@@ -77,7 +88,7 @@ fn register(loaded: &Arc<Loaded>) {
             param_state: Some(Box::new(move |id, value| {
                 state_params.iter().find(|param| param.id == id).map_or([true, true], |param| param_state(param, value))
             })),
-            aux: Channel::unique(&spec.reads_aux).iter().flat_map(aux_lookups).collect(),
+            aux: Channel::unique(&reads_aux(spec)).iter().flat_map(aux_lookups).collect(),
             identity: (!spec.identity.is_empty()).then(|| -> dynamic::IdentityDyn { Box::new(move |ctx| passes_through(&identity_spec, ctx)) }),
         });
         if spec.shader.is_none()
@@ -87,6 +98,10 @@ fn register(loaded: &Arc<Loaded>) {
             let _ = registered.gpu_probe.set(Box::new(move || default_plan_runs_on_gpu(&probe_plugin, &probe_spec)));
         }
     }
+}
+
+fn reads_aux(spec: &EffectSpec) -> Vec<Channel> {
+    spec.reads.iter().filter_map(|read| if let Read::Aux(channel) = read { Some(channel.clone()) } else { None }).collect()
 }
 
 fn plan_runs_on_gpu(spec: &EffectSpec, plan: &craft_plugin_host::Plan) -> bool {
@@ -99,15 +114,11 @@ fn mark_gpu_planned(id: &str) {
     }
 }
 
-struct Quiet;
-
-impl Host for Quiet {}
-
 fn default_plan_runs_on_gpu(loaded: &Loaded, spec: &EffectSpec) -> bool {
     let grid = Grid { width: PROBE_SIDE, height: PROBE_SIDE, offset: [0.0; 2], scale: 1.0 };
     let layer_size = [f64::from(PROBE_SIDE); 2];
-    let cx = RenderCx { params: wire_params(spec, &Params::default(), layer_size, grid), scale: 1.0, layer_size, size: [PROBE_SIDE; 2], ..RenderCx::default() };
-    let layout = loaded.plugin.call::<Layout>(&Call::Layout { effect: spec.id.clone(), cx }, None, &mut Quiet);
+    let cx = RasterCx { params: wire_params(spec, &Params::default(), layer_size, grid), scale: 1.0, layer_size, size: [PROBE_SIDE; 2], ..RasterCx::default() };
+    let layout = loaded.plugin.call::<Layout>(&Call::Raster(RasterCall::Layout { effect: spec.id.clone(), cx }), None, CallHost::Core(&mut Headless));
     layout.is_ok_and(|layout| layout.gpu.is_some_and(|plan| plan_runs_on_gpu(spec, &plan)))
 }
 
@@ -171,7 +182,15 @@ fn declare(param: &Param) -> DynamicParam {
         ParamKind::Percent { default, .. } => (Value::Scalar(*default), ParamUi::Percent),
         ParamKind::Angle { default } => (Value::Scalar(*default), ParamUi::Angle),
         ParamKind::Checkbox { default } => (Value::Bool(*default), ParamUi::Checkbox),
-        ParamKind::Popup { options, default } => (Value::Enum(*default), ParamUi::Popup { options: options.clone() }),
+        ParamKind::Choice { options, default } => {
+            let at = options.iter().position(|option| option.id == *default).unwrap_or(0);
+            (Value::Enum(u32::try_from(at).unwrap_or(0)), ParamUi::Popup { options: options.iter().map(|option| option.label.clone()).collect() })
+        }
+        ParamKind::Int { default, min, max } => {
+            let (min, max) = (*min as f64, *max as f64);
+            (Value::Scalar(*default as f64), ParamUi::Slider { min, max, slider_min: min, slider_max: max, decimals: 0 })
+        }
+        ParamKind::File { .. } => (Value::Str(String::new()), ParamUi::Text),
         ParamKind::Point { default } => (Value::Vec2(*default), ParamUi::Point),
         ParamKind::Point3 { default } => (Value::Vec3(*default), ParamUi::Point3),
         ParamKind::Color { default } => (Value::Color(*default), ParamUi::Color),
@@ -206,7 +225,11 @@ impl ParamValues for Placed {
 
     fn from_wire(param: &Param, value: Wire) -> Option<Value> {
         Some(match (&param.kind, param.fit(value).ok()?) {
-            (ParamKind::Popup { options, .. }, Wire::Number(n)) => Value::Enum((n as u32).min(options.len().saturating_sub(1) as u32)),
+            (ParamKind::Choice { options, default }, Wire::Text(id)) => {
+                let at = options.iter().position(|option| option.id == id).or_else(|| options.iter().position(|option| option.id == *default));
+                Value::Enum(at.and_then(|at| u32::try_from(at).ok()).unwrap_or(0))
+            }
+            (_, Wire::File(file)) => Value::Str(file.path),
             (ParamKind::Mask | ParamKind::Layer, _) => return None,
             (_, Wire::Number(n)) => Value::Scalar(n),
             (_, Wire::Bool(b)) => Value::Bool(b),
@@ -223,7 +246,17 @@ impl ParamValues for Placed {
         match &param.kind {
             ParamKind::Slider { .. } | ParamKind::Percent { .. } | ParamKind::Angle { .. } => Wire::Number(value.as_f64()),
             ParamKind::Checkbox { .. } => Wire::Bool(value.as_bool()),
-            ParamKind::Popup { .. } | ParamKind::Mask => Wire::Number(f64::from(value.as_enum())),
+            ParamKind::Mask => Wire::Number(f64::from(value.as_enum())),
+            ParamKind::Int { .. } => Wire::Number(value.as_f64().round()),
+            ParamKind::Choice { options, default } => {
+                let picked = usize::try_from(value.as_enum()).ok().and_then(|at| options.get(at)).map_or(default.as_str(), |option| option.id.as_str());
+                Wire::Text(picked.to_string())
+            }
+            ParamKind::File { .. } => match value {
+                Value::Str(path) => craft_plugin_host::file_ref(std::path::Path::new(path))
+                    .map_or_else(|_| Wire::File(craft_plugin::FileRef { path: path.clone(), ..Default::default() }), Wire::File),
+                _ => Wire::File(craft_plugin::FileRef::default()),
+            },
             ParamKind::Point { .. } => Wire::List(to_px(grid, value.as_vec2()).to_vec()),
             ParamKind::Point3 { .. } => {
                 let [x, y, z] = value.as_vec3();
@@ -280,6 +313,7 @@ fn wire_to_saved(spec: &EffectSpec, id: &str, value: Wire) -> Option<Value> {
         return Placed::from_wire(param, value);
     }
     Some(match value {
+        Wire::File(file) => Value::Str(file.path),
         Wire::Number(n) => Value::Scalar(n),
         Wire::Bool(b) => Value::Bool(b),
         Wire::List(v) if v.len() == 2 => Value::Vec2([v[0], v[1]]),
@@ -293,8 +327,8 @@ fn wire_to_saved(spec: &EffectSpec, id: &str, value: Wire) -> Option<Value> {
 
 fn migrate(loaded: &Loaded, spec: &EffectSpec, from: u32, values: &mut BTreeMap<String, Value>) -> Result<(), String> {
     let sent: BTreeMap<String, Wire> = values.iter().filter_map(|(id, value)| Some((id.clone(), saved_to_wire(value)?))).collect();
-    let call = Call::Migrate { effect: spec.id.clone(), from, values: sent.clone() };
-    let migrated: BTreeMap<String, Wire> = loaded.plugin.call(&call, None, &mut Quiet).map_err(|error| error.to_string())?;
+    let call = Call::Core(CoreCall::Migrate { effect: spec.id.clone(), from, values: sent.clone() });
+    let migrated: BTreeMap<String, Wire> = loaded.plugin.call(&call, None, CallHost::Core(&mut Headless)).map_err(|error| error.to_string())?;
     for id in sent.keys().filter(|id| !migrated.contains_key(*id)) {
         values.remove(id);
     }
@@ -339,26 +373,27 @@ fn warn_dropped_stops(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid:
     }
 }
 
-fn render_cx(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid) -> RenderCx {
+fn render_cx(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid) -> RasterCx {
     warn_dropped_stops(loaded, spec, ctx, grid);
-    RenderCx {
+    RasterCx {
         params: wire_params(spec, ctx.params, ctx.layer_size, grid),
-        time: ctx.time,
-        comp_time: ctx.env.comp_time,
-        frame_rate: ctx.fps(),
         scale: grid.scale,
         layer_size: ctx.layer_size,
         offset: grid.offset,
         size: [grid.width, grid.height],
         instance: ctx.env.instance,
         float: ctx.env.float_depth,
-        linear: ctx.env.working_linear,
+        space: working_space(ctx.env.working_space, ctx.env.working_linear),
+        time: Some(TimeCx {
+            time: ctx.time,
+            comp_time: ctx.env.comp_time,
+            frame_rate: ctx.fps(),
+            shutter: ctx.env.shutter.map(|(angle, phase, samples)| Shutter { angle, phase, samples }),
+            span: ctx.env.comp.map(|comp| comp.layer_in_out),
+            comp_duration: ctx.env.comp.map_or(0.0, |comp| comp.duration),
+        }),
         seed: ctx.seed,
         pixel_aspect: ctx.env.comp.map_or_else(PixelAspect::default, |comp| pixel_aspect(comp.pixel_aspect)),
-        working_space: ctx.env.working_space.and_then(|space| working_space(space, ctx.env.working_linear)),
-        shutter: ctx.env.shutter.map(|(angle, phase, samples)| Shutter { angle, phase, samples }),
-        span: ctx.env.comp.map(|comp| comp.layer_in_out),
-        comp_duration: ctx.env.comp.map_or(0.0, |comp| comp.duration),
         adjustment: ctx.adjustment,
     }
 }
@@ -367,17 +402,19 @@ pub(crate) fn pixel_aspect(aspect: f64) -> PixelAspect {
     if aspect.is_finite() && aspect > 0.0 { PixelAspect(aspect) } else { PixelAspect::default() }
 }
 
-fn working_space(space: ColorSpace, linear: bool) -> Option<WorkingSpace> {
-    Some(match space {
-        ColorSpace::Srgb if linear => WorkingSpace::SrgbLinear,
-        ColorSpace::Srgb => WorkingSpace::Srgb,
-        ColorSpace::Rec709 => WorkingSpace::Rec709,
-        ColorSpace::Rec2020 => WorkingSpace::Rec2020,
-        ColorSpace::DisplayP3 => WorkingSpace::DisplayP3,
-        ColorSpace::AcesCg => WorkingSpace::Acescg,
-        ColorSpace::Aces2065 => WorkingSpace::Aces2065,
-        ColorSpace::Rec2100Pq | ColorSpace::Rec2100Hlg => return None,
-    })
+/// The working space as API 3 names it: primaries and transfer. A space the kit has no primaries for renders as linear
+/// or sRGB-encoded Rec.709, as before.
+fn working_space(space: Option<ColorSpace>, linear: bool) -> WorkingSpace {
+    let transfer = if linear { Transfer::Linear } else { Transfer::Srgb };
+    let (primaries, transfer) = match space {
+        Some(ColorSpace::Rec2020) => (Primaries::Rec2020, transfer),
+        Some(ColorSpace::DisplayP3) => (Primaries::P3, transfer),
+        Some(ColorSpace::AcesCg) => (Primaries::AcesCg, Transfer::Linear),
+        Some(ColorSpace::Rec2100Pq) => (Primaries::Rec2020, Transfer::Pq),
+        Some(ColorSpace::Rec2100Hlg) => (Primaries::Rec2020, Transfer::Hlg),
+        _ => (Primaries::Rec709, transfer),
+    };
+    WorkingSpace { primaries, transfer, hdr_white_nits: None }
 }
 
 impl Plugins {
@@ -408,20 +445,16 @@ impl RenderHost<'_, '_> {
     }
 }
 
-impl Host for RenderHost<'_, '_> {
-    fn effect(&self) -> Option<&EffectSpec> {
-        Some(self.spec)
-    }
-
-    fn cancel(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+impl RenderHost<'_, '_> {
+    fn host_cancel(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
         self.ctx.env.host?.cancel()
     }
 
-    fn finish(&mut self, written: &mut [craft_plugin_host::Pixel]) {
+    fn host_finish(&mut self, written: &mut [craft_plugin_host::Pixel]) {
         self.ctx.quantize_chunk(written);
     }
 
-    fn layer(&mut self, param: &str, comp_time: Option<f64>) -> Option<Pixels> {
+    fn host_layer(&mut self, param: &str, comp_time: Option<f64>) -> Option<Pixels> {
         let other = match comp_time {
             None => self.ctx.layer_param(param, true)?,
             Some(time) => {
@@ -432,12 +465,12 @@ impl Host for RenderHost<'_, '_> {
         self.on_grid(&other)
     }
 
-    fn source(&mut self, layer_time: f64) -> Option<Pixels> {
+    fn host_source(&mut self, layer_time: f64) -> Option<Pixels> {
         let buf = self.ctx.env.host?.self_at(layer_time, self.ctx.env.effect_index)?;
         self.on_grid(&LayerPixels { buf, size: self.ctx.layer_size })
     }
 
-    fn masks(&mut self) -> Vec<MaskPath> {
+    fn host_masks(&mut self) -> Vec<MaskPath> {
         let grid = self.grid;
         let convert = |mask: &MaskShape| MaskPath {
             name: mask.name.clone(),
@@ -449,7 +482,7 @@ impl Host for RenderHost<'_, '_> {
         self.ctx.env.masks.iter().map(convert).collect()
     }
 
-    fn aux(&mut self, channels: &[Channel], rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<AuxPlanes>, String> {
+    fn host_aux(&mut self, channels: &[Channel], rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<AuxPlanes>, String> {
         let Some(aux) = source_aux(self.aux, self.ctx) else { return Ok(None) };
         let Grid { width: frame_width, height: frame_height, offset, scale } = self.grid;
         let [width, height] = size.unwrap_or([frame_width, frame_height]);
@@ -481,7 +514,7 @@ impl Host for RenderHost<'_, '_> {
         Ok(Some(AuxPlanes { width, height: rows.len() as u32, planes }))
     }
 
-    fn params_at(&mut self, layer_time: f64) -> Option<ParamsAt> {
+    fn host_params_at(&mut self, layer_time: f64) -> Option<ParamsAt> {
         let host = self.ctx.env.host?;
         let params = host.params_at(layer_time)?;
         Some(ParamsAt {
@@ -491,22 +524,172 @@ impl Host for RenderHost<'_, '_> {
         })
     }
 
-    fn scene(&mut self) -> Option<Scene> {
+    fn host_scene(&mut self) -> Option<Scene> {
         Some(wire_scene(self.ctx.env.host?.comp_scene()?))
     }
 
-    fn scene_at(&mut self, comp_time: f64) -> Option<Scene> {
+    fn host_scene_at(&mut self, comp_time: f64) -> Option<Scene> {
         Some(wire_scene(self.ctx.env.host?.comp_scene_at(comp_time)?))
     }
 
-    fn data(&mut self, plugin: &str, _place: Place, key: &str) -> Result<Option<Vec<u8>>, String> {
+    fn host_data(&mut self, plugin: &str, _place: Place, key: &str) -> Result<Option<Vec<u8>>, String> {
         Ok(self.ctx.env.host.and_then(|host| host.layer_data(plugin, key)))
     }
 
-    fn placement(&mut self, param: &str, comp_time: Option<f64>) -> Option<LayerPlacement> {
+    fn host_placement(&mut self, param: &str, comp_time: Option<f64>) -> Option<LayerPlacement> {
         let layer = self.ctx.params.get(param)?.as_layer()?;
         let placement = self.ctx.env.host?.placement(layer, comp_time)?;
         Some(LayerPlacement { matrix: placement.matrix, opacity: placement.opacity, size: placement.size })
+    }
+}
+
+impl craft_plugin_host::CoreHost for RenderHost<'_, '_> {
+    fn revision(&self) -> u64 {
+        0
+    }
+
+    fn access(&self, _a_command: &str, _a_params: &serde_json::Value) -> craft_plugin_host::Access {
+        craft_plugin_host::Access::Refused("commands are not available here".into())
+    }
+
+    fn command(&mut self, _a_id: &str, _a_params: serde_json::Value) -> craft_plugin_host::Answer<serde_json::Value> {
+        craft_plugin_host::Answer::Refused("commands are not available here".into())
+    }
+
+    fn notify(&mut self, _a_message: &str) {}
+
+    fn pick_file(&mut self, _a_request: &craft_plugin::PickFile) -> craft_plugin_host::Answer<Option<std::path::PathBuf>> {
+        craft_plugin_host::Answer::Refused("a file dialog is not available here".into())
+    }
+
+    fn form(&mut self, _a_form: &craft_plugin::Form) -> craft_plugin_host::Answer<Option<std::collections::BTreeMap<String, craft_plugin::Value>>> {
+        craft_plugin_host::Answer::Refused("a form cannot open here".into())
+    }
+
+    fn command_state(&mut self, _a_command: &str, _a_enabled: bool, _a_checked: Option<bool>) -> Result<(), String> {
+        Err("this app does not show plugin command state".into())
+    }
+
+    fn panel(&mut self, _a_panel: &str, _a_instance: Option<&str>, _a_open: bool) -> Result<(), String> {
+        Err("this app cannot open or close plugin panels".into())
+    }
+
+    fn project_closed(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        None
+    }
+
+    fn cancel(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        self.host_cancel()
+    }
+
+    fn clipboard(&mut self) -> Result<String, String> {
+        Err("the clipboard is not available here".into())
+    }
+
+    fn set_clipboard(&mut self, _a_text: &str) -> Result<(), String> {
+        Err("the clipboard is not available here".into())
+    }
+
+    fn data(&mut self, _a_plugin: &str, _a_place: craft_plugin::Place, _a_key: &str) -> Result<Option<Vec<u8>>, String> {
+        self.host_data(_a_plugin, _a_place, _a_key)
+    }
+
+    fn set_data(&mut self, _a_plugin: &str, _a_place: craft_plugin::Place, _a_key: &str, _a_value: Option<Vec<u8>>) -> Result<(), String> {
+        Err("this app keeps no plugin data here".into())
+    }
+}
+
+impl craft_plugin_host::RasterHost for RenderHost<'_, '_> {
+    fn file(&mut self, param: &str) -> Result<Vec<u8>, String> {
+        Err(format!("EffectCraft does not keep file params yet, so `{param}` has no file"))
+    }
+
+    fn effect(&self) -> &craft_plugin::EffectSpec {
+        self.spec
+    }
+
+    fn layer(&mut self, _a_param: &str) -> Option<craft_plugin_host::Pixels> {
+        self.host_layer(_a_param, None)
+    }
+
+    fn masks(&mut self) -> Vec<craft_plugin::MaskPath> {
+        self.host_masks()
+    }
+
+    fn mask_coverage(
+        &mut self,
+        _a_mask: Option<u32>,
+        _a_rows: Option<[u32; 2]>,
+        _a_size: Option<[u32; 2]>,
+    ) -> Result<Option<craft_plugin_host::Coverage>, String> {
+        Ok(None)
+    }
+
+    fn aux(
+        &mut self,
+        _a_channels: &[craft_plugin::Channel],
+        _a_rows: Option<[u32; 2]>,
+        _a_size: Option<[u32; 2]>,
+    ) -> Result<Option<craft_plugin_host::AuxPlanes>, String> {
+        self.host_aux(_a_channels, _a_rows, _a_size)
+    }
+
+    fn read_key(&mut self, _a_read: &craft_plugin::Read) -> u64 {
+        0
+    }
+
+    fn finish(&mut self, _a_written: &mut [craft_plugin::Pixel]) {
+        self.host_finish(_a_written)
+    }
+
+    fn finish_writes(&self) -> bool {
+        true
+    }
+}
+
+impl craft_plugin_host::TimeReadsHost for RenderHost<'_, '_> {
+    fn layer_at(&mut self, _a_param: &str, _a_comp_time: f64) -> Option<craft_plugin_host::Pixels> {
+        self.host_layer(_a_param, Some(_a_comp_time))
+    }
+
+    fn source(&mut self, _a_layer_time: f64) -> Option<craft_plugin_host::Pixels> {
+        self.host_source(_a_layer_time)
+    }
+
+    fn params_at(&mut self, _a_layer_time: f64) -> Option<craft_plugin::ParamsAt> {
+        self.host_params_at(_a_layer_time)
+    }
+
+    fn frame(&mut self, _a_request: &craft_plugin::FrameRequest) -> Result<craft_plugin_host::Pixels, String> {
+        Err("frames are not available here".into())
+    }
+
+    fn audio(&mut self, _a_request: &craft_plugin::AudioRequest) -> Result<craft_plugin_host::Samples, String> {
+        Err("audio is not available here".into())
+    }
+}
+
+impl craft_plugin_host::SceneHost for RenderHost<'_, '_> {
+    fn scene(&mut self) -> Option<craft_plugin::Scene> {
+        self.host_scene()
+    }
+
+    fn scene_at(&mut self, _a_comp_time: f64) -> Option<craft_plugin::Scene> {
+        self.host_scene_at(_a_comp_time)
+    }
+
+    fn placement(&mut self, _a_param: &str, _a_comp_time: Option<f64>) -> Option<craft_plugin::LayerPlacement> {
+        self.host_placement(_a_param, _a_comp_time)
+    }
+}
+
+impl craft_plugin_host::RasterCallHost for RenderHost<'_, '_> {
+    fn time(&mut self) -> Option<&mut dyn craft_plugin_host::TimeReadsHost> {
+        Some(self)
+    }
+
+    fn scene(&mut self) -> Option<&mut dyn craft_plugin_host::SceneHost> {
+        Some(self)
     }
 }
 
@@ -561,11 +744,11 @@ fn layout(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid, aux: 
 }
 
 fn staged_layout(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid, aux: &SourceAux, memo: Option<&Memo>) -> Layout {
-    let call = Call::Layout { effect: spec.id.clone(), cx: render_cx(loaded, spec, ctx, grid) };
+    let call = Call::Raster(RasterCall::Layout { effect: spec.id.clone(), cx: render_cx(loaded, spec, ctx, grid) });
     let mut host = RenderHost { ctx, grid, spec, aux };
     let layout = match memo {
-        Some(memo) => loaded.plugin.call_staged(&call, &mut host, memo),
-        None => loaded.plugin.call(&call, None, &mut host),
+        Some(memo) => loaded.plugin.call_staged(&call, CallHost::Raster(&mut host), memo),
+        None => loaded.plugin.call(&call, None, CallHost::Raster(&mut host)),
     };
     let mut layout: Layout = layout.unwrap_or_default();
     layout.padding = craft_plugin_host::applied_padding(layout.padding, [grid.width, grid.height]);
@@ -579,7 +762,7 @@ pub(crate) fn passes_through(spec: &EffectSpec, ctx: &EffectCtx) -> bool {
 }
 
 fn margin(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, scale: f64) -> Option<f64> {
-    if spec.reads_other_frames || !spec.reads_aux.is_empty() {
+    if spec.reads.contains(&Read::OtherFrames) || !reads_aux(spec).is_empty() {
         return None;
     }
     let [width, height] = ctx.layer_size.map(|side| (side * scale).ceil().clamp(1.0, f64::from(u32::MAX)) as u32);
@@ -603,7 +786,7 @@ fn shown_area(ctx: &EffectCtx, grid: Grid) -> Option<Rect> {
 fn render(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, mut buf: Buf) -> Buf {
     let aux = SourceAux::new();
     let layout = layout(loaded, spec, ctx, grid_of(&buf), &aux);
-    if !spec.reads_aux.is_empty() {
+    if !reads_aux(spec).is_empty() {
         source_aux(&aux, ctx);
     }
     if spec.shader.is_none() && layout.gpu.as_ref().is_some_and(|plan| plan_runs_on_gpu(spec, plan)) {
@@ -659,7 +842,7 @@ fn planned(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid, memo
     let [left, top, right, bottom] = layout.padding;
     let frame = [grid.width.saturating_add(left).saturating_add(right), grid.height.saturating_add(top).saturating_add(bottom)];
     let refused = plan.validate(frame).and_then(|()| {
-        if plan.sources.is_empty() || spec.reads_other_frames {
+        if plan.sources.is_empty() || spec.reads.contains(&Read::OtherFrames) {
             Ok(())
         } else {
             Err("the plan reads source frames at other times; declare `.reads_other_frames()` on the effect".to_string())

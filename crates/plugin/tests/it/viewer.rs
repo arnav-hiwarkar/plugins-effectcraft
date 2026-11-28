@@ -235,7 +235,7 @@ fn a_plugin_built_before_viewer_controls_loads_renders_and_keeps_the_built_in_cr
     let mut app = app("test.viewer-before", &[]);
     let bundle = tempfile::tempdir().unwrap();
     std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/legacy/legacy.wasm"), bundle.path().join("legacy.wasm")).unwrap();
-    let manifest = json!({"id": "test.viewer-legacy", "name": "Legacy", "version": "1.0.0", "entry": {"wasm": "legacy.wasm"}, "permissions": []});
+    let manifest = json!({"id": "test.viewer-legacy", "name": "Legacy", "version": "1.0.0", "api": 3, "entry": {"wasm": "legacy.wasm"}, "permissions": []});
     std::fs::write(bundle.path().join("plugin.json"), manifest.to_string()).unwrap();
     app.plugins.load_for_session(bundle.path()).expect("a plugin built before viewer controls loads");
     assert!(!tools().iter().any(|(plugin, _)| plugin == "test.viewer-legacy"), "it has no tools");

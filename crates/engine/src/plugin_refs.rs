@@ -46,7 +46,7 @@ pub(crate) fn on_open(p: &Project) -> Vec<Value> {
             continue;
         }
         let status = if installed.is_some() { "differentVersion" } else { "missing" };
-        found.push(json!({"id": used.id, "version": used.version, "installed": installed, "status": status}));
+        found.push(json!({"id": used.id, "version": used.version, "api": 3, "installed": installed, "status": status}));
     }
     found
 }

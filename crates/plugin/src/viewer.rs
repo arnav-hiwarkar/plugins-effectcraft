@@ -1,7 +1,8 @@
+use craft_plugin::{CoreCall, RasterCall};
 use std::sync::Arc;
 
 pub use craft_plugin_host::viewer::{Bind, Cursor, Handle, Mark, Overlay, Pen, Space, ToolEvent, ToolEventKind, ToolSpec};
-use craft_plugin_host::{Call, RenderCx, Value as Wire};
+use craft_plugin_host::{Call, RasterCx, Value as Wire};
 use effectcraft_engine::Session;
 use effectcraft_engine::effects::dynamic::Grid;
 use effectcraft_engine::project::{GroupKind, Layer, PropGroup};
@@ -25,7 +26,7 @@ pub(crate) fn capped(overlay: Overlay, plugin: &str) -> Overlay {
 pub struct Shown {
     pub overlay: Overlay,
     pub plugin: String,
-    pub(crate) cx: RenderCx,
+    pub(crate) cx: RasterCx,
     pub(crate) bound: Bound,
     pub(crate) effect: String,
     pub(crate) place: [u64; 2],
@@ -69,26 +70,28 @@ impl Panels {
         };
         let grid = Grid { width: size[0], height: size[1], offset: [0.0; 2], scale: 1.0 };
         let instance = effect_instance(layer, group);
-        let cx = RenderCx {
+        let cx = RasterCx {
             params: wire_params(&spec, &params, layer_size, grid),
-            time: layer.layer_time(ctx.time).seconds(),
-            comp_time: ctx.time.seconds(),
-            frame_rate: ctx.comp.frame_rate.as_f64(),
             scale: 1.0,
             layer_size,
             offset: [0.0; 2],
             size,
             instance,
             float: false,
-            linear: false,
             seed: group.uid as u32,
             pixel_aspect: pixel_aspect(ctx.comp.pixel_aspect),
-            span: Some([layer.in_point.seconds(), layer.out_point.seconds()]),
-            comp_duration: ctx.comp.duration.seconds(),
+            time: Some(craft_plugin::TimeCx {
+                time: layer.layer_time(ctx.time).seconds(),
+                comp_time: ctx.time.seconds(),
+                frame_rate: ctx.comp.frame_rate.as_f64(),
+                span: Some([layer.in_point.seconds(), layer.out_point.seconds()]),
+                comp_duration: ctx.comp.duration.seconds(),
+                ..Default::default()
+            }),
             adjustment: layer.switches.adjustment,
-            ..RenderCx::default()
+            ..RasterCx::default()
         };
-        let call = Call::Overlay { effect: local, cx };
+        let call = Call::Raster(RasterCall::Overlay { effect: local, cx });
         let request = serde_json::to_vec(&call).ok()?;
         let key = (plugin.clone(), instance);
         if self.overlays.len() >= MAX_RETAINED && !self.overlays.contains_key(&key) {
@@ -146,8 +149,14 @@ impl Panels {
                     Some(Wire::Text(text)) => text.clone(),
                     _ => String::new(),
                 };
-                let edit = Target { comp: shown.place[0], layer: shown.place[1], prop: uid(param)?, time: shown.cx.comp_time, merge: merge.to_string() };
-                let call = Call::Drag { effect: shown.effect.clone(), cx: shown.cx.clone(), key: key.clone(), to, value };
+                let edit = Target {
+                    comp: shown.place[0],
+                    layer: shown.place[1],
+                    prop: uid(param)?,
+                    time: shown.cx.time.unwrap_or_default().comp_time,
+                    merge: merge.to_string(),
+                };
+                let call = Call::Raster(RasterCall::Drag { effect: shown.effect.clone(), cx: shown.cx.clone(), key: key.clone(), to, value });
                 let lane = Key::Effect(shown.plugin.clone(), shown.cx.instance);
                 self.post(Request { key: lane, bound: shown.bound.clone(), call, edit: Some(edit), gesture: None });
                 Ok(Vec::new())
@@ -187,7 +196,7 @@ impl Panels {
             _ => state.gesture.clone(),
         };
         let bound = bound(loaded, session, Arc::downgrade(&state.open));
-        let call = Call::Tool { tool: tool.to_string(), event };
+        let call = Call::Core(CoreCall::Tool { tool: tool.to_string(), event });
         self.post(Request { key, bound, call, edit: None, gesture });
         Ok(())
     }

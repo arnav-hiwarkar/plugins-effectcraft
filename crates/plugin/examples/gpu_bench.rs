@@ -82,7 +82,7 @@ fn run() -> Result<bool, String> {
     let bundle = tempfile::tempdir().map_err(|e| e.to_string())?;
     let wasm = build_plugin::wasm(craft_plugin_host::testing::probe_dir(), "probe");
     std::fs::copy(&wasm, bundle.path().join("probe.wasm")).map_err(|e| e.to_string())?;
-    let manifest = json!({"id": PLUGIN, "name": "Probe", "version": "1.0.0", "api": 2, "entry": {"wasm": "probe.wasm"}, "permissions": []});
+    let manifest = json!({"id": PLUGIN, "name": "Probe", "version": "1.0.0", "api": 3, "entry": {"wasm": "probe.wasm"}, "permissions": []});
     std::fs::write(bundle.path().join("plugin.json"), manifest.to_string()).map_err(|e| e.to_string())?;
 
     let mut measured = BTreeMap::new();

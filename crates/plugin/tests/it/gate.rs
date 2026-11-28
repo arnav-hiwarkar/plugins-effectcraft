@@ -210,7 +210,7 @@ fn a_plugin_may_write_text_into_its_own_custom_parameter_but_not_into_another_pl
 
     let other = tempfile::tempdir().unwrap();
     std::fs::copy(app.bundle.path().join("probe.wasm"), other.path().join("probe.wasm")).unwrap();
-    let manifest = json!({"id": "test.gate-other", "name": "Other", "version": "1.0.0", "api": 2, "entry": {"wasm": "probe.wasm"}, "permissions": EDITOR});
+    let manifest = json!({"id": "test.gate-other", "name": "Other", "version": "1.0.0", "api": 3, "entry": {"wasm": "probe.wasm"}, "permissions": EDITOR});
     std::fs::write(other.path().join("plugin.json"), manifest.to_string()).unwrap();
     app.plugins.load_for_session(other.path()).unwrap();
     let request = json!({"command": "prop.set", "params": {"path": "effects/#1/level", "value": "/Users/someone/secret"}});
@@ -226,7 +226,7 @@ fn changing_how_an_updated_plugin_runs_does_not_grant_permissions_the_user_has_n
     let source = tempfile::tempdir().unwrap();
     std::fs::copy(app.bundle.path().join("probe.wasm"), source.path().join("probe.wasm")).unwrap();
     let write = |version: &str, permissions: &[&str]| {
-        let manifest = json!({"id": id, "name": "Mode", "version": version, "api": 2, "entry": {"wasm": "probe.wasm"}, "permissions": permissions});
+        let manifest = json!({"id": id, "name": "Mode", "version": version, "api": 3, "entry": {"wasm": "probe.wasm"}, "permissions": permissions});
         std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
     };
     write("1.0.0", &[]);
@@ -272,7 +272,7 @@ fn a_plugin_whose_id_prefixes_another_cannot_write_text_into_the_others_custom_p
     let mut app = app("test.gate-pre", EDITOR);
     let longer = tempfile::tempdir().unwrap();
     std::fs::copy(app.bundle.path().join("probe.wasm"), longer.path().join("probe.wasm")).unwrap();
-    let manifest = json!({"id": "test.gate-pre.pro", "name": "Pro", "version": "1.0.0", "api": 2, "entry": {"wasm": "probe.wasm"}, "permissions": EDITOR});
+    let manifest = json!({"id": "test.gate-pre.pro", "name": "Pro", "version": "1.0.0", "api": 3, "entry": {"wasm": "probe.wasm"}, "permissions": EDITOR});
     std::fs::write(longer.path().join("plugin.json"), manifest.to_string()).unwrap();
     app.plugins.load_for_session(longer.path()).unwrap();
     app.session.execute("layer.newSolid", json!({"name": "Graded"})).unwrap();

@@ -1,14 +1,17 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use craft_plugin::{CoreCall, EffectSpec, NodeRef, RasterCall};
 use craft_plugin_host::forward::{AppQueue, Lanes, Queued, Waker, merges};
 use craft_plugin_host::ui::{AppEvent, ControlsReply, PanelReply, UiEvent, UiInput, Widget};
 use craft_plugin_host::viewer::Overlay;
-use craft_plugin_host::{Access, AudioRequest, Call, Form, FrameRequest, Host, PickFile, Pixels, Place, Retained, Samples};
+use craft_plugin_host::{
+    Access, Answer, AudioRequest, Call, CallHost, CoreCallHost, CoreHost, Form, FrameRequest, PickFile, Pixels, Place, RasterCallHost, RasterHost, Retained,
+    Samples, SceneHost, TimeReadsHost,
+};
 use effectcraft_engine::project::{ItemId, Project};
 use effectcraft_engine::{History, Session};
 use serde_json::{Value, json};
@@ -19,7 +22,6 @@ use crate::viewer::{Shown as Drawn, capped};
 
 const WAIT: Duration = Duration::from_millis(4);
 const POLL: Duration = Duration::from_micros(500);
-const RECHECK: Duration = Duration::from_millis(10);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -31,7 +33,17 @@ pub(crate) fn run_command(session: &mut Session, loaded: Arc<Loaded>, command: &
     let plugin = loaded.bundle.manifest.id.clone();
     let gesture = Some(Gesture::command(&loaded, command));
     let bound = bound(loaded, session, Arc::downgrade(&asking));
-    run_now(session, Request { key: Key::Command(plugin), bound, call: Call::Command { command: command.to_string() }, edit: None, gesture }, deadline)
+    run_now(
+        session,
+        Request {
+            key: Key::Command(plugin),
+            bound,
+            call: Call::Core(CoreCall::Command { command: command.to_string(), invoke: Default::default() }),
+            edit: None,
+            gesture,
+        },
+        deadline,
+    )
 }
 
 pub(crate) fn press_now(session: &mut Session, layer: u64, prop: u64, deadline: Instant) -> Result<(), String> {
@@ -100,7 +112,13 @@ fn press_request(session: &Session, layer: u64, prop: u64, surface: Weak<()>) ->
     let (plugin, loaded, local) = crate::manage::effect_owner(&effect)?;
     let gesture = Gesture { kind: GestureKind::Press(pressed), ..Gesture::new(&name) };
     let bound = bound(loaded, session, surface);
-    Ok(Request { key: Key::Command(plugin), bound, call: Call::Button { effect: local, param, instance, layer }, edit: None, gesture: Some(gesture) })
+    Ok(Request {
+        key: Key::Command(plugin),
+        bound,
+        call: Call::Raster(RasterCall::Button { effect: local, param, instance, layer }),
+        edit: None,
+        gesture: Some(gesture),
+    })
 }
 
 #[derive(Clone)]
@@ -177,6 +195,7 @@ struct Remote {
     wake: Waker,
     gesture: Option<Gesture>,
     forms: bool,
+    spec: EffectSpec,
 }
 
 impl Remote {
@@ -193,15 +212,15 @@ impl Remote {
     }
 }
 
-impl Host for Remote {
+impl CoreHost for Remote {
     fn access(&self, command: &str, params: &Value) -> Access {
         let (command, params) = (command.to_string(), params.clone());
         self.on_app(move |host| host.access(&command, &params)).unwrap_or_else(Access::Refused)
     }
 
-    fn command(&mut self, id: &str, params: Value) -> Result<Value, String> {
+    fn command(&mut self, id: &str, params: Value) -> Answer<Value> {
         let id = id.to_string();
-        self.on_app(move |host| host.command(&id, params))?
+        self.on_app(move |host| host.command(&id, params)).unwrap_or_else(Answer::Refused)
     }
 
     fn notify(&mut self, message: &str) {
@@ -219,49 +238,30 @@ impl Host for Remote {
         self.on_app(move |host| host.command_state(&command, enabled, checked))?
     }
 
-    fn frame(&mut self, request: &FrameRequest) -> Result<Pixels, String> {
+    fn pick_file(&mut self, request: &PickFile) -> Answer<Option<PathBuf>> {
         let request = request.clone();
-        let render = self.on_app(move |host| host.frame_job(&request))??;
-        let pixels = render();
-        self.bound.check().map(|()| pixels)
+        self.on_app(move |host| host.pick_file(&request)).unwrap_or_else(Answer::Refused)
     }
 
-    fn audio(&mut self, request: &AudioRequest) -> Result<Samples, String> {
-        let request = request.clone();
-        let mix = self.on_app(move |host| host.audio_job(&request))??;
-        let samples = mix();
-        self.bound.check().map(|()| samples)
-    }
-
-    fn pick_file(&mut self, request: &PickFile) -> Result<Option<PathBuf>, String> {
-        let request = request.clone();
-        self.on_app(move |host| host.pick_file(&request))?
-    }
-
-    fn form(&mut self, form: &Form) -> Result<Option<crate::Values>, String> {
+    /// A form on a lane: the app shows it and the lane waits on its ticket until the user answers.
+    fn form(&mut self, form: &Form) -> Answer<Option<crate::Values>> {
         if !self.forms {
-            return Err("a form opens only when the command runs in the app's window, from its menus, shortcuts or `ui.menu.invoke`".into());
+            return Answer::Refused("a form opens only when the command runs in the app's window, from its menus, shortcuts or `ui.menu.invoke`".into());
         }
-        let (reply, answer) = channel();
-        let id = crate::forms::ask(self.bound.plugin(), self.bound.project().clone(), form, reply);
+        let Some(plugins) = plugins() else { return Answer::Refused("no plugins are running".into()) };
+        let tickets = plugins.tickets().clone();
+        let ticket = tickets.issue();
+        crate::forms::ask(self.bound.plugin(), self.bound.project().clone(), form, tickets, ticket);
         (self.wake)();
-        let answered = loop {
-            match answer.recv_timeout(RECHECK) {
-                Ok(answered) => break Ok(answered),
-                Err(RecvTimeoutError::Timeout) => {
-                    if let Err(error) = self.bound.check() {
-                        break Err(error);
-                    }
-                }
-                Err(RecvTimeoutError::Disconnected) => break Err("the form closed without an answer".into()),
-            }
-        };
-        crate::forms::withdraw(id);
-        answered
+        Answer::Later(ticket)
     }
 
     fn project_closed(&self) -> Option<Arc<AtomicBool>> {
         Some(self.bound.project().clone())
+    }
+
+    fn cancel(&self) -> Option<Arc<AtomicBool>> {
+        None
     }
 
     fn clipboard(&mut self) -> Result<String, String> {
@@ -281,6 +281,114 @@ impl Host for Remote {
     fn set_data(&mut self, plugin: &str, place: Place, key: &str, value: Option<Vec<u8>>) -> Result<(), String> {
         let (plugin, key) = (plugin.to_string(), key.to_string());
         self.on_app(move |host| host.set_data(&plugin, place, &key, value))?
+    }
+
+    fn revision(&self) -> u64 {
+        self.on_app(|host| host.revision()).unwrap_or_default()
+    }
+}
+
+impl TimeReadsHost for Remote {
+    fn layer_at(&mut self, _param: &str, _comp_time: f64) -> Option<Pixels> {
+        None
+    }
+
+    fn source(&mut self, _layer_time: f64) -> Option<Pixels> {
+        None
+    }
+
+    fn params_at(&mut self, _layer_time: f64) -> Option<craft_plugin::ParamsAt> {
+        None
+    }
+
+    fn frame(&mut self, request: &FrameRequest) -> Result<Pixels, String> {
+        let request = request.clone();
+        let render = self.on_app(move |host| host.frame_job(&request))??;
+        let pixels = render();
+        self.bound.check().map(|()| pixels)
+    }
+
+    fn audio(&mut self, request: &AudioRequest) -> Result<Samples, String> {
+        let request = request.clone();
+        let mix = self.on_app(move |host| host.audio_job(&request))??;
+        let samples = mix();
+        self.bound.check().map(|()| samples)
+    }
+}
+
+/// An overlay, drag or button call of an effect reaches no pixels: it reads the effect's spec and nothing else.
+impl RasterHost for Remote {
+    fn effect(&self) -> &EffectSpec {
+        &self.spec
+    }
+
+    fn layer(&mut self, _param: &str) -> Option<Pixels> {
+        None
+    }
+
+    fn file(&mut self, _param: &str) -> Result<Vec<u8>, String> {
+        Err("an overlay, drag or button reads no file".into())
+    }
+
+    fn masks(&mut self) -> Vec<craft_plugin::MaskPath> {
+        Vec::new()
+    }
+
+    fn mask_coverage(&mut self, _mask: Option<u32>, _rows: Option<[u32; 2]>, _size: Option<[u32; 2]>) -> Result<Option<craft_plugin_host::Coverage>, String> {
+        Ok(None)
+    }
+
+    fn aux(
+        &mut self,
+        _channels: &[craft_plugin::Channel],
+        _rows: Option<[u32; 2]>,
+        _size: Option<[u32; 2]>,
+    ) -> Result<Option<craft_plugin_host::AuxPlanes>, String> {
+        Ok(None)
+    }
+
+    fn read_key(&mut self, _read: &craft_plugin::Read) -> u64 {
+        0
+    }
+
+    fn finish(&mut self, _written: &mut [craft_plugin::Pixel]) {}
+
+    fn finish_writes(&self) -> bool {
+        false
+    }
+}
+
+impl SceneHost for Remote {
+    fn scene(&mut self) -> Option<craft_plugin::Scene> {
+        None
+    }
+
+    fn scene_at(&mut self, _comp_time: f64) -> Option<craft_plugin::Scene> {
+        None
+    }
+
+    fn placement(&mut self, _param: &str, _comp_time: Option<f64>) -> Option<craft_plugin::LayerPlacement> {
+        None
+    }
+}
+
+impl CoreCallHost for Remote {
+    fn doc(&mut self) -> Option<&mut dyn craft_plugin_host::DocHost> {
+        None
+    }
+
+    fn time(&mut self) -> Option<&mut dyn TimeReadsHost> {
+        Some(self)
+    }
+}
+
+impl RasterCallHost for Remote {
+    fn time(&mut self) -> Option<&mut dyn TimeReadsHost> {
+        Some(self)
+    }
+
+    fn scene(&mut self) -> Option<&mut dyn SceneHost> {
+        Some(self)
     }
 }
 
@@ -370,19 +478,27 @@ impl Wake {
 }
 
 fn run(request: &Request, wake: &Waker, forms: bool) -> Result<Reply, String> {
-    let mut host = Remote { bound: request.bound.clone(), queue: queue()?, wake: wake.clone(), gesture: request.gesture.clone(), forms };
     let (plugin, call) = (&request.bound.loaded.plugin, &request.call);
-    if matches!(call, Call::Button { .. }) {
+    let effect = match call {
+        Call::Raster(RasterCall::Overlay { effect, .. } | RasterCall::Drag { effect, .. } | RasterCall::Button { effect, .. }) => Some(effect),
+        _ => None,
+    };
+    let spec = effect.and_then(|effect| plugin.contributions().effects.iter().find(|spec| spec.id == *effect)).cloned().unwrap_or_default();
+    let mut host = Remote { bound: request.bound.clone(), queue: queue()?, wake: wake.clone(), gesture: request.gesture.clone(), forms, spec };
+    if matches!(call, Call::Raster(RasterCall::Button { .. })) {
         host.on_app(|_| ())?;
     }
+    let tickets = plugins().map(|plugins| plugins.tickets().clone()).unwrap_or_default();
     match call {
-        Call::Panel { .. } => plugin.call(call, None, &mut host).map(|reply| Reply::Panel(reply, None)),
-        Call::Controls { .. } => plugin
-            .call(call, None, &mut host)
+        Call::Core(CoreCall::Panel { .. }) => plugin.call_on_lane(call, None, CallHost::Core(&mut host), &tickets).map(|reply| Reply::Panel(reply, None)),
+        Call::Core(CoreCall::Controls { .. }) => plugin
+            .call_on_lane(call, None, CallHost::Core(&mut host), &tickets)
             .map(|ControlsReply { widgets, value, topics, timers }| Reply::Panel(PanelReply { widgets, topics, timers, ..Default::default() }, value)),
-        Call::Drag { .. } => plugin.call(call, None, &mut host).map(Reply::Value),
-        Call::Command { .. } | Call::Button { .. } => plugin.call(call, None, &mut host).map(|()| Reply::Value(None)),
-        _ => plugin.call(call, None, &mut host).map(Reply::Overlay),
+        Call::Raster(RasterCall::Drag { .. }) => plugin.call_on_lane(call, None, CallHost::Raster(&mut host), &tickets).map(Reply::Value),
+        Call::Core(CoreCall::Command { .. }) => plugin.call_on_lane::<Value>(call, None, CallHost::Core(&mut host), &tickets).map(|_| Reply::Value(None)),
+        Call::Raster(RasterCall::Button { .. }) => plugin.call_on_lane(call, None, CallHost::Raster(&mut host), &tickets).map(|()| Reply::Value(None)),
+        Call::Core(_) => plugin.call_on_lane(call, None, CallHost::Core(&mut host), &tickets).map(Reply::Overlay),
+        Call::Raster(_) => plugin.call_on_lane(call, None, CallHost::Raster(&mut host), &tickets).map(Reply::Overlay),
     }
     .map_err(|error| error.to_string())
 }
@@ -526,11 +642,14 @@ fn find(surface: Surface) -> Result<(Arc<Loaded>, Call), String> {
         Surface::Panel { plugin, panel, instance } => {
             let loaded = plugins.get(plugin).ok_or_else(|| format!("plugin `{plugin}` is not running"))?;
             let input = UiInput { instance: instance.map(str::to_string), ..UiInput::default() };
-            Ok((loaded, Call::Panel { panel: panel.to_string(), input }))
+            Ok((loaded, Call::Core(CoreCall::Panel { panel: panel.to_string(), input })))
         }
         Surface::Control { effect, param, instance, value, .. } => {
             let (_, loaded, local) = crate::manage::effect_owner(effect)?;
-            Ok((loaded, Call::Controls { effect: local, param: param.to_string(), instance, value: value.to_string(), input: UiInput::default() }))
+            Ok((
+                loaded,
+                Call::Core(CoreCall::Controls { effect: local, param: param.to_string(), instance, value: value.to_string(), input: UiInput::default() }),
+            ))
         }
     }
 }
@@ -616,7 +735,13 @@ impl Panels {
         loaded.runnable(command)?;
         let gesture = Some(Gesture::command(&loaded, command));
         let bound = bound(loaded, session, Arc::downgrade(&self.open));
-        self.post(Request { key: Key::Command(plugin.to_string()), bound, call: Call::Command { command: command.to_string() }, edit: None, gesture });
+        self.post(Request {
+            key: Key::Command(plugin.to_string()),
+            bound,
+            call: Call::Core(CoreCall::Command { command: command.to_string(), invoke: Default::default() }),
+            edit: None,
+            gesture,
+        });
         Ok(())
     }
 
@@ -645,7 +770,7 @@ impl Panels {
                 slot.retained.invalidate();
             }
         }
-        let panel = matches!(call, Call::Panel { .. });
+        let panel = matches!(call, Call::Core(CoreCall::Panel { .. }));
         let bound = bound(loaded, session, Arc::downgrade(&slot.open));
         while let Some((input, gesture)) = self.slots.get_mut(key).and_then(|slot| {
             let input = slot.retained.start(size, self.now)?;
@@ -653,7 +778,7 @@ impl Panels {
             Some((input, panel.then(|| slot.started_gesture())))
         }) {
             let mut call = call.clone();
-            if let Call::Panel { input: given, .. } | Call::Controls { input: given, .. } = &mut call {
+            if let Call::Core(CoreCall::Panel { input: given, .. }) | Call::Core(CoreCall::Controls { input: given, .. }) = &mut call {
                 *given = UiInput { instance: given.instance.take(), ..input };
             }
             self.send(Request { key: Key::Slot(owner.clone()), bound: bound.clone(), call, edit: edit.clone(), gesture });
@@ -670,8 +795,8 @@ impl Panels {
 
     pub fn close(&mut self, session: &Session, surface: Surface) {
         self.slots.remove(&surface.owner());
-        if let Ok((loaded, Call::Panel { panel, input })) = find(surface) {
-            let call = Call::Panel { panel, input: UiInput { closed: true, ..input } };
+        if let Ok((loaded, Call::Core(CoreCall::Panel { panel, input }))) = find(surface) {
+            let call = Call::Core(CoreCall::Panel { panel, input: UiInput { closed: true, ..input } });
             let bound = bound(loaded, session, Arc::downgrade(&self.open));
             self.send(Request { key: Key::Slot(surface.owner()), bound, call, edit: None, gesture: None });
         }
@@ -764,7 +889,7 @@ impl Panels {
             return;
         }
         match (call, reply) {
-            (Call::Overlay { effect, cx }, reply) => {
+            (Call::Raster(RasterCall::Overlay { effect, cx }), reply) => {
                 let overlay = match reply {
                     Ok(Reply::Overlay(overlay)) => capped(overlay, bound.plugin()),
                     Ok(_) => Overlay::default(),
@@ -778,12 +903,12 @@ impl Panels {
                     slot.shown = Some(Arc::new(Drawn { overlay, plugin, cx, bound, effect, place: slot.place }));
                 }
             }
-            (Call::Tool { .. }, Ok(Reply::Overlay(overlay))) => {
+            (Call::Core(CoreCall::Tool { .. }), Ok(Reply::Overlay(overlay))) => {
                 if let Some(tool) = self.tool.as_mut().filter(|tool| bound.asked_by(&tool.open)) {
                     tool.overlay = capped(overlay, bound.plugin());
                 }
             }
-            (Call::Drag { .. }, Ok(Reply::Value(Some(value)))) => {
+            (Call::Raster(RasterCall::Drag { .. }), Ok(Reply::Value(Some(value)))) => {
                 if let Some(edit) = edit
                     && let Err(error) = edit.set(session, value)
                 {
@@ -819,7 +944,7 @@ impl Seen {
         let comp = session.active_comp_id();
         let state = &session.state;
         let selection = AppEvent::Selection {
-            layers: state.selected_layers.iter().map(|layer| layer.0).collect(),
+            layers: state.selected_layers.iter().map(|layer| NodeRef(layer.0)).collect(),
             properties: state.selected_props.iter().map(|(layer, uid)| [layer.0, *uid]).collect(),
             keyframes: state.selected_keys.len() as u32,
         };
@@ -840,18 +965,18 @@ impl Seen {
             events.push(AppEvent::Project { path: next.path.clone() });
         }
         if self.comp != next.comp {
-            events.push(AppEvent::Comp { comp: next.comp.map(|comp| comp.0) });
+            events.push(AppEvent::Comp { comp: next.comp.map(|comp| NodeRef(comp.0)) });
         }
         if let (Some(comp), Some(time)) = (next.comp, next.time)
             && (self.comp != next.comp || self.time != next.time)
         {
-            events.push(AppEvent::Time { comp: comp.0, time });
+            events.push(AppEvent::Time { comp: NodeRef(comp.0), time });
         }
         if self.selection != next.selection {
             events.push(next.selection.clone());
         }
         if !reopened && !Arc::ptr_eq(&self.project, &next.project) {
-            events.push(AppEvent::Edit { layers: changed_layers(&self.project, &next.project, next.comp) });
+            events.push(AppEvent::Edit { layers: changed_layers(&self.project, &next.project, next.comp).into_iter().map(NodeRef).collect() });
         }
         events
     }

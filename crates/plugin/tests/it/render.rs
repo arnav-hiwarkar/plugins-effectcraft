@@ -561,7 +561,7 @@ pub(crate) fn native_probe(app: &App) -> &'static str {
         std::fs::copy(app.bundle.path().join("probe.wasm"), source.path().join("probe.wasm")).unwrap();
         std::fs::copy(&library, source.path().join(&file)).unwrap();
         let entry = json!({"wasm": "probe.wasm", "native": {format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH): file}});
-        let manifest = json!({"id": native, "name": "Probe", "version": "1.0.0", "api": 2, "entry": entry});
+        let manifest = json!({"id": native, "name": "Probe", "version": "1.0.0", "api": 3, "entry": entry});
         std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
         let shown = app.plugins.install(source.path()).unwrap();
         super::approve(app.plugins, &shown);
@@ -696,7 +696,7 @@ fn later_probe(app: &App) -> String {
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-lanes-probe");
     let source = tempfile::tempdir().unwrap();
     std::fs::copy(crate::build_plugin::wasm(&fixture, "native_lanes_probe"), source.path().join("later.wasm")).unwrap();
-    let manifest = json!({"id": id, "name": "Later", "version": "1.0.0", "api": 2, "entry": {"wasm": "later.wasm"}, "permissions": []});
+    let manifest = json!({"id": id, "name": "Later", "version": "1.0.0", "api": 3, "entry": {"wasm": "later.wasm"}, "permissions": []});
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
     app.plugins.load_for_session(source.keep().as_path()).expect("the later probe loads");
     id.into()

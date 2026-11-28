@@ -125,7 +125,8 @@ fn a_plugin_built_before_ui_levels_still_gets_its_panel_clicks_and_its_tool_even
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/legacy/probe-before-regions.wasm");
     std::fs::copy(fixture, bundle.path().join("probe.wasm")).unwrap();
     let permissions = ["document.read", "document.write"];
-    let manifest = json!({"id": "test.before-levels", "name": "Old Probe", "version": "1.0.0", "entry": {"wasm": "probe.wasm"}, "permissions": permissions});
+    let manifest =
+        json!({"id": "test.before-levels", "name": "Old Probe", "version": "1.0.0", "api": 3, "entry": {"wasm": "probe.wasm"}, "permissions": permissions});
     std::fs::write(bundle.path().join("plugin.json"), manifest.to_string()).unwrap();
     app.plugins.load_for_session(bundle.path()).expect("a plugin built before UI levels loads");
     let (mut panels, mut frame) = (Panels::default(), 0);
@@ -518,8 +519,8 @@ fn native_lanes_probe(app: &App) -> String {
     std::fs::copy(library, source.path().join(&file)).unwrap();
     let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     let manifest = json!({
-        "id": id, "name": "Native Lanes Probe", "version": "1.0.0",
-        "api": 2, "entry": {"native": {target: file}},
+        "id": id, "name": "Native Lanes Probe", "version": "1.0.0", "api": 3,
+        "api": 3, "entry": {"native": {target: file}},
         "permissions": ["document.read"]
     });
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
@@ -722,8 +723,8 @@ fn sandboxed_lanes_probe(app: &App, id: &str) -> Sandboxed {
     let bundle = tempfile::tempdir().unwrap();
     std::fs::copy(crate::build_plugin::wasm(&fixture, "native-lanes-probe"), bundle.path().join("plugin.wasm")).unwrap();
     let manifest = json!({
-        "id": id, "name": "Lanes Probe", "version": "1.0.0",
-        "api": 2, "entry": {"wasm": "plugin.wasm"},
+        "id": id, "name": "Lanes Probe", "version": "1.0.0", "api": 3,
+        "api": 3, "entry": {"wasm": "plugin.wasm"},
         "permissions": ["document.read", "document.write"]
     });
     std::fs::write(bundle.path().join("plugin.json"), manifest.to_string()).unwrap();

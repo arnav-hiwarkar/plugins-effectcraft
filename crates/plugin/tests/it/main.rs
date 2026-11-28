@@ -96,7 +96,7 @@ fn open(hold: Hold, id: &str, permissions: &[&str]) -> App {
 
     let bundle = tempfile::tempdir().expect("temp dir");
     std::fs::copy(probe_wasm(), bundle.path().join("probe.wasm")).expect("copy the probe");
-    let manifest = json!({"id": id, "name": "Probe", "version": "1.0.0", "api": 2, "entry": {"wasm": "probe.wasm"}, "permissions": permissions});
+    let manifest = json!({"id": id, "name": "Probe", "version": "1.0.0", "api": 3, "entry": {"wasm": "probe.wasm"}, "permissions": permissions});
     std::fs::write(bundle.path().join("plugin.json"), manifest.to_string()).expect("write the manifest");
     plugins.load_for_session(bundle.path()).expect("the probe loads");
 

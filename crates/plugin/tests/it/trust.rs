@@ -7,7 +7,7 @@ use serde_json::json;
 fn installed(root: &Path, id: &str) -> (Plugins, tempfile::TempDir) {
     let source = tempfile::tempdir().unwrap();
     std::fs::copy(super::probe_wasm(), source.path().join("probe.wasm")).unwrap();
-    let manifest = json!({"id": id, "name": "Trust", "version": "1.0.0", "api": 2, "entry": {"wasm": "probe.wasm"}});
+    let manifest = json!({"id": id, "name": "Trust", "version": "1.0.0", "api": 3, "entry": {"wasm": "probe.wasm"}});
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
     let plugins = Plugins::open(root, false);
     let shown = plugins.install(source.path()).unwrap();
@@ -70,7 +70,7 @@ fn approval_requires_the_reviewed_digest_and_installation() {
     let id = "test.trust-reviewed";
     let source = tempfile::tempdir().unwrap();
     std::fs::copy(super::probe_wasm(), source.path().join("probe.wasm")).unwrap();
-    let manifest = |version| json!({"id": id, "name": "Reviewed", "version": version, "api": 2, "entry": {"wasm": "probe.wasm"}}).to_string();
+    let manifest = |version| json!({"id": id, "name": "Reviewed", "version": version, "api": 3, "entry": {"wasm": "probe.wasm"}}).to_string();
     let install = |session: &mut effectcraft_engine::Session| session.execute_checked("plugin.install", json!({"path": source.path()})).unwrap();
     let approval = |shown: &serde_json::Value| json!({"id": id, "digest": shown["digest"], "installation": shown["installation"]});
     std::fs::write(source.path().join("plugin.json"), manifest("1.0.0")).unwrap();
@@ -109,7 +109,7 @@ fn a_native_run_marker_survives_refresh_and_quarantines_the_run_after_an_unclean
     std::fs::copy(&library, source.path().join(file)).unwrap();
     let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     let id = "test.trust-native-marker";
-    let manifest = json!({"id": id, "name": "Native", "version": "1.0.0", "api": 2, "entry": {"native": {target: file.to_str().unwrap()}}});
+    let manifest = json!({"id": id, "name": "Native", "version": "1.0.0", "api": 3, "entry": {"native": {target: file.to_str().unwrap()}}});
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
     let first = Plugins::open(root.path(), false);
     let shown = first.install(source.path()).unwrap();
@@ -192,7 +192,164 @@ fn a_bundle_replaced_while_it_loads_never_runs_as_the_approved_one() {
 fn a_warm_start_runs_no_plugin_and_the_first_use_runs_only_the_one_used() {
     let _exclusive = super::exclusive();
     struct NoHost;
-    impl craft_plugin_host::Host for NoHost {}
+    impl craft_plugin_host::CoreHost for NoHost {
+        fn revision(&self) -> u64 {
+            0
+        }
+
+        fn access(&self, _a_command: &str, _a_params: &serde_json::Value) -> craft_plugin_host::Access {
+            craft_plugin_host::Access::Refused("commands are not available here".into())
+        }
+
+        fn command(&mut self, _a_id: &str, _a_params: serde_json::Value) -> craft_plugin_host::Answer<serde_json::Value> {
+            craft_plugin_host::Answer::Refused("commands are not available here".into())
+        }
+
+        fn notify(&mut self, _a_message: &str) {}
+
+        fn pick_file(&mut self, _a_request: &craft_plugin::PickFile) -> craft_plugin_host::Answer<Option<std::path::PathBuf>> {
+            craft_plugin_host::Answer::Refused("a file dialog is not available here".into())
+        }
+
+        fn form(&mut self, _a_form: &craft_plugin::Form) -> craft_plugin_host::Answer<Option<std::collections::BTreeMap<String, craft_plugin::Value>>> {
+            craft_plugin_host::Answer::Refused("a form cannot open here".into())
+        }
+
+        fn command_state(&mut self, _a_command: &str, _a_enabled: bool, _a_checked: Option<bool>) -> Result<(), String> {
+            Err("this app does not show plugin command state".into())
+        }
+
+        fn panel(&mut self, _a_panel: &str, _a_instance: Option<&str>, _a_open: bool) -> Result<(), String> {
+            Err("this app cannot open or close plugin panels".into())
+        }
+
+        fn project_closed(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+            None
+        }
+
+        fn cancel(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+            None
+        }
+
+        fn clipboard(&mut self) -> Result<String, String> {
+            Err("the clipboard is not available here".into())
+        }
+
+        fn set_clipboard(&mut self, _a_text: &str) -> Result<(), String> {
+            Err("the clipboard is not available here".into())
+        }
+
+        fn data(&mut self, _a_plugin: &str, _a_place: craft_plugin::Place, _a_key: &str) -> Result<Option<Vec<u8>>, String> {
+            Err("this app keeps no plugin data here".into())
+        }
+
+        fn set_data(&mut self, _a_plugin: &str, _a_place: craft_plugin::Place, _a_key: &str, _a_value: Option<Vec<u8>>) -> Result<(), String> {
+            Err("this app keeps no plugin data here".into())
+        }
+    }
+
+    impl craft_plugin_host::RasterHost for NoHost {
+        fn file(&mut self, _param: &str) -> Result<Vec<u8>, String> {
+            Err("no file here".into())
+        }
+
+        fn effect(&self) -> &craft_plugin::EffectSpec {
+            any_effect()
+        }
+
+        fn layer(&mut self, _a_param: &str) -> Option<craft_plugin_host::Pixels> {
+            None
+        }
+
+        fn masks(&mut self) -> Vec<craft_plugin::MaskPath> {
+            Vec::new()
+        }
+
+        fn mask_coverage(
+            &mut self,
+            _a_mask: Option<u32>,
+            _a_rows: Option<[u32; 2]>,
+            _a_size: Option<[u32; 2]>,
+        ) -> Result<Option<craft_plugin_host::Coverage>, String> {
+            Ok(None)
+        }
+
+        fn aux(
+            &mut self,
+            _a_channels: &[craft_plugin::Channel],
+            _a_rows: Option<[u32; 2]>,
+            _a_size: Option<[u32; 2]>,
+        ) -> Result<Option<craft_plugin_host::AuxPlanes>, String> {
+            Ok(None)
+        }
+
+        fn read_key(&mut self, _a_read: &craft_plugin::Read) -> u64 {
+            0
+        }
+
+        fn finish(&mut self, _a_written: &mut [craft_plugin::Pixel]) {}
+
+        fn finish_writes(&self) -> bool {
+            true
+        }
+    }
+
+    impl craft_plugin_host::TimeReadsHost for NoHost {
+        fn layer_at(&mut self, _a_param: &str, _a_comp_time: f64) -> Option<craft_plugin_host::Pixels> {
+            None
+        }
+
+        fn source(&mut self, _a_layer_time: f64) -> Option<craft_plugin_host::Pixels> {
+            None
+        }
+
+        fn params_at(&mut self, _a_layer_time: f64) -> Option<craft_plugin::ParamsAt> {
+            None
+        }
+
+        fn frame(&mut self, _a_request: &craft_plugin::FrameRequest) -> Result<craft_plugin_host::Pixels, String> {
+            Err("frames are not available here".into())
+        }
+
+        fn audio(&mut self, _a_request: &craft_plugin::AudioRequest) -> Result<craft_plugin_host::Samples, String> {
+            Err("audio is not available here".into())
+        }
+    }
+
+    impl craft_plugin_host::SceneHost for NoHost {
+        fn scene(&mut self) -> Option<craft_plugin::Scene> {
+            None
+        }
+
+        fn scene_at(&mut self, _a_comp_time: f64) -> Option<craft_plugin::Scene> {
+            None
+        }
+
+        fn placement(&mut self, _a_param: &str, _a_comp_time: Option<f64>) -> Option<craft_plugin::LayerPlacement> {
+            None
+        }
+    }
+
+    impl craft_plugin_host::CoreCallHost for NoHost {
+        fn doc(&mut self) -> Option<&mut dyn craft_plugin_host::DocHost> {
+            None
+        }
+
+        fn time(&mut self) -> Option<&mut dyn craft_plugin_host::TimeReadsHost> {
+            Some(self)
+        }
+    }
+
+    impl craft_plugin_host::RasterCallHost for NoHost {
+        fn time(&mut self) -> Option<&mut dyn craft_plugin_host::TimeReadsHost> {
+            Some(self)
+        }
+
+        fn scene(&mut self) -> Option<&mut dyn craft_plugin_host::SceneHost> {
+            Some(self)
+        }
+    }
+
     let root = tempfile::tempdir().unwrap();
     let ids = ["test.lazy-a", "test.lazy-b", "test.lazy-c"];
     let sources: Vec<_> = ids.iter().map(|id| installed(root.path(), id).1).collect();
@@ -203,7 +360,7 @@ fn a_warm_start_runs_no_plugin_and_the_first_use_runs_only_the_one_used() {
     assert!(listed(&warm, ids[1]).effects.iter().any(|effect| effect.id.ends_with("invert")));
 
     let used = warm.get(ids[1]).unwrap();
-    let mut cx = craft_plugin_host::RenderCx { size: [2, 1], scale: 1.0, ..Default::default() };
+    let mut cx = craft_plugin_host::RasterCx { size: [2, 1], scale: 1.0, ..Default::default() };
     cx.params.insert("amount".into(), craft_plugin_host::Value::Number(1.0));
     let mut pixels = vec![[0.25, 0.5, 1.0, 1.0], [0.0, 0.0, 0.0, 0.5]];
     used.plugin.render("invert", &cx, &craft_plugin_host::Layout::pointwise(), None, &mut pixels, || NoHost).unwrap();
@@ -220,7 +377,7 @@ fn a_session_plugin_reloads_the_entry_its_changed_manifest_names() {
     let id = "test.trust-session-entry";
     std::fs::copy(super::probe_wasm(), source.path().join("probe.wasm")).unwrap();
     std::fs::write(source.path().join("other.wasm"), b"not a module").unwrap();
-    let manifest = |entry: &str| json!({"id": id, "name": "Trust", "version": "1.0.0", "api": 2, "entry": {"wasm": entry}}).to_string();
+    let manifest = |entry: &str| json!({"id": id, "name": "Trust", "version": "1.0.0", "api": 3, "entry": {"wasm": entry}}).to_string();
     std::fs::write(source.path().join("plugin.json"), manifest("probe.wasm")).unwrap();
     assert_eq!(plugins.load_for_session(source.path()).unwrap().state, PluginState::Running);
 
@@ -233,7 +390,164 @@ fn a_session_plugin_reloads_the_entry_its_changed_manifest_names() {
 fn a_first_use_that_cannot_load_its_module_shows_the_plugin_as_failed_with_the_reason() {
     let _exclusive = super::exclusive();
     struct NoHost;
-    impl craft_plugin_host::Host for NoHost {}
+    impl craft_plugin_host::CoreHost for NoHost {
+        fn revision(&self) -> u64 {
+            0
+        }
+
+        fn access(&self, _a_command: &str, _a_params: &serde_json::Value) -> craft_plugin_host::Access {
+            craft_plugin_host::Access::Refused("commands are not available here".into())
+        }
+
+        fn command(&mut self, _a_id: &str, _a_params: serde_json::Value) -> craft_plugin_host::Answer<serde_json::Value> {
+            craft_plugin_host::Answer::Refused("commands are not available here".into())
+        }
+
+        fn notify(&mut self, _a_message: &str) {}
+
+        fn pick_file(&mut self, _a_request: &craft_plugin::PickFile) -> craft_plugin_host::Answer<Option<std::path::PathBuf>> {
+            craft_plugin_host::Answer::Refused("a file dialog is not available here".into())
+        }
+
+        fn form(&mut self, _a_form: &craft_plugin::Form) -> craft_plugin_host::Answer<Option<std::collections::BTreeMap<String, craft_plugin::Value>>> {
+            craft_plugin_host::Answer::Refused("a form cannot open here".into())
+        }
+
+        fn command_state(&mut self, _a_command: &str, _a_enabled: bool, _a_checked: Option<bool>) -> Result<(), String> {
+            Err("this app does not show plugin command state".into())
+        }
+
+        fn panel(&mut self, _a_panel: &str, _a_instance: Option<&str>, _a_open: bool) -> Result<(), String> {
+            Err("this app cannot open or close plugin panels".into())
+        }
+
+        fn project_closed(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+            None
+        }
+
+        fn cancel(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+            None
+        }
+
+        fn clipboard(&mut self) -> Result<String, String> {
+            Err("the clipboard is not available here".into())
+        }
+
+        fn set_clipboard(&mut self, _a_text: &str) -> Result<(), String> {
+            Err("the clipboard is not available here".into())
+        }
+
+        fn data(&mut self, _a_plugin: &str, _a_place: craft_plugin::Place, _a_key: &str) -> Result<Option<Vec<u8>>, String> {
+            Err("this app keeps no plugin data here".into())
+        }
+
+        fn set_data(&mut self, _a_plugin: &str, _a_place: craft_plugin::Place, _a_key: &str, _a_value: Option<Vec<u8>>) -> Result<(), String> {
+            Err("this app keeps no plugin data here".into())
+        }
+    }
+
+    impl craft_plugin_host::RasterHost for NoHost {
+        fn file(&mut self, _param: &str) -> Result<Vec<u8>, String> {
+            Err("no file here".into())
+        }
+
+        fn effect(&self) -> &craft_plugin::EffectSpec {
+            any_effect()
+        }
+
+        fn layer(&mut self, _a_param: &str) -> Option<craft_plugin_host::Pixels> {
+            None
+        }
+
+        fn masks(&mut self) -> Vec<craft_plugin::MaskPath> {
+            Vec::new()
+        }
+
+        fn mask_coverage(
+            &mut self,
+            _a_mask: Option<u32>,
+            _a_rows: Option<[u32; 2]>,
+            _a_size: Option<[u32; 2]>,
+        ) -> Result<Option<craft_plugin_host::Coverage>, String> {
+            Ok(None)
+        }
+
+        fn aux(
+            &mut self,
+            _a_channels: &[craft_plugin::Channel],
+            _a_rows: Option<[u32; 2]>,
+            _a_size: Option<[u32; 2]>,
+        ) -> Result<Option<craft_plugin_host::AuxPlanes>, String> {
+            Ok(None)
+        }
+
+        fn read_key(&mut self, _a_read: &craft_plugin::Read) -> u64 {
+            0
+        }
+
+        fn finish(&mut self, _a_written: &mut [craft_plugin::Pixel]) {}
+
+        fn finish_writes(&self) -> bool {
+            true
+        }
+    }
+
+    impl craft_plugin_host::TimeReadsHost for NoHost {
+        fn layer_at(&mut self, _a_param: &str, _a_comp_time: f64) -> Option<craft_plugin_host::Pixels> {
+            None
+        }
+
+        fn source(&mut self, _a_layer_time: f64) -> Option<craft_plugin_host::Pixels> {
+            None
+        }
+
+        fn params_at(&mut self, _a_layer_time: f64) -> Option<craft_plugin::ParamsAt> {
+            None
+        }
+
+        fn frame(&mut self, _a_request: &craft_plugin::FrameRequest) -> Result<craft_plugin_host::Pixels, String> {
+            Err("frames are not available here".into())
+        }
+
+        fn audio(&mut self, _a_request: &craft_plugin::AudioRequest) -> Result<craft_plugin_host::Samples, String> {
+            Err("audio is not available here".into())
+        }
+    }
+
+    impl craft_plugin_host::SceneHost for NoHost {
+        fn scene(&mut self) -> Option<craft_plugin::Scene> {
+            None
+        }
+
+        fn scene_at(&mut self, _a_comp_time: f64) -> Option<craft_plugin::Scene> {
+            None
+        }
+
+        fn placement(&mut self, _a_param: &str, _a_comp_time: Option<f64>) -> Option<craft_plugin::LayerPlacement> {
+            None
+        }
+    }
+
+    impl craft_plugin_host::CoreCallHost for NoHost {
+        fn doc(&mut self) -> Option<&mut dyn craft_plugin_host::DocHost> {
+            None
+        }
+
+        fn time(&mut self) -> Option<&mut dyn craft_plugin_host::TimeReadsHost> {
+            Some(self)
+        }
+    }
+
+    impl craft_plugin_host::RasterCallHost for NoHost {
+        fn time(&mut self) -> Option<&mut dyn craft_plugin_host::TimeReadsHost> {
+            Some(self)
+        }
+
+        fn scene(&mut self) -> Option<&mut dyn craft_plugin_host::SceneHost> {
+            Some(self)
+        }
+    }
+
     let root = tempfile::tempdir().unwrap();
     let id = "test.trust-first-use";
     let (first, _source) = installed(root.path(), id);
@@ -243,7 +557,7 @@ fn a_first_use_that_cannot_load_its_module_shows_the_plugin_as_failed_with_the_r
     let warm = Plugins::open(root.path(), false);
     std::fs::write(listed(&warm, id).path.join("notes.txt"), "added after start").unwrap();
     let used = warm.get(id).unwrap();
-    let cx = craft_plugin_host::RenderCx { size: [1, 1], scale: 1.0, ..Default::default() };
+    let cx = craft_plugin_host::RasterCx { size: [1, 1], scale: 1.0, ..Default::default() };
     let mut pixels = vec![[0.25, 0.5, 1.0, 1.0]];
     let failed = used.plugin.render("invert", &cx, &craft_plugin_host::Layout::pointwise(), None, &mut pixels, || NoHost).unwrap_err();
     let info = listed(&warm, id);
@@ -259,4 +573,13 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
             if path.is_dir() { walk(&path) } else { vec![path] }
         })
         .collect()
+}
+
+fn any_effect() -> &'static craft_plugin::EffectSpec {
+    static ANY: std::sync::LazyLock<craft_plugin::EffectSpec> = std::sync::LazyLock::new(|| {
+        use craft_plugin::{Channel, Read};
+        let channels = [Channel::Depth, Channel::Normal, Channel::Uv, Channel::ObjectId, Channel::MaterialId, Channel::Coverage, Channel::Background];
+        craft_plugin::EffectSpec::default().reads([Read::OtherFrames, Read::Scene, Read::Masks, Read::ParamHistory]).reads(channels.into_iter().map(Read::Aux))
+    });
+    &ANY
 }

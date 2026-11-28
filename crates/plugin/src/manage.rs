@@ -5,11 +5,12 @@ use std::time::{Duration, Instant};
 use craft_ext_core::catalogue::Revocation;
 use craft_ext_core::version::Version;
 use craft_ext_store::location;
+use craft_plugin::Read;
 use craft_plugin_host::PluginImage;
 use craft_plugin_host::forward::AppQueue;
 use craft_plugin_host::lifecycle::{AppAdapter, AppId, Changed, Lifecycle, Options, POLL_INTERVAL, StoreAt};
 use craft_plugin_host::ui::PanelPlace;
-use craft_plugin_host::{App, Bundle, EffectRegistry, TaskState};
+use craft_plugin_host::{App, Bundle, Offer, RasterRegistry, TaskState};
 use effectcraft_engine::effects::dynamic::Registered;
 use effectcraft_engine::{EngineError, PluginContext, PluginItem, Session};
 use serde::Serialize;
@@ -38,9 +39,13 @@ fn cached_revocations(suite: &Path) -> Vec<Revocation> {
 
 pub(crate) struct Ec;
 
-impl EffectRegistry for Ec {
-    type Loaded = Loaded;
+impl Offer for Ec {
+    fn offers(&self, read: &Read) -> bool {
+        effects::Engine.offers(read)
+    }
+}
 
+impl RasterRegistry for Ec {
     fn supports(&self, kind: &craft_plugin_host::ParamKind) -> bool {
         effects::Engine.supports(kind)
     }
@@ -59,6 +64,22 @@ impl AppAdapter for Ec {
         let part = |text: &str| text.parse().unwrap_or_default();
         let version = Version::new(part(env!("CARGO_PKG_VERSION_MAJOR")), part(env!("CARGO_PKG_VERSION_MINOR")), part(env!("CARGO_PKG_VERSION_PATCH")));
         AppId { id: APP_ID, name: APP_NAME, version }
+    }
+
+    fn raster(&self) -> Option<&dyn RasterRegistry> {
+        Some(self)
+    }
+
+    fn time_reads(&self) -> Option<&dyn Offer> {
+        Some(self)
+    }
+
+    fn scene(&self) -> Option<&dyn Offer> {
+        Some(self)
+    }
+
+    fn doc(&self) -> Option<&dyn Offer> {
+        Some(self)
     }
 
     fn check_data(&self, bundle: &Bundle) -> Result<(), String> {
@@ -88,6 +109,11 @@ pub struct Plugins {
 }
 
 impl Plugins {
+    /// The table a form or other answer the window gives later is ticketed in.
+    pub fn tickets(&self) -> &craft_plugin_host::Tickets {
+        self.lifecycle.tickets()
+    }
+
     pub fn open(root: &Path, safe_mode: bool) -> Plugins {
         Self::at(StoreAt::Private(root.to_path_buf()), safe_mode)
     }

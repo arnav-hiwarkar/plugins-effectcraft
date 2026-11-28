@@ -13,7 +13,7 @@ fn pack(id: &str, luts: &[(&str, &str)], presets: Value) -> (tempfile::TempDir, 
     let dir = source.path().join(id);
     std::fs::create_dir_all(&dir).unwrap();
     let names: Vec<&str> = luts.iter().map(|(name, _)| *name).collect();
-    let manifest = json!({"id": id, "name": "Looks", "version": "1.0.0", "contributes": {"luts": names, "presets": presets}});
+    let manifest = json!({"id": id, "name": "Looks", "version": "1.0.0", "api": 3, "contributes": {"luts": names, "presets": presets}});
     std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
     luts.iter().for_each(|(name, text)| std::fs::write(dir.join(name), text).unwrap());
     (source, dir)

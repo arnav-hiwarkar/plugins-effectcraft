@@ -1,9 +1,13 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
-use craft_plugin_host::{Access, AudioRequest, FrameRequest, Host, Permission, PickFile, Pixels, Place, Samples, data};
+use craft_plugin::Form;
+use craft_plugin::doc_core::{NodeRef, Schema, motion};
+use craft_plugin_host::{
+    Access, Answer, AudioRequest, CoreCallHost, CoreHost, DocHost, FrameRequest, Permission, PickFile, Pixels, Place, Samples, TimeReadsHost, data,
+};
 use effectcraft_automation::confine::{self, Confinement, Lookup};
 use effectcraft_engine::project::{ItemId, LayerId, Project};
 use effectcraft_engine::render::{RenderOpts, Renderer, audio};
@@ -294,7 +298,11 @@ impl<'a> SessionHost<'a> {
     }
 }
 
-impl Host for SessionHost<'_> {
+impl CoreHost for SessionHost<'_> {
+    fn revision(&self) -> u64 {
+        self.session.revision
+    }
+
     fn access(&self, id: &str, params: &Value) -> Access {
         let mut needs = BTreeSet::new();
         match needed(id, params, &mut needs) {
@@ -331,21 +339,16 @@ impl Host for SessionHost<'_> {
         Ok(())
     }
 
-    fn command(&mut self, id: &str, params: Value) -> Result<Value, String> {
-        self.property_writes_allowed(id, &params)?;
-        self.files_allowed(id, &params)?;
-        let outer = std::mem::replace(&mut self.session.plugin_writes, true);
-        let ran = self.session.execute_checked(id, params).map_err(|e| e.to_string());
-        self.session.plugin_writes = outer;
-        ran
+    fn command(&mut self, id: &str, params: Value) -> Answer<Value> {
+        Answer::from(self.run_command(id, params))
     }
 
-    fn frame(&mut self, request: &FrameRequest) -> Result<Pixels, String> {
-        self.frame_job(request).map(|render| render())
+    fn form(&mut self, _form: &Form) -> Answer<Option<BTreeMap<String, craft_plugin::Value>>> {
+        Answer::Refused("a form opens only from a panel or a command on the app's lanes".into())
     }
 
-    fn audio(&mut self, request: &AudioRequest) -> Result<Samples, String> {
-        self.audio_job(request).map(|mix| mix())
+    fn cancel(&self) -> Option<Arc<AtomicBool>> {
+        None
     }
 
     fn project_closed(&self) -> Option<Arc<AtomicBool>> {
@@ -360,9 +363,11 @@ impl Host for SessionHost<'_> {
         crate::panels::clipboard()?.set_text(text)
     }
 
-    fn pick_file(&mut self, request: &PickFile) -> Result<Option<PathBuf>, String> {
-        let picker = FILE_PICKER.get().ok_or("a file dialog cannot open in a headless run")?;
-        Ok(picker(request))
+    fn pick_file(&mut self, request: &PickFile) -> Answer<Option<PathBuf>> {
+        match FILE_PICKER.get() {
+            Some(picker) => Answer::Now(picker(request)),
+            None => Answer::Refused("a file dialog cannot open in a headless run".into()),
+        }
     }
 
     fn data(&mut self, plugin: &str, place: Place, key: &str) -> Result<Option<Vec<u8>>, String> {
@@ -395,6 +400,78 @@ impl Host for SessionHost<'_> {
     }
 }
 
+impl SessionHost<'_> {
+    fn run_command(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        self.property_writes_allowed(id, &params)?;
+        self.files_allowed(id, &params)?;
+        let outer = std::mem::replace(&mut self.session.plugin_writes, true);
+        let ran = self.session.execute_checked(id, params).map_err(|e| e.to_string());
+        self.session.plugin_writes = outer;
+        ran
+    }
+}
+
+impl TimeReadsHost for SessionHost<'_> {
+    fn layer_at(&mut self, _param: &str, _comp_time: f64) -> Option<Pixels> {
+        None
+    }
+
+    fn source(&mut self, _layer_time: f64) -> Option<Pixels> {
+        None
+    }
+
+    fn params_at(&mut self, _layer_time: f64) -> Option<craft_plugin::ParamsAt> {
+        None
+    }
+
+    fn frame(&mut self, request: &FrameRequest) -> Result<Pixels, String> {
+        self.frame_job(request).map(|render| render())
+    }
+
+    fn audio(&mut self, request: &AudioRequest) -> Result<Samples, String> {
+        self.audio_job(request).map(|mix| mix())
+    }
+}
+
+/// The document profile, answered minimally until EffectCraft's schema table (S-DOCe): the motion schema, a comp or
+/// layer node by its number, and no reads or edits yet.
+impl DocHost for SessionHost<'_> {
+    fn schema(&self) -> &Schema {
+        doc_schema()
+    }
+
+    fn kind_of(&self, node: NodeRef) -> Option<String> {
+        let project = &self.session.project;
+        if project.comps().any(|(comp, _)| comp.0 == node.0) {
+            return Some(motion::COMP.into());
+        }
+        project.comps().any(|(_, comp)| comp.layer(LayerId(node.0)).is_some()).then(|| motion::LAYER.into())
+    }
+
+    fn read(&mut self, _reads: &[craft_plugin::doc_core::DocRead]) -> Result<Vec<craft_plugin::doc_core::DocInfo>, String> {
+        Err("EffectCraft answers document reads once its schema table lands".into())
+    }
+
+    fn edit(&mut self, _edit: &craft_plugin::doc_core::DocEdit) -> Result<Vec<craft_plugin::doc_core::DocMade>, String> {
+        Err("EffectCraft answers document edits once its schema table lands".into())
+    }
+}
+
+pub(crate) fn doc_schema() -> &'static Schema {
+    static SCHEMA: OnceLock<Schema> = OnceLock::new();
+    SCHEMA.get_or_init(|| motion::schema("effectcraft"))
+}
+
+impl CoreCallHost for SessionHost<'_> {
+    fn doc(&mut self) -> Option<&mut dyn DocHost> {
+        Some(self)
+    }
+
+    fn time(&mut self) -> Option<&mut dyn TimeReadsHost> {
+        Some(self)
+    }
+}
+
 pub(crate) fn read_data(project: &Project, plugin: &str, place: Place, key: &str) -> Result<Option<Vec<u8>>, String> {
     let found = match place {
         Place::Layer(id) => &project.comps().find_map(|(_, comp)| comp.layer(LayerId(id))).ok_or(no_layer(id).to_string())?.plugin_data,
@@ -422,7 +499,8 @@ fn frame_size(size: (u32, u32), scale: f64) -> Result<(u32, u32), String> {
 
 pub(crate) fn frame_job(session: &Session, request: &FrameRequest) -> Result<Job<Pixels>, String> {
     craft_plugin_host::check_frame(request)?;
-    let comp = find_comp(session, request.comp.as_deref(), request.ids)?;
+    let scope = request.scope.map(|node| node.0.to_string());
+    let comp = find_comp(session, scope.as_deref(), true)?;
     let layer = request.layer.as_deref().map(|layer| find_layer(&session.project, comp, layer, request.ids)).transpose()?;
     if let (true, Some(layer)) = (request.source, layer) {
         return source_job(session, request, comp, layer);

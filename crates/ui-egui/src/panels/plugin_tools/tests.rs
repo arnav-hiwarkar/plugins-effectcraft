@@ -267,7 +267,7 @@ pub(crate) fn load_probe() {
     static BUNDLE: OnceLock<ProcessDir> = OnceLock::new();
     load(&BUNDLE, || {
         let probe = craft_plugin_host::testing::probe_dir();
-        let manifest = json!({"id": PROBE, "name": "Probe", "version": "1.0.0", "api": 2, "entry": {"wasm": "plugin.wasm"}, "permissions": ["document.read", "document.write"]});
+        let manifest = json!({"id": PROBE, "name": "Probe", "version": "1.0.0", "api": 3, "entry": {"wasm": "plugin.wasm"}, "permissions": ["document.read", "document.write"]});
         bundle(&wasm(probe, "probe"), manifest)
     });
 }
@@ -289,7 +289,7 @@ pub(crate) fn words_session() -> Session {
             "id": WORDS,
             "name": "Words",
             "version": "1.0.0",
-            "api": 2,
+            "api": 3,
             "entry": {"wasm": "plugin.wasm"},
             "strings": {"en": "en.json", "de": "de.json"},
         });
