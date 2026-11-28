@@ -217,3 +217,31 @@ fn an_old_project_gets_its_plugin_refs_from_the_installed_plugin_and_unreadable_
     s.execute("file.saveAs", json!({"path": resaved})).unwrap();
     assert_eq!(saved_json(&resaved)["plugin_refs"], json!(["from a newer format: glow #2", "test.refs.glow/glow@2.1.0"]));
 }
+
+#[test]
+fn a_recovered_autosave_and_every_project_copy_name_their_missing_plugin() {
+    let dir = tempfile::tempdir().unwrap();
+    let _registered = register();
+    let mut s = Session::new();
+    s.autosave_folder_override = Some(dir.path().join("autosave"));
+    s.execute("comp.new", json!({"name": "Main"})).unwrap();
+    let layer = s.execute("layer.newSolid", json!({})).unwrap()["layer"].clone();
+    s.execute("effect.apply", json!({"layer": layer, "effect": EFFECT})).unwrap();
+    let mut copies = vec![s.autosave_now().unwrap()];
+    s.autosave_wait().unwrap();
+    for (command, file) in [("file.saveCopy", "copy.ecproj"), ("file.saveCopyAsXml", "copy.ecprojx")] {
+        let path = dir.path().join(file).to_string_lossy().into_owned();
+        s.execute(command, json!({"path": path})).unwrap();
+        copies.push(path);
+    }
+    s.execute("file.collectFiles", json!({"folder": dir.path().join("collected")})).unwrap();
+    copies.push(dir.path().join("collected/Untitled Project.ecproj").to_string_lossy().into_owned());
+
+    dynamic::unregister(OWNER);
+    for copy in copies {
+        let mut s = Session::new();
+        let opened = s.execute("file.open", json!({"path": copy})).unwrap();
+        assert_eq!(opened["plugins"], json!([{"id": OWNER, "version": "2.1.0", "installed": null, "status": "missing"}]), "{copy}");
+        assert_eq!(crate::plugin_refs::plugin_name(&s.project, OWNER), "Refs Glow Pack", "{copy}");
+    }
+}
