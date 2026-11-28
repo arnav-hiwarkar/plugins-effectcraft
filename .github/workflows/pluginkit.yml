@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
         with:
           cache-key: checks
@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
         with:
           cache-key: package
@@ -72,7 +72,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
         with:
           cache-key: tests
@@ -90,7 +90,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
         with:
           cache-key: gpu-bench
@@ -98,7 +98,7 @@ jobs:
         run: cargo run --release --quiet -p effectcraft-plugin --example gpu_bench -- --json gpu-bench-out.json --check bench/gpu-baseline.json
       - name: Upload the measured counters
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gpu-bench-out
           path: gpu-bench-out.json
@@ -114,7 +114,7 @@ jobs:
       matrix:
         partition: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
         with:
           cache-key: ui
@@ -141,7 +141,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
         with:
           cache-key: plugins
@@ -164,7 +164,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: Cargo.lock
           sparse-checkout-cone-mode: false
@@ -174,7 +174,7 @@ jobs:
           rev=$(grep -A2 '^name = "craft-plugin"$' Cargo.lock | sed -n 's|^source = "git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?branch=kit#\([0-9a-f]\{40\}\)"$|\1|p')
           test -n "$rev"
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: arnav-hiwarkar/craft-extensions-plugin-beta
           ref: ${{ steps.pin.outputs.rev }}
