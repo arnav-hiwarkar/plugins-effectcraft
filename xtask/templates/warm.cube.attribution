@@ -5,4 +5,4 @@ source:       original work
 license:      MIT OR Apache-2.0
 license-file: LICENSE-MIT
 added:        2026-11-24 by EffectCraft contributors (Claude agent, data-only plugin template)
-notes:        Eight hand-written lattice values that lift red and lower blue; copied into a new pack by `cargo xtask plugin new --kind data`.
+notes:        Eight hand-written lattice values that lift red and lower blue; the LUT of the data-only plugin template, which no command writes out for now.

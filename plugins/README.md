@@ -43,9 +43,9 @@ choose a band and press **Analyse**. A task reads the audio in 2 s chunks at 48 
 FFT with a Hann window centred on each comp frame, and sums the band's energy. The panel shows
 progress and a Cancel button, then draws the average spectrum and the resulting curve. The values,
 scaled so the loudest frame is 100, go onto a Slider Control of a new null named `Pulse <low>-<high>
-Hz`, as one keyframe per frame in one `engine.batch`: one undo removes them. `plugins/pulse/verify.sh`
-drives `effectcraft-cli` over a 60 s tone whose level rises linearly and checks the curve, the undo and
-cancel.
+Hz`, as one keyframe per frame in one `engine.batch`: one undo removes them. A test in
+`crates/plugin/tests/it/reference.rs` runs the app over a 60 s tone whose level rises linearly and checks the
+curve, the undo and cancel.
 
 ## Plasma Beam
 
@@ -119,39 +119,38 @@ cd plugins/halo/check && CARGO_TARGET_DIR=../../../target cargo test -j 4
 
 ## Build and run
 
+The commands are the kit's `craft-ext`; the [quickstart](../docs/plugin-quickstart.md) says how to install it.
+
 ```sh
-cargo xtask plugin plugins/lumen-glow
+craft-ext build plugins/lumen-glow
 ```
 
-This writes the unpacked folder `plugins/dist/org.craftkit.lumen-glow` and the package
-`plugins/dist/org.craftkit.lumen-glow-<version>.craftplugin`. Add `--native` to put this machine's native
-build in the same package.
+This writes `plugin.wasm` into the folder and the package
+`plugins/lumen-glow/org.craftkit.lumen-glow-<version>.craftplugin`.
 
 To install the package, use **Window ▸ Plug-ins ▸ Manage Plug-ins ▸ Install Plug-in...** and approve it, or:
 
 ```sh
-shown=$(effectcraft-cli exec plugin.install '{"path": "plugins/dist/org.craftkit.lumen-glow-<version>.craftplugin"}' --json)
+shown=$(effectcraft-cli exec plugin.install '{"path": "plugins/lumen-glow/org.craftkit.lumen-glow-<version>.craftplugin"}' --json)
 effectcraft-cli exec plugin.approve "$(jq -c '{id, digest, installation}' <<< "$shown")"
 ```
 
-To try an unpacked folder without installing it, list the folders in `EFFECTCRAFT_PLUGIN_PATH`, separated like `PATH`:
+To try a build without installing it, list folders that hold only a bundle (`plugin.json`, `plugin.wasm` and
+`assets/`) in `EFFECTCRAFT_PLUGIN_PATH`, separated like `PATH`. `craft-ext dev` keeps such a folder in
+`<plugin>/target/craft-dev/<id>`:
 
 ```sh
-EFFECTCRAFT_PLUGIN_PATH="$PWD/plugins/dist/org.craftkit.lumen-glow:$PWD/plugins/dist/org.craftkit.glide" cargo run -p effectcraft
+EFFECTCRAFT_PLUGIN_PATH="$PWD/plugins/lumen-glow/target/craft-dev/org.craftkit.lumen-glow" cargo run -p effectcraft
 ```
 
-To write a plugin, run `cargo xtask plugin new <name> [--kind effect|gpu-effect|panel|tool|task]`, then
-`cargo xtask plugin dev plugins/<name>` with the app running (`cargo run -p effectcraft -- --control 9877`); the
-[quickstart](../docs/plugin-quickstart.md) goes step by step. `plugins/new-plugin-check.sh` generates each kind of new
-plugin under a name that clashes with a type the templates or the SDK use (`settings`, `panel`, `tool`,
-`task`, `gpu-effect`), runs its tests and builds it for WebAssembly, then runs the Cookbook's tests. It
-stops if one of those folders already exists.
+To write a plugin, run `craft-ext new <name>` in this folder, then `craft-ext dev plugins/<name>` with the app
+running (`cargo run -p effectcraft -- --control 9877`); the
+[quickstart](../docs/plugin-quickstart.md) goes step by step.
 
-`plugins/e2e.sh` builds every plugin here, installs Plasma Beam from its `.craftplugin` file, loads the other
-bundles in `effectcraft-cli`, renders a frame with each effect and runs `glide/verify.sh` and `pulse/verify.sh`.
-`plugins/goldens.sh` renders each stored frame in `plugins/*/tests/frames/` through the kit's test harness
-(`cargo xtask plugin render --compare`), not through EffectCraft's renderer, and fails when one differs or has no
-line in the script.
+`cargo test -p effectcraft-plugin reference::` builds every plugin here, installs Plasma Beam from a
+`.craftplugin` file, loads the others into the app, renders with Plasma Beam and Lumen Glow, checks Curves,
+Glide and Pulse in the app, and compares each stored frame in `plugins/*/tests/frames/` with a render of the
+sandboxed build, failing when a stored frame is not listed in the test.
 
 Forge 3D draws only on the GPU: with GPU Acceleration off it leaves the layer as it is. Files in a plugin's
 `assets/` folder are copied into its bundle; Forge 3D reads `assets/gem.obj` from there. That model is our
@@ -188,7 +187,7 @@ monotone cubics, sampled into a 1024-entry table per channel, applied to straigh
 The Curve Presets panel shows a scrollable grid of preset thumbnails. A click sets the Curves effect of
 the selected layer, and adds one first if the layer has none.
 
-`curves/verify.sh` builds the bundle, applies the effect in `effectcraft-cli` and checks rendered pixels.
+A test in `crates/plugin/tests/it/reference.rs` applies the effect in the app and checks rendered pixels.
 
 ## How Retro works
 
