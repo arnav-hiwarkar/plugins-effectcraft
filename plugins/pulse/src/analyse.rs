@@ -45,7 +45,7 @@ pub fn analyse(task: &Task) -> Result<Value> {
         let lead = (WINDOW / 2) as f64 / f64::from(RATE);
         let start = first as f64 / request.fps - lead;
         let duration = (last - first) as f64 / request.fps + 2.0 * lead;
-        let audio = host::audio(AudioRequest { layer: request.layer.clone(), start, duration, rate: RATE })?;
+        let audio = host::audio(AudioRequest { layer: request.layer.clone(), start, duration, rate: RATE, comp: None })?;
         let mono = dsp::mono(&audio.samples, audio.channels as usize);
         for frame in first..last {
             let center = ((frame - first) as f64 * hop).round() as isize + (WINDOW / 2) as isize;
