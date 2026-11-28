@@ -151,8 +151,7 @@ stops if one of those folders already exists.
 bundles in `effectcraft-cli`, renders a frame with each effect and runs `glide/verify.sh` and `pulse/verify.sh`.
 `plugins/goldens.sh` renders each stored frame in `plugins/*/tests/frames/` through the kit's test harness
 (`cargo xtask plugin render --compare`), not through EffectCraft's renderer, and fails when one differs or has no
-line in the script. `plugins/relock-checks.py` relocks the check crates at the workspace's kit revision;
-`--check` only verifies, and also fails when a plugin manifest pins a different kit repository or revision.
+line in the script.
 
 Forge 3D draws only on the GPU: with GPU Acceleration off it leaves the layer as it is. Files in a plugin's
 `assets/` folder are copied into its bundle; Forge 3D reads `assets/gem.obj` from there. That model is our
@@ -160,7 +159,7 @@ own work, an icosahedron with a raised point on each face, written out by a scri
 
 To write your own, read [Write a plugin](../docs/plugin-sdk.md).
 
-## Ember
+## How Ember works
 
 Ember is a simulation. Frame N is stepped from frame N-1 with a fixed time step (two substeps per frame) and random
 numbers seeded from the emitter seed, the substep and the particle index, so a frame never depends on render order.
@@ -178,7 +177,7 @@ cargo run --manifest-path plugins/ember/Cargo.toml --release --example showcase 
 Keyframed parameters are read at the current frame only, so the simulation uses today's values for its whole history;
 emitter motion is the constant `Emitter Motion` velocity, which `Inherit Emitter Motion` passes to new particles.
 
-## Curves
+## How Curves works
 
 The Curves effect keeps its five curves (RGB, Red, Green, Blue, Alpha) in one custom parameter as JSON.
 Its control in Effect Controls is a graph: click to add a point, drag to move it, drag it off the graph or
@@ -190,7 +189,8 @@ The Curve Presets panel shows a scrollable grid of preset thumbnails. A click se
 the selected layer, and adds one first if the layer has none.
 
 `curves/verify.sh` builds the bundle, applies the effect in `effectcraft-cli` and checks rendered pixels.
-## Retro
+
+## How Retro works
 
 `plugins/retro` holds two effects in one plugin, both under Stylize.
 
