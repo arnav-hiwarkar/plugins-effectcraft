@@ -1,87 +1,49 @@
-use std::collections::hash_map::Entry;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use craft_plugin_host::forward::{AppQueue, Lanes, Queued, Waker, merges};
 use craft_plugin_host::ui::{AppEvent, ControlsReply, PanelReply, UiEvent, UiInput, Widget};
-use craft_plugin_host::viewer::{Overlay, ToolEventKind};
-use craft_plugin_host::{Access, AudioRequest, Call, Form, FrameRequest, Host, MAX_BACKLOG, PickFile, Pixels, Place, Retained, Samples};
+use craft_plugin_host::viewer::Overlay;
+use craft_plugin_host::{Access, AudioRequest, Call, Form, FrameRequest, Host, PickFile, Pixels, Place, Retained, Samples};
 use effectcraft_engine::project::{ItemId, Project};
 use effectcraft_engine::{History, Session};
 use serde_json::{Value, json};
 
 use crate::gate::SessionHost;
-use crate::manage::{Loaded, plugins, running, running_plugins};
+use crate::manage::{Loaded, plugins, queue, running, running_plugins};
 use crate::viewer::{Shown as Drawn, capped};
 
 const WAIT: Duration = Duration::from_millis(4);
 const POLL: Duration = Duration::from_micros(500);
 const RECHECK: Duration = Duration::from_millis(10);
 
-struct Job {
-    project: Arc<AtomicBool>,
-    run: Box<dyn FnOnce(&mut Session) + Send>,
-}
-
-type Waker = Arc<dyn Fn() + Send + Sync>;
-
-struct Forwarded {
-    jobs: Mutex<Vec<Job>>,
-    ready: Condvar,
-}
-
-static FORWARDED: Forwarded = Forwarded { jobs: Mutex::new(Vec::new()), ready: Condvar::new() };
-
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn serve_one(session: &mut Session) -> bool {
-    let job = {
-        let mut jobs = lock(&FORWARDED.jobs);
-        let mine = jobs.iter().position(|job| Arc::ptr_eq(&job.project, &session.project_closed) || job.project.load(Ordering::SeqCst));
-        mine.map(|at| jobs.remove(at))
-    };
-    job.map(|job| (job.run)(session)).is_some()
-}
-
-fn wait_for_work(timeout: Duration) {
-    let jobs = lock(&FORWARDED.jobs);
-    if jobs.is_empty() {
-        let _ = FORWARDED.ready.wait_timeout(jobs, timeout);
-    }
-}
-
-pub(crate) fn run_command(session: &mut Session, loaded: Arc<Loaded>, command: &str) -> Result<(), String> {
+pub(crate) fn run_command(session: &mut Session, loaded: Arc<Loaded>, command: &str, deadline: Instant) -> Result<(), String> {
     loaded.runnable(command)?;
     let asking = Arc::new(());
     let plugin = loaded.bundle.manifest.id.clone();
-    let gesture = Some(command_gesture(&loaded, command));
-    let bound = Bound::of(loaded, session, Arc::downgrade(&asking));
-    run_now(session, Request { key: Key::Command(plugin), bound, call: Call::Command { command: command.to_string() }, edit: None, gesture })
+    let gesture = Some(Gesture::command(&loaded, command));
+    let bound = bound(loaded, session, Arc::downgrade(&asking));
+    run_now(session, Request { key: Key::Command(plugin), bound, call: Call::Command { command: command.to_string() }, edit: None, gesture }, deadline)
 }
 
-pub(crate) fn press_now(session: &mut Session, layer: u64, prop: u64) -> Result<(), String> {
+pub(crate) fn press_now(session: &mut Session, layer: u64, prop: u64, deadline: Instant) -> Result<(), String> {
     let asking = Arc::new(());
     let request = press_request(session, layer, prop, Arc::downgrade(&asking))?;
-    run_now(session, request)
+    run_now(session, request, deadline)
 }
 
-fn run_now(session: &mut Session, request: Request) -> Result<(), String> {
-    let plugin = request.bound.plugin().to_string();
-    let running = std::thread::Builder::new()
-        .name(format!("craft-plugin-command-{plugin}"))
-        .spawn(move || run(&request, &(Arc::new(|| {}) as Waker), false).map(drop))
-        .map_err(|error| error.to_string())?;
-    while !running.is_finished() {
-        if !serve_one(session) {
-            wait_for_work(POLL);
-        }
-    }
-    running.join().map_err(|_| "the plugin's command panicked".to_string())?
+fn run_now(session: &mut Session, request: Request, deadline: Instant) -> Result<(), String> {
+    let asked = request.bound.clone();
+    let wake: Waker = Arc::new(|| {});
+    queue()?.run_blocking(session, &asked, deadline, move || run(&request, &wake, false).map(drop))?
 }
 
 pub trait Clipboard: Send + Sync {
@@ -99,44 +61,10 @@ pub(crate) fn clipboard() -> Result<&'static dyn Clipboard, String> {
     CLIPBOARD.get().map(|clipboard| clipboard.as_ref()).ok_or_else(|| "this app has no clipboard".into())
 }
 
-#[derive(Clone)]
-pub(crate) struct Bound {
-    pub(crate) loaded: Arc<Loaded>,
-    project: Arc<AtomicBool>,
-    surface: Weak<()>,
-}
+pub(crate) type Bound = craft_plugin_host::forward::Bound<Loaded>;
 
-impl Bound {
-    pub(crate) fn of(loaded: Arc<Loaded>, session: &Session, surface: Weak<()>) -> Bound {
-        Bound { loaded, project: session.project_closed.clone(), surface }
-    }
-
-    pub(crate) fn asked_by(&self, surface: &Arc<()>) -> bool {
-        std::ptr::eq(self.surface.as_ptr(), Arc::as_ptr(surface))
-    }
-
-    pub(crate) fn same(&self, other: &Bound) -> bool {
-        Weak::ptr_eq(&self.surface, &other.surface)
-    }
-
-    pub(crate) fn from(&self, loaded: &Arc<Loaded>, session: &Session) -> bool {
-        Arc::ptr_eq(&self.loaded, loaded) && Arc::ptr_eq(&self.project, &session.project_closed)
-    }
-
-    fn plugin(&self) -> &str {
-        &self.loaded.bundle.manifest.id
-    }
-
-    pub(crate) fn check(&self) -> Result<(), String> {
-        let reloaded = || !plugins().and_then(|plugins| plugins.get(self.plugin())).is_some_and(|now| Arc::ptr_eq(&now, &self.loaded));
-        let why = match () {
-            _ if self.project.load(Ordering::SeqCst) => "its project closed",
-            _ if self.surface.strong_count() == 0 => "the panel, overlay, tool or menu that asked for it closed",
-            _ if reloaded() => "its plugin was reloaded or turned off",
-            _ => return Ok(()),
-        };
-        Err(format!("the app dropped this request because {why}"))
-    }
+pub(crate) fn bound(loaded: Arc<Loaded>, session: &Session, surface: Weak<()>) -> Bound {
+    Bound::new(loaded, session.project_closed.clone(), surface)
 }
 
 #[derive(Clone)]
@@ -170,35 +98,46 @@ fn press_request(session: &Session, layer: u64, prop: u64, surface: Weak<()>) ->
     let pressed = Pressed { comp: session.active_comp_id().ok_or("no composition is open")?, layer, prop };
     let Press { effect, param, instance, name } = pressable(session, &pressed)?;
     let (plugin, loaded, local) = crate::manage::effect_owner(&effect)?;
-    let gesture = Gesture { keeps_own: true, pressed: Some(pressed), ..Gesture::new(&name) };
-    let bound = Bound::of(loaded, session, surface);
+    let gesture = Gesture { kind: GestureKind::Press(pressed), ..Gesture::new(&name) };
+    let bound = bound(loaded, session, surface);
     Ok(Request { key: Key::Command(plugin), bound, call: Call::Button { effect: local, param, instance, layer }, edit: None, gesture: Some(gesture) })
 }
 
-fn command_gesture(loaded: &Loaded, command: &str) -> Gesture {
-    let commands = &loaded.plugin.contributions().commands;
-    let mut gesture = Gesture::new(commands.iter().find(|spec| spec.id == command).map_or(command, |spec| spec.title.as_str()));
-    gesture.keeps_own = true;
-    gesture
+#[derive(Clone)]
+enum GestureKind {
+    Held,
+    Command,
+    Press(Pressed),
 }
 
 #[derive(Clone)]
 pub(crate) struct Gesture {
     label: String,
-    keeps_own: bool,
+    kind: GestureKind,
     last: Arc<Mutex<Option<Arc<Project>>>>,
-    pressed: Option<Pressed>,
 }
 
 impl Gesture {
     pub(crate) fn new(label: &str) -> Gesture {
-        Gesture { label: label.to_string(), keeps_own: false, last: Arc::default(), pressed: None }
+        Gesture { label: label.to_string(), kind: GestureKind::Held, last: Arc::default() }
+    }
+
+    fn command(loaded: &Loaded, command: &str) -> Gesture {
+        let commands = &loaded.plugin.contributions().commands;
+        let title = commands.iter().find(|spec| spec.id == command).map_or(command, |spec| spec.title.as_str());
+        Gesture { kind: GestureKind::Command, ..Gesture::new(title) }
     }
 
     fn admits(&self, session: &Session) -> Result<(), String> {
-        let Some(pressed) = &self.pressed else { return Ok(()) };
-        let stopped = |why: String| format!("the press of `{}` stopped: {why}", self.label);
-        pressable(session, pressed).map_err(stopped)?;
+        let what = match &self.kind {
+            GestureKind::Held => return Ok(()),
+            GestureKind::Command => "command",
+            GestureKind::Press(_) => "press of",
+        };
+        let stopped = |why: String| format!("the {what} `{}` stopped: {why}", self.label);
+        if let GestureKind::Press(pressed) = &self.kind {
+            pressable(session, pressed).map_err(stopped)?;
+        }
         match &*lock(&self.last) {
             Some(after) if !Arc::ptr_eq(after, &session.project) => {
                 Err(stopped("another edit changed the project while it ran, so its later edits are dropped to keep it one undo step".into()))
@@ -214,7 +153,7 @@ impl Gesture {
         let mut last = lock(&self.last);
         let joined = last.as_ref().is_some_and(|after| Arc::ptr_eq(after, before));
         let made: Vec<_> = session.history.undo.iter().filter(|(_, state)| !earlier.undo.iter().any(|(_, old)| Arc::ptr_eq(old, state))).collect();
-        let own = self.keeps_own && !joined && matches!(made.as_slice(), [(_, state)] if Arc::ptr_eq(state, before));
+        let own = !matches!(self.kind, GestureKind::Held) && !joined && matches!(made.as_slice(), [(_, state)] if Arc::ptr_eq(state, before));
         if own {
             session.history.merge_key = None;
             *last = Some(session.project.clone());
@@ -234,6 +173,7 @@ impl Gesture {
 
 struct Remote {
     bound: Bound,
+    queue: Arc<AppQueue<Session>>,
     wake: Waker,
     gesture: Option<Gesture>,
     forms: bool,
@@ -241,40 +181,15 @@ struct Remote {
 
 impl Remote {
     fn on_app<T: Send + 'static>(&self, run: impl FnOnce(&mut SessionHost) -> T + Send + 'static) -> Result<T, String> {
-        self.bound.check()?;
-        let (reply, answer) = channel();
-        let (bound, gesture) = (self.bound.clone(), self.gesture.clone());
-        let project = bound.project.clone();
-        let run = Box::new(move |session: &mut Session| {
-            let admitted = gesture.as_ref().map_or(Ok(()), |gesture| gesture.admits(session));
-            if let Err(why) = &admitted {
-                bound.loaded.plugin.warn(why.clone());
-            }
-            let answered = bound.check().and(admitted).map(|()| {
-                let (before, earlier) = (session.project.clone(), gesture.as_ref().map(|_| session.history.clone()));
-                let answered = run(&mut SessionHost::new(session, &bound.loaded));
-                if let Some((gesture, earlier)) = gesture.as_ref().zip(earlier) {
-                    gesture.fold(session, &before, earlier);
-                }
-                answered
-            });
-            if let Err(error) = &answered {
-                log::info!("plugin `{}`: {error}", bound.plugin());
-            }
-            let _ = reply.send(answered);
-        });
-        lock(&FORWARDED.jobs).push(Job { project, run });
-        FORWARDED.ready.notify_all();
-        (self.wake)();
-        let answered = loop {
-            match answer.recv_timeout(RECHECK) {
-                Ok(answered) => break answered,
-                Err(RecvTimeoutError::Timeout) => self.bound.check()?,
-                Err(RecvTimeoutError::Disconnected) => return Err("the app closed before it answered".into()),
-            }
-        };
-        self.bound.check()?;
-        answered
+        let (loaded, gesture) = (self.bound.loaded.clone(), self.gesture.clone());
+        self.queue.ask(&self.bound, &self.wake, move |session: &mut Session| {
+            let Some(gesture) = gesture else { return Ok(run(&mut SessionHost::new(session, &loaded))) };
+            gesture.admits(session).inspect_err(|why| loaded.plugin.warn(why.clone()))?;
+            let (before, earlier) = (session.project.clone(), session.history.clone());
+            let answered = run(&mut SessionHost::new(session, &loaded));
+            gesture.fold(session, &before, earlier);
+            Ok(answered)
+        })?
     }
 }
 
@@ -328,7 +243,7 @@ impl Host for Remote {
             return Err("a form opens only when the command runs in the app's window, from its menus, shortcuts or `ui.menu.invoke`".into());
         }
         let (reply, answer) = channel();
-        let id = crate::forms::ask(self.bound.plugin(), self.bound.project.clone(), form, reply);
+        let id = crate::forms::ask(self.bound.plugin(), self.bound.project().clone(), form, reply);
         (self.wake)();
         let answered = loop {
             match answer.recv_timeout(RECHECK) {
@@ -346,7 +261,7 @@ impl Host for Remote {
     }
 
     fn project_closed(&self) -> Option<Arc<AtomicBool>> {
-        Some(self.bound.project.clone())
+        Some(self.bound.project().clone())
     }
 
     fn clipboard(&mut self) -> Result<String, String> {
@@ -408,13 +323,54 @@ enum Reply {
     Value(Option<String>),
 }
 
-struct Done {
+struct Posted {
+    order: u64,
     request: Request,
-    reply: Result<Reply, String>,
+}
+
+impl Queued for Posted {
+    type Loaded = Loaded;
+    type Key = Key;
+
+    fn key(&self) -> &Key {
+        &self.request.key
+    }
+
+    fn call(&self) -> &Call {
+        &self.request.call
+    }
+
+    fn bound(&self) -> &Bound {
+        &self.request.bound
+    }
+
+    fn replaces(&self, queued: &Posted) -> bool {
+        merges(&queued.request.call, &self.request.call) && queued.request.edit == self.request.edit
+    }
+}
+
+#[derive(Clone, Default)]
+struct Wake(Arc<Mutex<Option<Waker>>>);
+
+impl Wake {
+    fn call(&self) {
+        if let Ok(queue) = queue() {
+            queue.notify();
+        }
+        let wake = lock(&self.0).clone();
+        if let Some(wake) = wake {
+            wake();
+        }
+    }
+
+    fn waker(&self) -> Waker {
+        let wake = self.clone();
+        Arc::new(move || wake.call())
+    }
 }
 
 fn run(request: &Request, wake: &Waker, forms: bool) -> Result<Reply, String> {
-    let mut host = Remote { bound: request.bound.clone(), wake: wake.clone(), gesture: request.gesture.clone(), forms };
+    let mut host = Remote { bound: request.bound.clone(), queue: queue()?, wake: wake.clone(), gesture: request.gesture.clone(), forms };
     let (plugin, call) = (&request.bound.loaded.plugin, &request.call);
     if matches!(call, Call::Button { .. }) {
         host.on_app(|_| ())?;
@@ -429,42 +385,6 @@ fn run(request: &Request, wake: &Waker, forms: bool) -> Result<Reply, String> {
         _ => plugin.call(call, None, &mut host).map(Reply::Overlay),
     }
     .map_err(|error| error.to_string())
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Lane {
-    Ui,
-    Viewer,
-    Command,
-}
-
-impl Lane {
-    fn of(call: &Call) -> Lane {
-        match call {
-            Call::Overlay { .. } | Call::Drag { .. } | Call::Tool { .. } => Lane::Viewer,
-            Call::Command { .. } => Lane::Command,
-            _ => Lane::Ui,
-        }
-    }
-}
-
-struct Worker {
-    loaded: Arc<Loaded>,
-    requests: Sender<Request>,
-}
-
-fn worker(loaded: &Arc<Loaded>, lane: Lane, done: Sender<Done>, wake: Waker) -> std::io::Result<Worker> {
-    let (requests, queue) = channel::<Request>();
-    let plugin = loaded.bundle.manifest.id.clone();
-    std::thread::Builder::new().name(format!("craft-plugin-{plugin}-{lane:?}")).spawn(move || {
-        for request in queue {
-            let reply = request.bound.check().and_then(|()| run(&request, &wake, true));
-            let _ = done.send(Done { request, reply });
-            FORWARDED.ready.notify_all();
-            wake();
-        }
-    })?;
-    Ok(Worker { loaded: loaded.clone(), requests })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -561,30 +481,43 @@ pub struct Shown<'a> {
     pub error: Option<&'a str>,
 }
 
-struct Inbox(Sender<Done>, Receiver<Done>);
-
-impl Default for Inbox {
-    fn default() -> Self {
-        let (sender, receiver) = channel();
-        Inbox(sender, receiver)
-    }
-}
-
-#[derive(Default)]
 pub struct Panels {
     slots: HashMap<Owner, Slot>,
     pub(crate) overlays: HashMap<(String, u64), Overlaid>,
     pub(crate) tool: Option<Tooling>,
-    pub(crate) lanes: HashMap<Key, VecDeque<Request>>,
-    workers: HashMap<(String, Lane), Worker>,
-    done: Inbox,
-    wake: Option<Waker>,
+    lanes: Lanes<Posted, Reply>,
+    newest: HashMap<Key, u64>,
+    posted: u64,
+    wake: Wake,
     seen: Option<Seen>,
     now: Duration,
     deadline: Option<Instant>,
     scheduled: Option<Duration>,
     notice: Option<String>,
     open: Arc<()>,
+}
+
+impl Default for Panels {
+    fn default() -> Self {
+        let wake = Wake::default();
+        let waker = wake.waker();
+        let answer = waker.clone();
+        Panels {
+            slots: HashMap::new(),
+            overlays: HashMap::new(),
+            tool: None,
+            lanes: Lanes::new(Arc::new(move |posted: &Posted| run(&posted.request, &answer, true)), waker),
+            newest: HashMap::new(),
+            posted: 0,
+            wake,
+            seen: None,
+            now: Duration::ZERO,
+            deadline: None,
+            scheduled: None,
+            notice: None,
+            open: Arc::default(),
+        }
+    }
 }
 
 fn find(surface: Surface) -> Result<(Arc<Loaded>, Call), String> {
@@ -604,15 +537,11 @@ fn find(surface: Surface) -> Result<(Arc<Loaded>, Call), String> {
 
 impl Panels {
     pub fn has_waker(&self) -> bool {
-        self.wake.is_some()
+        lock(&self.wake.0).is_some()
     }
 
     pub fn set_waker(&mut self, wake: impl Fn() + Send + Sync + 'static) {
-        self.wake = Some(Arc::new(wake));
-    }
-
-    fn waker(&self) -> Waker {
-        self.wake.clone().unwrap_or_else(|| Arc::new(|| {}))
+        *lock(&self.wake.0) = Some(Arc::new(wake));
     }
 
     pub fn frame(&mut self, session: &mut Session, now: Duration) -> Option<Duration> {
@@ -623,7 +552,7 @@ impl Panels {
         let current = |loaded: &Arc<Loaded>| live.iter().any(|running| Arc::ptr_eq(running, loaded));
         self.slots.retain(|_, slot| current(&slot.loaded));
         self.overlays.retain(|_, overlaid| current(&overlaid.bound.loaded));
-        self.workers.retain(|_, worker| current(&worker.loaded));
+        self.lanes.retain(current);
         if self.tool.as_ref().is_some_and(|tool| !current(&tool.loaded)) {
             self.tool = None;
         }
@@ -675,7 +604,7 @@ impl Panels {
     }
 
     pub fn idle(&self) -> bool {
-        self.lanes.is_empty() && !self.slots.values().any(|slot| slot.retained.in_flight())
+        self.lanes.idle() && !self.slots.values().any(|slot| slot.retained.in_flight())
     }
 
     pub fn take_notice(&mut self) -> Option<String> {
@@ -685,8 +614,8 @@ impl Panels {
     pub fn command(&mut self, session: &Session, plugin: &str, command: &str) -> Result<(), String> {
         let loaded = running(plugin)?;
         loaded.runnable(command)?;
-        let gesture = Some(command_gesture(&loaded, command));
-        let bound = Bound::of(loaded, session, Arc::downgrade(&self.open));
+        let gesture = Some(Gesture::command(&loaded, command));
+        let bound = bound(loaded, session, Arc::downgrade(&self.open));
         self.post(Request { key: Key::Command(plugin.to_string()), bound, call: Call::Command { command: command.to_string() }, edit: None, gesture });
         Ok(())
     }
@@ -717,7 +646,7 @@ impl Panels {
             }
         }
         let panel = matches!(call, Call::Panel { .. });
-        let bound = Bound::of(loaded, session, Arc::downgrade(&slot.open));
+        let bound = bound(loaded, session, Arc::downgrade(&slot.open));
         while let Some((input, gesture)) = self.slots.get_mut(key).and_then(|slot| {
             let input = slot.retained.start(size, self.now)?;
             slot.hidden = false;
@@ -743,7 +672,7 @@ impl Panels {
         self.slots.remove(&surface.owner());
         if let Ok((loaded, Call::Panel { panel, input })) = find(surface) {
             let call = Call::Panel { panel, input: UiInput { closed: true, ..input } };
-            let bound = Bound::of(loaded, session, Arc::downgrade(&self.open));
+            let bound = bound(loaded, session, Arc::downgrade(&self.open));
             self.send(Request { key: Key::Slot(surface.owner()), bound, call, edit: None, gesture: None });
         }
     }
@@ -754,87 +683,59 @@ impl Panels {
             && self.scheduled.is_none_or(|scheduled| due < scheduled)
         {
             self.scheduled = Some(due);
-            self.waker()();
+            self.wake.call();
         }
     }
 
     fn send(&mut self, request: Request) {
-        let (done, wake) = (self.done.0.clone(), self.waker());
-        let fail = |request, error: String| {
-            let _ = done.send(Done { request, reply: Err(error) });
-        };
-        if let Err(error) = request.bound.check() {
-            return fail(request, error);
-        }
-        let lane = (request.bound.plugin().to_string(), Lane::of(&request.call));
-        let worker = match self.workers.entry(lane.clone()) {
-            Entry::Occupied(found) if Arc::ptr_eq(&found.get().loaded, &request.bound.loaded) => found.into_mut(),
-            entry => match worker(&request.bound.loaded, lane.1, done.clone(), wake) {
-                Ok(started) => entry.insert_entry(started).into_mut(),
-                Err(error) => return fail(request, error.to_string()),
-            },
-        };
-        if let Err(unsent) = worker.requests.send(request) {
-            self.workers.remove(&lane);
-            fail(unsent.0, "the plugin's worker stopped".into());
-        }
+        self.lanes.send(Posted { order: 0, request });
     }
 
     pub(crate) fn post(&mut self, request: Request) {
-        let Some(waiting) = self.lanes.get_mut(&request.key) else {
-            self.lanes.insert(request.key.clone(), VecDeque::new());
-            return self.send(request);
-        };
-        let merges = |queued: &Request| match (&queued.call, &request.call) {
-            (Call::Overlay { .. }, Call::Overlay { .. }) => true,
-            (Call::Drag { key: handle, .. }, Call::Drag { key, .. }) => handle == key && queued.edit == request.edit,
-            (Call::Tool { event: last, .. }, Call::Tool { event, .. }) => last.kind == ToolEventKind::Move && event.kind == ToolEventKind::Move,
-            _ => false,
-        };
-        let kind = std::mem::discriminant(&request.call);
-        let latest = waiting.iter().rposition(|queued| std::mem::discriminant(&queued.call) == kind);
-        match latest.filter(|at| merges(&waiting[*at])) {
-            Some(at) => waiting[at] = request,
-            None => waiting.push_back(request),
-        }
-        let motion = |queued: &Request| match &queued.call {
-            Call::Tool { event, .. } => event.kind == ToolEventKind::Move,
-            Call::Drag { .. } => true,
-            _ => false,
-        };
-        while waiting.len() > MAX_BACKLOG
-            && let Some(oldest) = waiting.iter().position(motion)
-        {
-            waiting.remove(oldest);
-        }
+        self.posted += 1;
+        self.newest.insert(request.key.clone(), self.posted);
+        self.lanes.post(Posted { order: self.posted, request });
     }
 
-    fn advance(&mut self, key: &Key) {
-        match self.lanes.get_mut(key).and_then(VecDeque::pop_front) {
-            Some(next) => self.send(next),
-            None => {
-                self.lanes.remove(key);
-            }
-        }
+    pub(crate) fn waiting(&self, key: &Key) -> bool {
+        self.newest.contains_key(key)
     }
 
     fn spent(&mut self) -> bool {
         Instant::now() >= *self.deadline.get_or_insert_with(|| Instant::now() + WAIT)
     }
 
+    fn answer(&mut self, session: &mut Session) -> bool {
+        let Some((Posted { order, request }, reply)) = self.lanes.done() else { return false };
+        if self.lanes.idle() {
+            self.newest.clear();
+        } else if self.newest.get(&request.key) == Some(&order) {
+            self.newest.remove(&request.key);
+        }
+        self.apply(session, request, reply);
+        true
+    }
+
     fn work(&mut self, session: &mut Session) -> bool {
+        let queue = queue().ok();
         let mut any = false;
-        while serve_one(session) || self.done.1.try_recv().map(|done| self.apply(session, done)).is_ok() {
+        loop {
+            let budget = *self.deadline.get_or_insert_with(|| Instant::now() + WAIT);
+            let project = session.project_closed.clone();
+            let served = queue.as_ref().is_some_and(|queue| queue.serve(session, &project, budget));
+            if !(self.answer(session) || served) {
+                break;
+            }
             any = true;
             if self.spent() {
-                self.waker()();
+                self.wake.call();
                 break;
             }
         }
         any
     }
 
-    fn apply(&mut self, session: &mut Session, Done { request, reply }: Done) {
+    fn apply(&mut self, session: &mut Session, request: Request, reply: Result<Reply, String>) {
         let stale = request.bound.check().err();
         if let Some(why) = &stale {
             log::info!("plugin `{}`: a reply for {:?} was dropped: {why}", request.bound.plugin(), request.key);
@@ -855,11 +756,10 @@ impl Panels {
                 _ => slot.retained.abandon(),
             }
             if self.slots.get(slot_key).is_some_and(|slot| slot.retained.pending()) {
-                self.waker()();
+                self.wake.call();
             }
             return;
         }
-        self.advance(&key);
         if stale.is_some() {
             return;
         }
@@ -896,9 +796,10 @@ impl Panels {
     }
 
     pub(crate) fn wait(&mut self, session: &mut Session, done: impl Fn(&Panels) -> bool) {
+        let Ok(queue) = queue() else { return };
         while !done(self) && !self.spent() {
             if !self.work(session) {
-                wait_for_work(POLL);
+                queue.wait(POLL);
             }
         }
     }
@@ -1000,118 +901,4 @@ pub fn panel_frame(session: &Session, plugin: &str, request: &FrameRequest) -> R
         return Err("a frame needs the plug-in's \"document.read\" permission; add it to `permissions` in plugin.json".into());
     }
     crate::gate::frame_job(session, request)
-}
-
-#[cfg(test)]
-#[path = "../tests/support/process_dir.rs"]
-mod process_dir;
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::AtomicUsize;
-
-    use craft_plugin_host::viewer::ToolEvent;
-
-    use super::*;
-
-    use super::process_dir::ProcessDir;
-
-    fn legacy(session: &mut Session, id: &str) -> (tempfile::TempDir, Arc<Loaded>) {
-        static CONFIG: OnceLock<ProcessDir> = OnceLock::new();
-        let config = CONFIG.get_or_init(ProcessDir::new);
-        let plugins = crate::manage::install(session, Some(config.path()));
-        let bundle = tempfile::tempdir().expect("temp dir");
-        std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/legacy/legacy.wasm"), bundle.path().join("legacy.wasm")).unwrap();
-        let manifest = json!({"id": id, "name": "Legacy", "version": "1.0.0", "entry": {"wasm": "legacy.wasm"}, "permissions": []});
-        std::fs::write(bundle.path().join("plugin.json"), manifest.to_string()).unwrap();
-        plugins.load_for_session(bundle.path()).unwrap();
-        let loaded = plugins.get(id).unwrap();
-        (bundle, loaded)
-    }
-
-    fn request(panels: &Panels, session: &Session, key: Key, loaded: &Arc<Loaded>, call: Call) -> Request {
-        Request { key, bound: Bound::of(loaded.clone(), session, Arc::downgrade(&panels.open)), call, edit: None, gesture: None }
-    }
-
-    fn idle(panels: &mut Panels, session: &mut Session) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !panels.idle() {
-            assert!(Instant::now() < deadline, "the plugin did not answer within 20 s");
-            panels.frame(session, Duration::ZERO);
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-
-    #[test]
-    fn a_request_queued_for_a_plugin_that_was_reloaded_is_dropped_and_the_new_loads_worker_stays() {
-        const RELOADED: &str = "test.queue-reloaded";
-        let mut session = effectcraft_host::session();
-        let (bundle, first) = legacy(&mut session, RELOADED);
-        let mut panels = Panels::default();
-        let command = || Call::Command { command: "none".into() };
-        let old = Key::Effect(RELOADED.into(), 1);
-        for _ in 0..2 {
-            let queued = request(&panels, &session, old.clone(), &first, command());
-            panels.post(queued);
-        }
-        plugins().unwrap().load_for_session(bundle.path()).unwrap();
-        let second = plugins().unwrap().get(RELOADED).unwrap();
-        let new = request(&panels, &session, Key::Effect(RELOADED.into(), 2), &second, command());
-        panels.post(new);
-        idle(&mut panels, &mut session);
-        assert!(Arc::ptr_eq(&panels.workers[&(RELOADED.to_string(), Lane::Command)].loaded, &second));
-    }
-
-    fn tool(kind: ToolEventKind, x: f64) -> Call {
-        let event = ToolEvent { kind, comp: [x, 0.0], zoom: 1.0, ..Default::default() };
-        Call::Tool { tool: "t".into(), event }
-    }
-
-    #[test]
-    fn a_frame_answers_queued_app_requests_only_until_its_budget_is_spent() {
-        let mut session = effectcraft_host::session();
-        let served = Arc::new(AtomicUsize::new(0));
-        for _ in 0..2 {
-            let counted = served.clone();
-            let run = Box::new(move |_: &mut Session| {
-                std::thread::sleep(Duration::from_millis(20));
-                counted.fetch_add(1, Ordering::SeqCst);
-            });
-            lock(&FORWARDED.jobs).push(Job { project: session.project_closed.clone(), run });
-        }
-        let mut panels = Panels::default();
-        let wakes = Arc::new(AtomicUsize::new(0));
-        let woken = wakes.clone();
-        panels.set_waker(move || {
-            woken.fetch_add(1, Ordering::SeqCst);
-        });
-        panels.frame(&mut session, Duration::ZERO);
-        let first = (served.load(Ordering::SeqCst), wakes.load(Ordering::SeqCst));
-        panels.frame(&mut session, Duration::ZERO);
-        assert_eq!((first, served.load(Ordering::SeqCst)), ((1, 1), 2));
-    }
-
-    #[test]
-    fn a_tool_lane_past_its_bound_drops_its_oldest_moves_and_keeps_every_key() {
-        let mut session = effectcraft_host::session();
-        let (_bundle, loaded) = legacy(&mut session, "test.queue-lane");
-        let mut panels = Panels::default();
-        let lane = Key::Tool("test.queue-lane".into(), "t".into());
-        for (kind, x) in
-            [(ToolEventKind::Down, 0.0)].into_iter().chain((0..50).flat_map(|x| [(ToolEventKind::Move, f64::from(x)), (ToolEventKind::Key, f64::from(x))]))
-        {
-            let posted = request(&panels, &session, lane.clone(), &loaded, tool(kind, x));
-            panels.post(posted);
-        }
-        let queued: Vec<(ToolEventKind, f64)> = panels.lanes[&lane]
-            .iter()
-            .filter_map(|request| match &request.call {
-                Call::Tool { event, .. } => Some((event.kind, event.comp[0])),
-                _ => None,
-            })
-            .collect();
-        let kept: Vec<(ToolEventKind, f64)> =
-            (0..50).flat_map(|x| [(x >= 36).then_some((ToolEventKind::Move, f64::from(x))), Some((ToolEventKind::Key, f64::from(x)))]).flatten().collect();
-        assert_eq!(queued, kept);
-    }
 }
