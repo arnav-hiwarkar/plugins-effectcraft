@@ -111,15 +111,21 @@ fn open_file(s: &mut Session, path: &str, home: impl FnOnce(&str) -> Option<Stri
 /// wouldn't read back.
 pub(crate) fn file_text(s: &Session, path: &str) -> Result<String> {
     let compact = s.prefs.project.compact_project_files && !crate::xml_project::is_xml_path(path);
-    let plugins = crate::plugin_refs::record(&s.project);
-    let plugin_refs = crate::plugin_refs::record_refs(&s.project);
-    let project = if plugins == s.project.plugins && plugin_refs == s.project.plugin_refs {
-        std::borrow::Cow::Borrowed(&*s.project)
-    } else {
-        std::borrow::Cow::Owned(Project { plugins, plugin_refs, ..(*s.project).clone() })
-    };
-    let json = project.to_file_json_with_view(&s.saved_view(), compact)?;
+    let json = project_json(&s.project, &s.saved_view(), compact)?;
     if crate::xml_project::is_xml_path(path) { crate::xml_project::to_xml(&json).map_err(EngineError::Other) } else { Ok(json) }
+}
+
+/// The project file JSON of `project` with `view`, recording the plug-ins its effects come from,
+/// so a project opened where they are missing can name them. Every project file is written from this.
+pub(crate) fn project_json(project: &Project, view: &effectcraft_project::SavedView, compact: bool) -> Result<String> {
+    let plugins = crate::plugin_refs::record(project);
+    let plugin_refs = crate::plugin_refs::record_refs(project);
+    let project = if plugins == project.plugins && plugin_refs == project.plugin_refs {
+        std::borrow::Cow::Borrowed(project)
+    } else {
+        std::borrow::Cow::Owned(Project { plugins, plugin_refs, ..project.clone() })
+    };
+    Ok(project.to_file_json_with_view(view, compact)?)
 }
 
 fn save_to(s: &mut Session, path: &str) -> Result<Value> {

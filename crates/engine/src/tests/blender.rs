@@ -16,7 +16,7 @@ fn path(name: &str) -> String {
     dir.join(name).to_string_lossy().into_owned()
 }
 
-fn fixture(ground: bool) -> (Session, LayerId, u64) {
+pub(super) fn fixture(ground: bool) -> (Session, LayerId, u64) {
     let mut s = Session::default();
     s.execute("comp.new", json!({"name": "Shot '\\ — câmera", "width": 640, "height": 360, "duration": 6})).unwrap();
     let cid = s.active_comp_id().unwrap();
