@@ -117,8 +117,9 @@ fn close_project(s: &mut Session, _: &Value) -> Result<Value> {
 fn save_copy(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_p(p, "path").ok_or_else(|| bad("file.saveCopy", "missing `path`"))?;
     s.refuse_export(path)?;
+    s.plugins_before_save(path);
     let json = super::file::file_text(s, path)?;
-    s.write_output(path, json.as_bytes())?;
+    s.write_guarded(&s.protected_files(), path, json.as_bytes())?;
     Ok(json!({"path": path, "bytes": json.len()}))
 }
 
@@ -471,6 +472,8 @@ fn collect_files(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(source) = protected.find(std::path::Path::new(&out)) {
         return Err(EngineError::Other(format!("Nothing was collected. {}", source.refusal(&out, crate::output_guard::Use::Export))));
     }
+    let writes = plan.iter().flat_map(|(_, pairs)| pairs.iter().map(|(_, dst)| dst.as_str()));
+    s.plugins_before_export(writes.chain([out.as_str()])).map_err(|veto| EngineError::Other(format!("Nothing was collected. {veto}")))?;
     // Collect Files makes its folder (and the footage folder inside it).
     #[cfg(not(target_arch = "wasm32"))]
     std::fs::create_dir_all(format!("{folder}/(Footage)")).map_err(|e| EngineError::Other(format!("cannot create {folder}: {e}")))?;
@@ -483,7 +486,7 @@ fn collect_files(s: &mut Session, p: &Value) -> Result<Value> {
             if crate::output_guard::same_file(std::path::Path::new(src), std::path::Path::new(dst)) {
                 copied += 1;
             } else {
-                match s.services.read_file(src).and_then(|bytes| s.write_output_with(&protected, dst, &bytes).map_err(std::io::Error::other)) {
+                match s.services.read_file(src).and_then(|bytes| s.write_guarded(&protected, dst, &bytes).map_err(std::io::Error::other)) {
                     Ok(()) => copied += 1,
                     Err(e) => errors.push(format!("{src}: {e}")),
                 }
@@ -498,7 +501,7 @@ fn collect_files(s: &mut Session, p: &Value) -> Result<Value> {
             f.sequence = new_paths;
         }
     }
-    s.write_output_with(&protected, &out, proj.to_json().as_bytes())?;
+    s.write_guarded(&protected, &out, proj.to_json().as_bytes())?;
     s.toast(format!("Collected {copied} file(s) into {folder}"));
     Ok(json!({"project": out, "copied": copied, "errors": errors}))
 }
