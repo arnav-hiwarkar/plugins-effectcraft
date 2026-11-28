@@ -10578,14 +10578,11 @@ name = "xtask"
 version = "0.25.1"
 dependencies = [
  "chrono",
- "craft-plugin",
  "craft-plugin-host",
- "image",
  "pkg-config",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
- "zip 9.1.3",
 ]
 
 [[package]]
