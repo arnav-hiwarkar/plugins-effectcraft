@@ -342,7 +342,7 @@ pub(crate) fn panel_menu(app: &mut EffectcraftApp, ui: &mut egui::Ui, kind: Pane
     let help = effectcraft_plugin::panel_spec(&item.plugin, &item.id).and_then(|spec| spec.help);
     let tokens = app.tokens;
     let source = Source { plugin: &item.plugin, images: &mut app.plugin_ui.images, session: None };
-    let mut host = AppHost { source, auto: &mut app.auto, tokens };
+    let mut host = AppHost { source, auto: &mut app.auto, tokens, unanswered: &|_| false };
     let events = craft_plugin_ui::draw_panel_menu(ui, &items, &theme(&tokens), &format!("{scope}.menu"), &mut host);
     let mut picked = !events.is_empty();
     submit(app, ui, &owner, events, "");
@@ -372,12 +372,13 @@ fn shown(app: &mut EffectcraftApp, body: &mut egui::Ui, scope: &str, surface: Su
                 failed(body, error);
             }
             let source = Source { plugin: shown.plugin, images: &mut app.plugin_ui.images, session: Some(&app.session) };
+            let unanswered = |id: u64| shown.unanswered(id);
             match scroll {
                 Some(key) => {
                     let area = egui::ScrollArea::both().id_salt(("plugin-panel", key)).auto_shrink([false, false]);
-                    area.show(body, |ui| draw(ui, shown.widgets, &tokens, &mut app.auto, scope, source)).inner
+                    area.show(body, |ui| draw(ui, shown.widgets, &tokens, &mut app.auto, scope, source, &unanswered)).inner
                 }
-                None => draw(body, shown.widgets, &tokens, &mut app.auto, scope, source),
+                None => draw(body, shown.widgets, &tokens, &mut app.auto, scope, source, &unanswered),
             }
         }
         Err(error) => {
@@ -503,7 +504,7 @@ pub(crate) fn paint_icon(app: &mut EffectcraftApp, painter: &egui::Painter, rect
     let Some(icon) = effectcraft_plugin::panel_spec(&item.plugin, &item.id).and_then(|spec| spec.icon) else { return false };
     let (plugin, title) = (item.plugin.clone(), item.title.clone());
     let source = Source { plugin: &plugin, images: &mut app.plugin_ui.images, session: Some(&app.session) };
-    let mut host = AppHost { source, auto: &mut app.auto, tokens: app.tokens };
+    let mut host = AppHost { source, auto: &mut app.auto, tokens: app.tokens, unanswered: &|_| false };
     craft_plugin_ui::paint_icon(&mut host, painter, rect, &icon, &title, color);
     true
 }
@@ -688,7 +689,7 @@ impl craft_ui::dialog::StackDialog for PluginForm {
         let mut answer = None;
         let mut images = Images::default();
         let source = Source { plugin: &self.asked.plugin, images: &mut images, session: None };
-        let mut host = AppHost { source, auto: &mut self.auto, tokens: self.tokens };
+        let mut host = AppHost { source, auto: &mut self.auto, tokens: self.tokens, unanswered: &|_| false };
         let shown = Dialog::new(self.asked.form.title.clone()).close_on_enter(true).escape_keeps_typing(false).show(ui, |ui, _| {
             answer = craft_plugin_ui::draw_form(ui, &self.asked.form, &mut self.asked.values, "plugin.form", &mut host);
         });
@@ -706,21 +707,30 @@ impl craft_ui::dialog::StackDialog for PluginForm {
 
 pub(crate) fn param_button(app: &mut EffectcraftApp, ui: &mut egui::Ui, param: &craft_plugin::Param, enabled: bool, scope: &str) -> bool {
     let source = Source { plugin: "", images: &mut app.plugin_ui.images, session: None };
-    craft_plugin_ui::param_button(ui, param, enabled, scope, &mut AppHost { source, auto: &mut app.auto, tokens: app.tokens })
+    craft_plugin_ui::param_button(ui, param, enabled, scope, &mut AppHost { source, auto: &mut app.auto, tokens: app.tokens, unanswered: &|_| false })
 }
 
 pub(crate) fn triangulate(outline: &[[f64; 2]]) -> Vec<[usize; 3]> {
     effectcraft_model::triangulate::triangulate(outline, &[])
 }
 
-pub(crate) fn draw(ui: &mut egui::Ui, widgets: &[Widget], tokens: &Tokens, auto: &mut Registry, scope: &str, source: Source) -> Vec<UiEvent> {
-    craft_plugin_ui::draw(ui, widgets, &theme(tokens), scope, &mut AppHost { source, auto, tokens: *tokens })
+pub(crate) fn draw(
+    ui: &mut egui::Ui,
+    widgets: &[Widget],
+    tokens: &Tokens,
+    auto: &mut Registry,
+    scope: &str,
+    source: Source,
+    unanswered: &dyn Fn(u64) -> bool,
+) -> Vec<UiEvent> {
+    craft_plugin_ui::draw(ui, widgets, &theme(tokens), scope, &mut AppHost { source, auto, tokens: *tokens, unanswered })
 }
 
 struct AppHost<'a> {
     source: Source<'a>,
     auto: &'a mut Registry,
     tokens: Tokens,
+    unanswered: &'a dyn Fn(u64) -> bool,
 }
 
 fn round(value: f32) -> f64 {
@@ -746,6 +756,10 @@ impl craft_plugin_ui::Host for AppHost<'_> {
 
     fn tr(&self, english: &str) -> String {
         tr(english).to_string()
+    }
+
+    fn unanswered(&self, id: u64) -> bool {
+        (self.unanswered)(id)
     }
 
     fn register(&mut self, id: &str, response: &egui::Response, label: &str) {
@@ -916,7 +930,7 @@ mod tests {
             move |ui, events: &mut Vec<UiEvent>| {
                 let mut auto = Registry::default();
                 let mut images = Images::default();
-                events.extend(draw(ui, &widgets, &tokens, &mut auto, "plugin.test.panel", Source { plugin, images: &mut images, session: None }));
+                events.extend(draw(ui, &widgets, &tokens, &mut auto, "plugin.test.panel", Source { plugin, images: &mut images, session: None }, &|_| false));
             },
             Vec::new(),
         )
@@ -1028,7 +1042,7 @@ mod tests {
             move |ui, labels: &mut Vec<String>| {
                 let mut auto = Registry::default();
                 let mut images = Images::default();
-                draw(ui, &widgets, &tokens, &mut auto, "plugin.test.panel", Source { plugin: "test", images: &mut images, session: None });
+                draw(ui, &widgets, &tokens, &mut auto, "plugin.test.panel", Source { plugin: "test", images: &mut images, session: None }, &|_| false);
                 *labels = (0..3)
                     .filter_map(|n| auto.find(&format!("plugin.test.panel.label.{n}")))
                     .map(|element| format!("{} {}", element.id, element.label))
