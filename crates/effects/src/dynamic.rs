@@ -257,6 +257,20 @@ pub fn owners() -> Vec<String> {
     owners.into_iter().map(str::to_string).collect()
 }
 
+/// The registered effects, to compare with [`changed_since`] later.
+pub fn snapshot() -> Vec<Arc<Registered>> {
+    REGISTRY.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
+
+/// The ids of the effects registered, unregistered or registered again since `before`.
+pub fn changed_since(before: &[Arc<Registered>]) -> std::collections::BTreeSet<String> {
+    let now = snapshot();
+    let missing_from = |from: &[Arc<Registered>], r: &Arc<Registered>| !from.iter().any(|other| Arc::ptr_eq(other, r));
+    let gone = before.iter().filter(|r| missing_from(&now, r));
+    let added = now.iter().filter(|r| missing_from(before, r));
+    gone.chain(added).map(|r| r.spec.id.to_string()).collect()
+}
+
 pub fn specs() -> Vec<&'static EffectSpec> {
     REGISTRY.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().map(|r| r.spec).collect()
 }
