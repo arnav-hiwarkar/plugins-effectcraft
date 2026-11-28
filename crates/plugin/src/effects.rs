@@ -19,7 +19,6 @@ use effectcraft_engine::raster::channels3d::{self, AuxLookup};
 use crate::manage::Loaded;
 
 const PROBE_SIDE: u32 = 256;
-const MAX_STAMPED_FILES: usize = 256;
 const STAMP_LIFETIME: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub(crate) fn effect_id(plugin: &str, effect: &str) -> String {
@@ -118,7 +117,7 @@ fn revision_stamp(loaded: Arc<Loaded>) -> dynamic::StampDyn {
             match *recent {
                 Some((at, stamp)) if at.elapsed() < STAMP_LIFETIME => stamp,
                 _ => {
-                    let stamp = stamp_folders(&folders);
+                    let stamp = crate::stamp::folders(&folders);
                     *recent = Some((std::time::Instant::now(), stamp));
                     stamp
                 }
@@ -128,25 +127,6 @@ fn revision_stamp(loaded: Arc<Loaded>) -> dynamic::StampDyn {
         (files, loaded.plugin.cache_generation()).hash(&mut hasher);
         hasher.finish()
     })
-}
-
-fn stamp_folders(folders: &[std::path::PathBuf]) -> u64 {
-    let mut stamps = Vec::new();
-    let mut pending = folders.to_vec();
-    while let Some(dir) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten().take(MAX_STAMPED_FILES.saturating_sub(stamps.len())) {
-            let Ok(meta) = entry.metadata() else { continue };
-            if meta.is_dir() {
-                pending.push(entry.path());
-            }
-            stamps.push((entry.path(), meta.len(), meta.modified().ok()));
-        }
-    }
-    stamps.sort();
-    let mut hasher = std::hash::DefaultHasher::new();
-    stamps.hash(&mut hasher);
-    hasher.finish()
 }
 
 fn declare(param: &Param) -> DynamicParam {
