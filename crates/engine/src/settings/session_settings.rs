@@ -396,7 +396,7 @@ impl Session {
             let job = plan.clone();
             let pending =
                 autosave::PendingWrite::spawn(plan.path.clone(), plan.slot, self.revision, self.path.clone(), self.script_ui.project_epoch, move || {
-                    let json = project.to_file_json_with_view(&view, true).map_err(std::io::Error::other)?;
+                    let json = crate::commands::project_json(&project, &view, true).map_err(std::io::Error::other)?;
                     match &config {
                         Some(c) => job.write(c.files(), json.as_bytes()),
                         None => job.write(&crate::config::StdFiles, json.as_bytes()),
@@ -405,7 +405,7 @@ impl Session {
                 .map_err(fail)?;
             self.autosave.pending = Some(pending);
         } else {
-            let json = self.project.to_file_json_with_view(&self.autosave_view(), true).map_err(|e| fail(std::io::Error::other(e)))?;
+            let json = crate::commands::project_json(&self.project, &self.autosave_view(), true).map_err(|e| fail(std::io::Error::other(e)))?;
             plan.write(self.file_ops(), json.as_bytes()).map_err(fail)?;
             self.commit_autosave(path.clone(), plan.slot, self.revision);
         }

@@ -108,6 +108,7 @@ fn export_aep(s: &mut Session, p: &Value) -> Result<Value> {
     if dry_run {
         return Ok(json!({"dryRun": true, "report": effectcraft_aep::export::analyze(&s.project)}));
     }
+    s.refuse_export(&path)?;
     // Image-sequence folders keep their stored numbering in After Effects only with their actual
     // modification time (otherwise it rescans them and warns about every gap on open). The folder
     // is looked at only when the sequence's file passes the document-path policy (a path that came
@@ -127,7 +128,7 @@ fn export_aep(s: &mut Session, p: &Value) -> Result<Value> {
         }
         other => EngineError::Other(format!("cannot export {path}: {other}")),
     })?;
-    s.services.write_file(&path, &res.bytes).map_err(|e| EngineError::Other(format!("cannot write {path}: {e}")))?;
+    s.write_output(&path, &res.bytes)?;
     let losses = res.report.total_losses();
     s.toast(if losses == 0 {
         format!("Exported After Effects project to {path}")

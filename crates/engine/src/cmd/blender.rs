@@ -63,6 +63,7 @@ pub(super) fn export(s: &mut Session, p: &Value, cid: ItemId, lid: LayerId, uid:
     }
     let options = Options::parse(p)?;
     let Options { path, sensor, units, start, include_points } = options;
+    s.refuse_export(path)?;
     if s.camera_target().is_some_and(|(c, l, u)| (c, l, u) == (cid, lid, uid)) && s.is_camera_analyzing() || s.camera_pending.contains(&(cid, lid, uid)) {
         return Err(bad(CMD, "wait for this tracker's analysis to finish before exporting"));
     }
@@ -129,7 +130,7 @@ pub(super) fn export(s: &mut Session, p: &Value, cid: ItemId, lid: LayerId, uid:
     }
     let quoted = serde_json::to_string(&data).map_err(|e| bad(CMD, format!("cannot encode scene: {e}")))?;
     let script = include_str!("blender_scene.py").replace("__EFFECTCRAFT_DATA__", &quoted);
-    s.services.write_file(path, script.as_bytes()).map_err(|e| bad(CMD, format!("cannot write {path}: {e}")))?;
+    s.write_output(path, script.as_bytes())?;
     Ok(json!({"path": path, "bytes": script.len(), "frames": frames.len(), "points": points.len(), "warnings": warnings}))
 }
 

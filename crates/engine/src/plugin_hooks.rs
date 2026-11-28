@@ -20,8 +20,9 @@ impl std::fmt::Display for PluginVeto {
     }
 }
 
-/// Asks every running plugin that declared `hook` about writing `path`, and returns their vetoes.
-pub type PluginHooks = fn(PluginHook, &str) -> Vec<PluginVeto>;
+/// Asks every running plugin that declared `hook` about writing `path` from the session, which
+/// the plugins may read, and returns their vetoes.
+pub type PluginHooks = fn(&Session, PluginHook, &str) -> Vec<PluginVeto>;
 
 impl Session {
     /// Asks the plugins before a save to `path`. A save always goes ahead; each veto shows as a notice.
@@ -42,7 +43,7 @@ impl Session {
     fn plugin_vetoes<'a>(&self, hook: PluginHook, paths: impl IntoIterator<Item = &'a str>) -> Vec<PluginVeto> {
         let Some(ask) = self.plugin_hooks else { return Vec::new() };
         let mut asked = std::collections::BTreeSet::new();
-        paths.into_iter().filter(|path| asked.insert(*path)).flat_map(|path| ask(hook, path)).collect()
+        paths.into_iter().filter(|path| asked.insert(*path)).flat_map(|path| ask(self, hook, path)).collect()
     }
 }
 
@@ -51,7 +52,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn refuse_gif(hook: PluginHook, path: &str) -> Vec<PluginVeto> {
+    fn refuse_gif(_: &Session, hook: PluginHook, path: &str) -> Vec<PluginVeto> {
         let veto = |reason: &str| vec![PluginVeto { plugin: "Alpha Guard".into(), reason: reason.into() }];
         match hook {
             PluginHook::BeforeSave => veto("the project keeps a temporary matte"),
@@ -78,7 +79,7 @@ mod tests {
         assert!(toasts.iter().any(|toast| toast == "Alpha Guard: the project keeps a temporary matte"), "{toasts:?}");
     }
 
-    fn refuse_exports(hook: PluginHook, _path: &str) -> Vec<PluginVeto> {
+    fn refuse_exports(_: &Session, hook: PluginHook, _path: &str) -> Vec<PluginVeto> {
         match hook {
             PluginHook::BeforeExport => vec![PluginVeto { plugin: "Watermark Guard".into(), reason: "no watermark yet".into() }],
             PluginHook::BeforeSave => Vec::new(),
@@ -100,7 +101,7 @@ mod tests {
 
     #[test]
     fn a_timeline_movie_veto_runs_before_the_background_export_starts() {
-        fn refuse_movie(hook: PluginHook, path: &str) -> Vec<PluginVeto> {
+        fn refuse_movie(_: &Session, hook: PluginHook, path: &str) -> Vec<PluginVeto> {
             if hook == PluginHook::BeforeExport && path.ends_with(".mov") {
                 vec![PluginVeto { plugin: "Movie Guard".into(), reason: path.into() }]
             } else {
@@ -116,6 +117,26 @@ mod tests {
         let error = s.execute("file.exportTimeline", json!({"path": timeline, "prerender": "all", "background": true})).unwrap_err().to_string();
         assert_eq!(error, format!("Not rendered: Movie Guard: {}", movie.display()));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_export_hook_reads_the_project_it_is_asked_about() {
+        fn refuse_unmarked(s: &Session, hook: PluginHook, _path: &str) -> Vec<PluginVeto> {
+            let marked = s.active_comp().is_some_and(|comp| comp.layers.iter().any(|layer| layer.name == "Watermark"));
+            if hook == PluginHook::BeforeExport && !marked {
+                vec![PluginVeto { plugin: "Watermark Guard".into(), reason: "no watermark".into() }]
+            } else {
+                vec![]
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Session { plugin_hooks: Some(refuse_unmarked), ..Session::default() };
+        s.execute("comp.new", json!({"name": "Spot", "width": 16, "height": 16, "frameRate": 24, "duration": 1})).unwrap();
+        let path = dir.path().join("f.png");
+        assert!(s.execute("comp.saveFrameAs", json!({"path": path.to_string_lossy()})).is_err());
+        s.execute("layer.newSolid", json!({"name": "Watermark", "color": "#ffffff"})).unwrap();
+        s.execute("comp.saveFrameAs", json!({"path": path.to_string_lossy()})).unwrap();
+        assert!(path.is_file());
     }
 
     #[test]
