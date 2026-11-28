@@ -121,6 +121,22 @@ impl Counters {
         Self::add(&self.shader_modules, 1);
     }
 
+    pub(crate) fn plugin(&self, event: craft_plugin_wgpu::Counted) {
+        use craft_plugin_wgpu::Counted;
+        match event {
+            Counted::Upload(bytes) => self.upload(bytes),
+            Counted::Buffer(bytes) => self.buffer(wgpu::BufferUsages::STORAGE, bytes),
+            Counted::Uniform(bytes) => self.buffer(wgpu::BufferUsages::UNIFORM, bytes),
+            Counted::LoopFlagRead => self.loop_flag_read(),
+            Counted::Dispatch => self.dispatch(),
+            Counted::Draw => self.draw(),
+            Counted::PluginPass => self.plugin_pass(),
+            Counted::ShaderModule => self.shader_module(),
+            Counted::ComputePipeline => self.compute_pipeline(),
+            Counted::RenderPipeline => self.render_pipeline(),
+        }
+    }
+
     pub(crate) fn plugin_pass(&self) {
         Self::add(&self.plugin_passes, 1);
     }
