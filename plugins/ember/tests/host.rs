@@ -13,7 +13,7 @@ fn trail() -> Scenario {
         .param("Particle/shape", 1.0)
         .param("Render/blend", 1.0)
         .scene(camera([480.0, 270.0], 0.6, 600.0));
-    scenario.masks.push(MaskPath { name: "Mask".into(), points: vec![[40.0, 200.0], [200.0, 120.0], [440.0, 160.0]], closed: false, inverted: false });
+    scenario.masks.push(MaskPath::polyline("Mask", &[[40.0, 200.0], [200.0, 120.0], [440.0, 160.0]], false));
     scenario
 }
 
