@@ -2,6 +2,7 @@
   "id": "org.craftkit.curves",
   "name": "Curves",
   "version": "1.0.0",
+  "api": 2,
   "author": "Craft Kit",
   "license": "MIT OR Apache-2.0",
   "description": "Tone curves per channel drawn in Effect Controls, with a panel of preset curves.",
