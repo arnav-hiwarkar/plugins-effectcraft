@@ -15,14 +15,19 @@ const MAX_COPIES: f64 = 24.0;
 
 struct Forge;
 
-fn stored_mesh(model: usize) -> (String, String) {
+fn stored_mesh(model: usize) -> Result<(String, String)> {
+    store(model, host::cache_has, host::cache_put)
+}
+
+fn store(model: usize, has: impl Fn(&str) -> bool, put: impl Fn(&str, &[u8]) -> Result<()>) -> Result<(String, String)> {
     let keys = (format!("forge-3d/mesh/{model}/vertices"), format!("forge-3d/mesh/{model}/indices"));
-    if host::cache_has(&keys.0) && host::cache_has(&keys.1) {
-        return keys;
+    if has(&keys.0) && has(&keys.1) {
+        return Ok(keys);
     }
     let mesh = build(model);
-    let _ = host::cache_put(&keys.0, &mesh.vertex_bytes()).and_then(|()| host::cache_put(&keys.1, &mesh.index_bytes()));
-    keys
+    put(&keys.0, &mesh.vertex_bytes())?;
+    put(&keys.1, &mesh.index_bytes())?;
+    Ok(keys)
 }
 
 fn build(model: usize) -> Mesh {
@@ -114,7 +119,9 @@ fn plan(cx: &Cx) -> Option<Plan> {
     floats.push(0.0);
     floats.extend(lights);
 
-    let (vertices, indices) = stored_mesh(c.model.min(MODELS.len() - 1));
+    let (vertices, indices) = stored_mesh(c.model.min(MODELS.len() - 1))
+        .inspect_err(|why| host::log(craft_plugin::LogLevel::Warn, format!("Forge 3D draws nothing because its mesh could not be stored: {why}")))
+        .ok()?;
     let samples = if c.smooth { 2 } else { 1 };
     let mut plan = Plan::new();
     let canvas = plan.scratch([cx.size[0] * samples, cx.size[1] * samples]);
@@ -178,6 +185,17 @@ mod tests {
         assert_eq!(copies, Some(6 * 20));
         let plain = render.set("smooth", false).layout().unwrap().gpu.unwrap();
         assert_eq!(plain.images, [[320, 180]]);
+    }
+
+    #[test]
+    fn a_mesh_the_cache_refused_gives_no_keys() {
+        let full = |_: &str, _: &[u8]| Err(craft_plugin::Error("the plugin cache is full".into()));
+        assert_eq!(super::store(0, |_| false, full).map_err(|why| why.0), Err("the plugin cache is full".into()));
+        let indices_refused = |key: &str, _: &[u8]| if key.ends_with("indices") { Err(craft_plugin::Error("no room".into())) } else { Ok(()) };
+        assert_eq!(super::store(0, |_| false, indices_refused).map_err(|why| why.0), Err("no room".into()));
+        let keys = ("forge-3d/mesh/0/vertices".to_string(), "forge-3d/mesh/0/indices".to_string());
+        assert_eq!(super::store(0, |_| false, |_, _| Ok(())).map_err(|why| why.0), Ok(keys.clone()));
+        assert_eq!(super::store(0, |_| true, full).map_err(|why| why.0), Ok(keys));
     }
 
     #[test]

@@ -56,7 +56,7 @@ impl Mesh {
         }
         let centre: Vec3 = std::array::from_fn(|i| (low[i] + high[i]) / 2.0);
         let radius = (0..count).map(|vertex| length(sub(self.position(vertex), centre))).fold(1e-9, f32::max);
-        for vertex in self.vertices.chunks_exact_mut(FLOATS_PER_VERTEX) {
+        for vertex in self.vertices.as_chunks_mut::<FLOATS_PER_VERTEX>().0 {
             for i in 0..3 {
                 vertex[i] = (vertex[i] - centre[i]) / radius;
             }
