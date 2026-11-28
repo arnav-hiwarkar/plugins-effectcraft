@@ -3,7 +3,7 @@ use craft_plugin::{Modifiers, UiEvent, UiEventKind, UiInput, Widget};
 
 use crate::control::{self, ControlState};
 use crate::curve::{Curves, Lut, Luts, Spline, identity};
-use crate::presets::{PRESETS, THUMB, thumbnail};
+use crate::presets::{PRESETS, THUMB, Thumbnails, thumbnail};
 use crate::{CurvesEffect, PARAM};
 use craft_plugin_host::assert_frame;
 use craft_plugin_host::testing::TestPlugin;
@@ -133,6 +133,30 @@ fn the_control_returns_the_edited_value_and_shows_a_channel_popup_reset_button_a
     let mut ui = Ui::new(&input);
     control::draw(&mut ControlState::default(), &mut value, &mut ui);
     assert_eq!(Curves::parse(&value).channels[0], vec![[0.0, 0.0], [0.5, 0.75], [1.0, 1.0]]);
+}
+
+#[test]
+fn thumbnails_the_host_refused_are_not_sent_again_and_accepted_ones_are_sent_once() {
+    let sends = std::cell::Cell::new(0);
+    let refuse = |_: &str, _: &[u8]| {
+        sends.set(sends.get() + 1);
+        Err(craft_plugin::Error("no room for images".into()))
+    };
+    let mut refused = Thumbnails::default();
+    refused.send(refuse);
+    refused.send(refuse);
+    assert_eq!(sends.get(), 1);
+    assert!(matches!(&refused, Thumbnails::Refused(why) if why == "no room for images"));
+    let accept = |_: &str, rgba: &[u8]| {
+        sends.set(sends.get() + 1);
+        assert_eq!(rgba.len(), (THUMB * THUMB * 4) as usize);
+        Ok(())
+    };
+    let mut accepted = Thumbnails::default();
+    accepted.send(accept);
+    accepted.send(accept);
+    assert_eq!(sends.get(), 1 + PRESETS.len());
+    assert!(matches!(accepted, Thumbnails::Sent));
 }
 
 #[test]

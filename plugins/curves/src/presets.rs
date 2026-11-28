@@ -102,28 +102,35 @@ pub fn apply(preset: &Preset) -> Result<String> {
 }
 
 #[derive(Default)]
-pub struct PresetPanel {
-    uploaded: bool,
-    message: Option<std::result::Result<String, String>>,
+pub enum Thumbnails {
+    #[default]
+    Unsent,
+    Sent,
+    Refused(String),
 }
 
-impl PresetPanel {
-    fn upload(&mut self) -> Result<()> {
-        for (i, preset) in PRESETS.iter().enumerate() {
-            host::upload_image(&format!("preset/{i}"), THUMB, THUMB, &thumbnail(preset))?;
+impl Thumbnails {
+    pub fn send(&mut self, put: impl Fn(&str, &[u8]) -> Result<()>) {
+        if !matches!(self, Thumbnails::Unsent) {
+            return;
         }
-        self.uploaded = true;
-        Ok(())
+        let sent = PRESETS.iter().enumerate().try_for_each(|(i, preset)| put(&format!("preset/{i}"), &thumbnail(preset)));
+        *self = match sent {
+            Ok(()) => Thumbnails::Sent,
+            Err(why) => Thumbnails::Refused(why.0),
+        };
     }
+}
+
+#[derive(Default)]
+pub struct PresetPanel {
+    thumbnails: Thumbnails,
+    message: Option<std::result::Result<String, String>>,
 }
 
 impl Panel for PresetPanel {
     fn ui(&mut self, ui: &mut Ui) {
-        if !self.uploaded
-            && let Err(error) = self.upload()
-        {
-            self.message = Some(Err(error.0));
-        }
+        self.thumbnails.send(|key, rgba| host::upload_image(key, THUMB, THUMB, rgba));
         ui.heading("Curve Presets");
         ui.weak("Click a preset to set the Curves effect of the selected layer, adding one if needed.");
         let columns = ((ui.available()[0] - 24.0) / (THUMB as f32 + 16.0)).floor().max(1.0) as u32;
@@ -143,6 +150,9 @@ impl Panel for PresetPanel {
         });
         if let Some(preset) = chosen {
             self.message = Some(apply(preset).map_err(|e| e.0));
+        }
+        if let Thumbnails::Refused(why) = &self.thumbnails {
+            ui.error(why);
         }
         match &self.message {
             Some(Ok(text)) => ui.label(text),
