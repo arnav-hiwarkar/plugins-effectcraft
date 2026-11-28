@@ -11,11 +11,11 @@ use crate::panels::plugin_tools::tests::{bundle, element, harness, menu_row, pro
 const PROBE: &str = "test.viewer-tool-ui";
 const HELP: &str = "https://example.org/probe-app";
 
-fn names(harness: &Harness<'_, EffectcraftApp>) -> Vec<String> {
+pub(super) fn names(harness: &Harness<'_, EffectcraftApp>) -> Vec<String> {
     harness.state().session.active_comp().unwrap().layers.iter().map(|layer| layer.name.clone()).collect()
 }
 
-fn click(harness: &mut Harness<'_, EffectcraftApp>, pos: Pos2, button: egui::PointerButton) {
+pub(super) fn click(harness: &mut Harness<'_, EffectcraftApp>, pos: Pos2, button: egui::PointerButton) {
     harness.event(egui::Event::PointerMoved(pos));
     for pressed in [true, false] {
         harness.event(egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE });
@@ -23,7 +23,7 @@ fn click(harness: &mut Harness<'_, EffectcraftApp>, pos: Pos2, button: egui::Poi
     harness.run_steps(2);
 }
 
-fn with_app_panel() -> Harness<'static, EffectcraftApp> {
+pub(super) fn with_app_panel() -> Harness<'static, EffectcraftApp> {
     let mut session = probe_session();
     session.execute("layer.newNull", json!({"name": "Keep"})).unwrap();
     let keep = session.active_comp().unwrap().layers[0].id;
@@ -38,7 +38,7 @@ fn with_app_panel() -> Harness<'static, EffectcraftApp> {
     harness
 }
 
-fn said(harness: &mut Harness<'_, EffectcraftApp>, text: &str) {
+pub(super) fn said(harness: &mut Harness<'_, EffectcraftApp>, text: &str) {
     until(harness, text, |h| shows(h, text));
 }
 
@@ -72,8 +72,10 @@ fn a_panel_key_waits_while_a_file_dialog_is_up() {
     const ID: &str = "test.modal-shortcut";
     let mut s = session();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modal-key-probe");
-    let probe =
-        bundle(&wasm(&source, "modal-key-probe"), json!({"id": ID, "name": "Modal Shortcut Probe", "version": "1.0.0", "entry": {"wasm": "plugin.wasm"}}));
+    let probe = bundle(
+        &wasm(&source, "modal-key-probe"),
+        json!({"id": ID, "name": "Modal Shortcut Probe", "version": "1.0.0", "api": 2, "entry": {"wasm": "plugin.wasm"}}),
+    );
     let plugins = effectcraft_plugin::plugins().unwrap();
     plugins.load_for_session(probe.path()).unwrap();
     effectcraft_plugin::install(&mut s, None);

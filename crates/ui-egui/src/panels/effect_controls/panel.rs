@@ -195,13 +195,13 @@ fn drop_payload(ui: &egui::Ui, rect: Rect, p: &egui::Painter, t: &Tokens, layer_
     }
 }
 
-fn render_error_mark(app: &mut EffectcraftApp, ui: &mut egui::Ui, bp: &egui::Painter, effect: &str, g: &PropGroup, at: egui::Pos2) {
+fn render_error_mark(app: &mut EffectcraftApp, ui: &mut egui::Ui, bp: &egui::Painter, effect: &str, g: &PropGroup, instance: u64, at: egui::Pos2) {
     let missing = || {
         effectcraft_engine::plugin_refs::missing_owner(&app.session.project, effect)
             .map(|plugin| effectcraft_engine::plugin_refs::plugin_name(&app.session.project, &plugin))
             .map(|name| crate::i18n::tr_args("Plug-in {} is not installed: this effect is skipped until it is installed", &[&name]))
     };
-    let Some(err) = effectcraft_plugin::plugins().and_then(|plugins| plugins.render_error(effect)).or_else(missing) else { return };
+    let Some(err) = effectcraft_plugin::plugins().and_then(|plugins| plugins.instance_error(effect, instance)).or_else(missing) else { return };
     let wr = bp.text(at, Align2::LEFT_CENTER, "⚠", Tokens::semibold(12.0), app.tokens.warning);
     let resp = ui.interact(wr.expand(2.0), egui::Id::unique(("ec-fx-error", g.uid)), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("⚠ {err}")));
@@ -360,7 +360,8 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
         } else {
             let name = bp.text(pos2(tw.max.x + 6.0, r.center().y), Align2::LEFT_CENTER, &shown, Tokens::semibold(12.0), t.text);
             app.auto.add(&format!("effectControls.effect.{}.name", g.uid), name, &g.name);
-            render_error_mark(app, ui, &bp, effect, g, pos2(name.max.x + 8.0, r.center().y));
+            let instance = effectcraft_engine::render::effect_instance(&layer, g);
+            render_error_mark(app, ui, &bp, effect, g, instance, pos2(name.max.x + 8.0, r.center().y));
         }
         let rresp = ui.interact(reset, egui::Id::unique(("ec-reset", g.uid)), Sense::click());
         bp.text(reset.center(), Align2::CENTER_CENTER, crate::i18n::tr("Reset"), Tokens::ui(11.5), if rresp.hovered() { t.hot_text } else { t.text_dim });

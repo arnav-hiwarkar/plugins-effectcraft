@@ -103,7 +103,7 @@ impl EffectHost for FxHost<'_, '_, '_> {
     }
 
     fn layer_data(&self, plugin: &str, key: &str) -> Option<Vec<u8>> {
-        self.layer.plugin_data.get(plugin)?.get(key).cloned()
+        self.layer.plugin_data.get(plugin)?.get(key).map(|value| value.to_vec())
     }
 
     fn original(&self) -> Option<&Buf> {
@@ -188,6 +188,10 @@ impl EffectHost for FxHost<'_, '_, '_> {
         let g = self.layer.effects()?.groups().nth(self.index)?;
         let ctx = self.ctx.at(self.layer.comp_time(Tick::from_seconds_f64(layer_time)));
         Some(effectcraft_effects::flatten_params(g, &mut |pr| ctx.value(self.layer, pr)))
+    }
+
+    fn comp_time_of(&self, layer_time: f64) -> Option<f64> {
+        Some(self.layer.comp_time(finite_time(layer_time)?).seconds())
     }
 
     fn param_history(&self) -> Option<u64> {

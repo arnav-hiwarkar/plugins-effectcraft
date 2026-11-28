@@ -26,11 +26,21 @@ pub(crate) fn settle(app: &mut App, panels: &mut Panels) {
 }
 
 pub(crate) fn try_shown(app: &mut App, panels: &mut Panels) -> Option<Arc<Shown>> {
+    try_shown_at(app, panels, 1.0)
+}
+
+fn try_shown_at(app: &mut App, panels: &mut Panels, scale: f64) -> Option<Arc<Shown>> {
     let project = app.session.project.clone();
     let comp = project.comp(app.session.active_comp_id()?)?;
     let ctx = EvalCtx::new(&project, app.session.active_comp_id()?, comp, app.session.time_of(app.session.active_comp_id()?));
     let layer = comp.layers.iter().find(|layer| layer.name == "Aim")?;
-    panels.overlay(&mut app.session, &ctx, layer, layer.effects()?.groups().next()?)
+    panels.overlay(&mut app.session, &ctx, layer, layer.effects()?.groups().next()?, scale)
+}
+
+fn shown_at(app: &mut App, panels: &mut Panels, scale: f64) -> Arc<Shown> {
+    try_shown_at(app, panels, scale);
+    settle(app, panels);
+    try_shown_at(app, panels, scale).expect("the effect draws an overlay")
 }
 
 fn shown(app: &mut App, panels: &mut Panels) -> Arc<Shown> {
@@ -107,6 +117,26 @@ fn an_overlay_of_a_hundred_thousand_shapes_reaches_the_viewer_as_its_first_four_
     let Shape::Circle { center: last, .. } = crowded.overlay.marks[4095].shape else { panic!("the last kept shape is a crowd circle") };
     assert_eq!((first, last), ([0.0, 0.0], [4092.0, 0.0]));
     assert_eq!(crowded.overlay.handles.len(), 7);
+}
+
+#[test]
+fn an_overlay_asked_at_half_preview_resolution_is_laid_out_on_those_pixels_and_dragged_in_layer_coordinates() {
+    let mut app = app("test.viewer-half", &[]);
+    let mut panels = Panels::default();
+    aim_layer(&mut app);
+    let full = shown(&mut app, &mut panels);
+    let half = shown_at(&mut app, &mut panels, 0.5);
+    let centre = |shown: &Shown| shown.overlay.handles[0].at;
+    assert_eq!(centre(&half), centre(&full).map(|side| side * 0.5), "the plugin lays its overlay out on the half-resolution pixels");
+    assert_eq!(half.on_layer(centre(&half)), full.on_layer(centre(&full)), "which is the same place on the layer");
+    let cases: [(usize, &[(&str, Value)]); 2] =
+        [(0, &[("centre", json!([35.0, 16.0]))]), (3, &[("Box/min", json!([19.0, 7.0])), ("Box/max", json!([35.0, 16.0]))])];
+    for (handle, expected) in cases {
+        let start = shown_at(&mut app, &mut panels, 0.5);
+        drag(&mut app, &mut panels, &start, handle, [3.0, -2.0], &format!("half-{handle}"));
+        let after: Vec<(&str, Value)> = expected.iter().map(|(param, _)| (*param, value(&mut app, param))).collect();
+        assert_eq!(after, expected.to_vec(), "a drag of 3 by -2 layer pixels moves handle {handle} that far on the layer");
+    }
 }
 
 #[test]

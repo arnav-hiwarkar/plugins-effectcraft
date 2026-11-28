@@ -967,6 +967,11 @@ impl<'a> Renderer<'a> {
             float_depth: self.pipe.levels.is_none(),
             shutter: self.mb_on(ctx, layer).then_some((ctx.comp.shutter_angle, ctx.comp.shutter_phase, ctx.comp.motion_blur_samples)),
             layer_span: crate::eval::layer_span(self.project, layer),
+            comp: Some(effectcraft_effects::CompFrame {
+                pixel_aspect: ctx.comp.pixel_aspect,
+                duration: ctx.comp.duration.seconds(),
+                layer_in_out: [layer.in_point.seconds(), layer.out_point.seconds()],
+            }),
             instance: 0,
             quantize_output: None,
             input_quantized: false,

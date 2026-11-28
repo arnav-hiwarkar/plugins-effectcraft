@@ -17,6 +17,6 @@ pub use gate::{FilePicker, Job, set_file_picker};
 pub use locale::set_locale;
 pub use manage::{
     APP_ID, APP_VERSION, DEFAULT_WAIT, Loaded, PluginInfo, PluginState, PluginTask, Plugins, app, cancel_task, end_run, image, install, install_shared,
-    panel_request, panel_spec, placed_panels, plugins, pump, run_command, start_in_safe_mode, start_task, suite_root, wait_for_tasks,
+    panel_request, panel_spec, placed_panels, plugins, pump, run_command, start_task, suite_root, wait_for_tasks,
 };
 pub use panels::{Clipboard, Owner, Panels, Shown, Surface, Target, accept_drop, drag_path, panel_frame, set_clipboard};

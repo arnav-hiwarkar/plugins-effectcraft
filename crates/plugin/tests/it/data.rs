@@ -16,7 +16,7 @@ fn write(app: &mut App, request: Value) -> Result<(), String> {
 
 fn on_plate(app: &App) -> Option<Vec<u8>> {
     let layer = app.session.active_comp().unwrap().layers.iter().find(|layer| layer.name == "Plate").unwrap();
-    layer.plugin_data.get(&app.id)?.get("track").cloned()
+    layer.plugin_data.get(&app.id)?.get("track").map(|value| value.to_vec())
 }
 
 fn saved_data(path: &std::path::Path) -> Vec<Value> {
@@ -103,18 +103,41 @@ fn an_effect_reading_its_layer_data_redraws_through_the_layer_cache_when_the_dat
 fn data_past_the_limits_or_without_the_write_permission_is_refused_with_a_message() {
     let mut app = app("test.data-limits", &["document.read", "document.write"]);
     let layer = plate(&mut app);
-    let big = write(&mut app, json!({"place": {"layer": layer}, "key": "big", "size": 256 * 1024 + 1})).unwrap_err();
-    assert!(big.contains("one data value holds at most 256 KiB"), "{big}");
-    for n in 0..15 {
-        let place = if n % 2 == 0 { json!("project") } else { json!({"layer": layer}) };
-        write(&mut app, json!({"place": place, "key": format!("part{n}"), "size": 256 * 1024})).unwrap();
-    }
-    let full = write(&mut app, json!({"place": "project", "key": "part15", "size": 256 * 1024})).unwrap_err();
-    assert!(full.contains("a plugin keeps at most 4 MiB in one project"), "{full}");
+    let value = 16 << 20;
+    let big = write(&mut app, json!({"place": {"layer": layer}, "key": "big", "size": value + 1})).unwrap_err();
+    assert!(big.contains("one data value holds at most 16384 KiB"), "{big}");
+    write(&mut app, json!({"place": {"layer": layer}, "key": "part0", "size": value})).unwrap();
+    let part: std::sync::Arc<[u8]> = vec![b'x'; value].into();
+    let id = app.id.clone();
+    let fill = |project: &mut effectcraft_engine::project::Project| {
+        let kept = project.plugin_data.entry(id).or_default();
+        kept.extend((1..15).map(|n| (format!("part{n}"), part.clone())));
+    };
+    app.session
+        .edit("Fill", None, |project, _| {
+            fill(project);
+            Ok(())
+        })
+        .unwrap();
+    let full = write(&mut app, json!({"place": "project", "key": "part15", "size": value})).unwrap_err();
+    assert!(full.contains("a plugin keeps at most 256 MiB in one project"), "{full}");
     let missing = write(&mut app, json!({"place": {"layer": 999_999}, "key": "k", "value": "v"})).unwrap_err();
     assert!(missing.contains("no layer 999999"), "{missing}");
 
     let mut reader = crate::app("test.data-reader", &["document.read"]);
     let denied = write(&mut reader, json!({"place": "project", "key": "k", "value": "v"})).unwrap_err();
     assert!(denied.contains("document.write"), "{denied}");
+}
+
+#[test]
+fn a_large_track_round_trips_through_save_and_load() {
+    let mut app = app("test.data-large", &["document.read", "document.write"]);
+    let layer = plate(&mut app);
+    let size = 8 << 20;
+    write(&mut app, json!({"place": {"layer": layer}, "key": "track", "size": size})).unwrap();
+    let saved = app.bundle.path().join("large.ecproj");
+    app.session.execute("file.saveAs", json!({"path": saved})).unwrap();
+    app.session.execute("file.open", json!({"path": saved})).unwrap();
+    let kept = on_plate(&app).expect("the track is saved with the project");
+    assert_eq!((kept.len(), kept.iter().all(|byte| *byte == b'x')), (size, true));
 }
