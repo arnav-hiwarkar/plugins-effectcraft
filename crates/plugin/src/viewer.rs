@@ -8,7 +8,7 @@ use effectcraft_engine::project::{GroupKind, Layer, PropGroup};
 use effectcraft_engine::render::{EvalCtx, effect_instance};
 use serde_json::{Value, json};
 
-use crate::effects::wire_params;
+use crate::effects::{pixel_aspect, wire_params};
 use crate::manage::{Loaded, effect_owner, running, running_plugins};
 use crate::panels::{Bound, Gesture, Key, Overlaid, Panels, Request, Target, Tooling, bound};
 
@@ -81,6 +81,12 @@ impl Panels {
             instance,
             float: false,
             linear: false,
+            seed: group.uid as u32,
+            pixel_aspect: pixel_aspect(ctx.comp.pixel_aspect),
+            span: Some([layer.in_point.seconds(), layer.out_point.seconds()]),
+            comp_duration: ctx.comp.duration.seconds(),
+            adjustment: layer.switches.adjustment,
+            ..RenderCx::default()
         };
         let call = Call::Overlay { effect: local, cx };
         let request = serde_json::to_vec(&call).ok()?;

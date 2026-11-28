@@ -385,7 +385,7 @@ impl Host for SessionHost<'_> {
                 };
                 let mut keys = found.remove(plugin).unwrap_or_default();
                 let elsewhere = total - data::size(&keys);
-                let written = data::write(&mut keys, elsewhere, key, value);
+                let written = data::write(&mut keys, elsewhere, key, value.map(Into::into));
                 if !keys.is_empty() {
                     found.insert(plugin.to_string(), keys);
                 }
@@ -400,7 +400,7 @@ pub(crate) fn read_data(project: &Project, plugin: &str, place: Place, key: &str
         Place::Layer(id) => &project.comps().find_map(|(_, comp)| comp.layer(LayerId(id))).ok_or(no_layer(id).to_string())?.plugin_data,
         _ => &project.plugin_data,
     };
-    Ok(found.get(plugin).and_then(|keys| keys.get(key)).cloned())
+    Ok(found.get(plugin).and_then(|keys| keys.get(key)).map(|value| value.to_vec()))
 }
 
 fn no_layer(id: u64) -> EngineError {
