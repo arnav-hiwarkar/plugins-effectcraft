@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::effects::wire_params;
 use crate::manage::{Loaded, effect_owner, running, running_plugins};
-use crate::panels::{Bound, Gesture, Key, Overlaid, Panels, Request, Target, Tooling};
+use crate::panels::{Bound, Gesture, Key, Overlaid, Panels, Request, Target, Tooling, bound};
 
 const MAX_RETAINED: usize = 256;
 
@@ -91,7 +91,7 @@ impl Panels {
         let fresh = || {
             let open = Arc::default();
             Overlaid {
-                bound: Bound::of(loaded.clone(), session, Arc::downgrade(&open)),
+                bound: bound(loaded.clone(), session, Arc::downgrade(&open)),
                 open,
                 request: Vec::new(),
                 shown: None,
@@ -99,7 +99,7 @@ impl Panels {
             }
         };
         let slot = self.overlays.entry(key.clone()).or_insert_with(fresh);
-        if !slot.bound.from(&loaded, session) {
+        if !slot.bound.from(&loaded, &session.project_closed) {
             *slot = fresh();
         }
         let lane = Key::Effect(plugin, instance);
@@ -108,7 +108,7 @@ impl Panels {
             let bound = slot.bound.clone();
             self.post(Request { key: lane.clone(), bound, call, edit: None, gesture: None });
         }
-        self.wait(session, |panels| !panels.lanes.contains_key(&lane));
+        self.wait(session, |panels| !panels.waiting(&lane));
         self.overlays.get(&key)?.shown.clone()
     }
 
@@ -180,7 +180,7 @@ impl Panels {
             ToolEventKind::Up => state.gesture.take(),
             _ => state.gesture.clone(),
         };
-        let bound = Bound::of(loaded, session, Arc::downgrade(&state.open));
+        let bound = bound(loaded, session, Arc::downgrade(&state.open));
         let call = Call::Tool { tool: tool.to_string(), event };
         self.post(Request { key, bound, call, edit: None, gesture });
         Ok(())
@@ -188,7 +188,7 @@ impl Panels {
 
     pub fn tool_overlay(&mut self, session: &mut Session) -> Option<&Overlay> {
         let key = self.tool.as_ref()?.key.clone();
-        self.wait(session, |panels| !panels.lanes.contains_key(&key));
+        self.wait(session, |panels| !panels.waiting(&key));
         self.tool.as_ref().map(|state| &state.overlay)
     }
 

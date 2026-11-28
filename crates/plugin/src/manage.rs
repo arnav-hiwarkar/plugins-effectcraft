@@ -1,10 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use craft_ext_core::catalogue::Revocation;
 use craft_ext_core::version::Version;
 use craft_ext_store::location;
 use craft_plugin_host::PluginImage;
+use craft_plugin_host::forward::AppQueue;
 use craft_plugin_host::lifecycle::{AppAdapter, AppId, Changed, Lifecycle, Options, POLL_INTERVAL, StoreAt};
 use craft_plugin_host::ui::PanelPlace;
 use craft_plugin_host::{App, Bundle, EffectRegistry, TaskState};
@@ -82,6 +84,7 @@ pub struct PluginTask {
 
 pub struct Plugins {
     lifecycle: Lifecycle<Ec>,
+    queue: Arc<AppQueue<Session>>,
 }
 
 impl Plugins {
@@ -90,7 +93,8 @@ impl Plugins {
     }
 
     fn at(store: StoreAt, safe_mode: bool) -> Plugins {
-        Plugins { lifecycle: Lifecycle::open(Ec, Options { store, safe_mode, revocations: cached_revocations, poll_interval: POLL_INTERVAL }) }
+        let lifecycle = Lifecycle::open(Ec, Options { store, safe_mode, revocations: cached_revocations, poll_interval: POLL_INTERVAL });
+        Plugins { lifecycle, queue: AppQueue::new() }
     }
 
     pub fn store_generation(&self) -> u64 {
@@ -313,6 +317,10 @@ pub(crate) fn effect_owner(effect_id: &str) -> Result<(String, Arc<Loaded>, Stri
     Ok((loaded.bundle.manifest.id.clone(), loaded, local))
 }
 
+pub(crate) fn queue() -> Result<Arc<AppQueue<Session>>, String> {
+    plugins().map(|plugins| plugins.queue.clone()).ok_or_else(|| "plugins are not available".into())
+}
+
 pub(crate) fn running_plugins() -> Vec<Arc<Loaded>> {
     plugins().map(|plugins| plugins.lifecycle.running()).unwrap_or_default()
 }
@@ -347,8 +355,12 @@ pub fn image(plugin: &str, key: &str) -> Option<Arc<PluginImage>> {
     plugins()?.get(plugin)?.plugin.image(key)
 }
 
+fn deadline(seconds: f64) -> Instant {
+    Instant::now() + Duration::from_secs_f64(seconds.clamp(0.0, 86_400.0))
+}
+
 pub fn run_command(session: &mut Session, plugin: &str, command: &str) -> Result<(), String> {
-    crate::panels::run_command(session, running(plugin)?, command)
+    crate::panels::run_command(session, running(plugin)?, command, deadline(DEFAULT_WAIT))
 }
 
 pub fn pump(session: &mut Session) -> bool {
@@ -365,12 +377,12 @@ pub fn pump(session: &mut Session) -> bool {
 pub const DEFAULT_WAIT: f64 = 600.0;
 
 pub fn wait_for_tasks(session: &mut Session, timeout: f64) -> bool {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs_f64(timeout.clamp(0.0, 86_400.0));
+    let until = deadline(timeout);
     while pump(session) {
-        if std::time::Instant::now() > until {
+        if Instant::now() > until {
             return false;
         }
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        std::thread::sleep(Duration::from_millis(2));
     }
     true
 }
@@ -392,9 +404,12 @@ fn session_command(session: &mut Session, plugins: &Plugins, id: &str, params: &
     match id {
         "plugin.press" => {
             let number = |key: &str| params.get(key).and_then(Value::as_u64).ok_or_else(|| format!("`plugin.press` needs a `{key}` number"));
-            crate::panels::press_now(session, number("layer")?, number("prop")?).map(|()| Value::Null)
+            crate::panels::press_now(session, number("layer")?, number("prop")?, deadline(DEFAULT_WAIT)).map(|()| Value::Null)
         }
-        "plugin.run" => run_command(session, text("plugin")?, text("command")?).map(|()| Value::Null),
+        "plugin.run" => {
+            let until = deadline(params.get("timeout").and_then(Value::as_f64).unwrap_or(DEFAULT_WAIT));
+            crate::panels::run_command(session, running(text("plugin")?)?, text("command")?, until).map(|()| Value::Null)
+        }
         "plugin.startTask" => {
             let args = params.get("args").cloned().unwrap_or(Value::Null);
             start_task(session, text("plugin")?, text("task")?, args).map(|id| json!(id))

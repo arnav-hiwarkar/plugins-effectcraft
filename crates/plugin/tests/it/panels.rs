@@ -710,3 +710,79 @@ fn showing_a_panel_in_a_session_with_no_window_says_there_is_no_window() {
     assert!(said.iter().any(|line| line.contains("there is no app window to show panel `inspector` in")), "{said:?}");
     assert!(!app.session.events.iter().any(|event| matches!(event, effectcraft_engine::Event::Frontend { command, .. } if command == "window.pluginPanel")));
 }
+
+struct Sandboxed {
+    id: String,
+    hold: std::path::PathBuf,
+    _bundle: tempfile::TempDir,
+}
+
+fn sandboxed_lanes_probe(app: &App, id: &str) -> Sandboxed {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-lanes-probe");
+    let bundle = tempfile::tempdir().unwrap();
+    std::fs::copy(crate::build_plugin::wasm(&fixture, "native-lanes-probe"), bundle.path().join("plugin.wasm")).unwrap();
+    let manifest = json!({
+        "id": id, "name": "Lanes Probe", "version": "1.0.0",
+        "api": 2, "entry": {"wasm": "plugin.wasm"},
+        "permissions": ["document.read", "document.write"]
+    });
+    std::fs::write(bundle.path().join("plugin.json"), manifest.to_string()).unwrap();
+    app.plugins.load_for_session(bundle.path()).unwrap();
+    let data = app.plugins.get(id).expect("the lanes probe runs").data_dir.clone();
+    std::fs::create_dir_all(&data).unwrap();
+    Sandboxed { id: id.to_string(), hold: data.join("hold"), _bundle: bundle }
+}
+
+#[test]
+fn a_headless_plugin_run_returns_at_its_deadline() {
+    let mut app = app("test.panels-deadline-host", &[]);
+    let probe = sandboxed_lanes_probe(&app, "test.panels-deadline");
+    std::fs::write(&probe.hold, "").unwrap();
+    let started = Instant::now();
+    let late = app.session.execute("plugin.run", json!({"plugin": probe.id, "command": "hold", "timeout": 0.5})).unwrap_err().to_string();
+    assert!(late.contains("did not finish in time"), "{late}");
+    assert!(started.elapsed() < Duration::from_secs_f64(effectcraft_plugin::DEFAULT_WAIT), "{:?}", started.elapsed());
+    std::fs::remove_file(&probe.hold).unwrap();
+    app.session.execute("plugin.run", json!({"plugin": probe.id, "command": "greet"})).unwrap();
+    assert!(toasted(&app, "3 layers renamed"), "the plug-in answers again once its held command ends");
+}
+
+#[test]
+fn a_command_that_edits_twice_is_one_undo_step() {
+    let mut app = app("test.panels-twice-host", &[]);
+    let probe = sandboxed_lanes_probe(&app, "test.panels-twice");
+    let steps = app.session.history.undo.len();
+    app.session.execute("plugin.run", json!({"plugin": probe.id, "command": "edit-twice"})).unwrap();
+    assert_eq!(app.layer_names().iter().filter(|name| ["One", "Two"].contains(&name.as_str())).count(), 2, "{:?}", app.layer_names());
+    assert_eq!(app.session.history.undo.len(), steps + 1);
+    app.session.execute("edit.undo", json!({})).unwrap();
+    assert!(!app.layer_names().iter().any(|name| name == "One" || name == "Two"), "{:?}", app.layer_names());
+}
+
+#[test]
+fn a_command_makes_no_later_edit_once_another_edit_came_between_its_own() {
+    let mut app = app("test.panels-between-host", &[]);
+    let probe = sandboxed_lanes_probe(&app, "test.panels-between");
+    std::fs::write(&probe.hold, "").unwrap();
+    let (mut panels, mut frame) = (Panels::default(), 0);
+    panels.command(&app.session, &probe.id, "edit-twice").unwrap();
+    let mut frames = |app: &mut App, panels: &mut Panels, done: &dyn Fn(&App, &Panels) -> bool| {
+        for _ in 0..5000 {
+            if done(app, panels) {
+                return;
+            }
+            frame += 1;
+            panels.frame(&mut app.session, ms(16 * frame));
+            std::thread::sleep(ms(2));
+        }
+        panic!("the lanes probe never got there")
+    };
+    frames(&mut app, &mut panels, &|app, _| app.layer_names().iter().any(|name| name == "One"));
+    app.session.execute("layer.newNull", json!({"name": "Mine"})).unwrap();
+    let steps = app.session.history.undo.len();
+    std::fs::remove_file(&probe.hold).unwrap();
+    frames(&mut app, &mut panels, &|_, panels| panels.idle());
+    assert!(!app.layer_names().iter().any(|name| name == "Two"), "{:?}", app.layer_names());
+    assert_eq!(app.session.history.undo.len(), steps);
+    assert!(panels.take_notice().is_some_and(|notice| notice.contains("another edit changed the project")));
+}

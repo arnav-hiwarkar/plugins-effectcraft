@@ -28,12 +28,16 @@ struct Relay {
     said: String,
 }
 
+fn held() {
+    while host::read_file(Root::Data, "hold").is_ok() {
+        host::notify("held");
+    }
+}
+
 impl Panel for Relay {
     fn ui(&mut self, ui: &mut Ui) {
         if ui.button("Relay") {
-            while host::read_file(Root::Data, "hold").is_ok() {
-                host::notify("held");
-            }
+            held();
             self.said = match host::command("comp.info", json!({})) {
                 Ok(_) => "relayed".into(),
                 Err(error) => error.to_string(),
@@ -44,10 +48,23 @@ impl Panel for Relay {
 }
 
 fn plugin() -> Plugin {
-    Plugin::new().effect(Aim).tool("stamp", "Stamp", Stamp).panel("relay", "Relay", Relay::default()).command("greet", "Greet", || {
-        host::notify("3 layers renamed");
-        Ok(())
-    })
+    Plugin::new()
+        .effect(Aim)
+        .tool("stamp", "Stamp", Stamp)
+        .panel("relay", "Relay", Relay::default())
+        .command("greet", "Greet", || {
+            host::notify("3 layers renamed");
+            Ok(())
+        })
+        .command("hold", "Hold", || {
+            held();
+            Ok(())
+        })
+        .command("edit-twice", "Edit Twice", || {
+            host::command("layer.newNull", json!({"name": "One"}))?;
+            held();
+            host::command("layer.newNull", json!({"name": "Two"})).map(drop)
+        })
 }
 
 craft_plugin::export!(plugin);
