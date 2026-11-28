@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use craft_plugin::{PanelPlace, PanelSize, PanelSpec};
-use craft_plugin_ui::Theme;
+use craft_plugin_ui::{TextSizes, Theme};
 use effectcraft_engine::{PluginItem, Session};
 use effectcraft_plugin::ui::{Drag, Dropped, UiEvent, Widget};
 use effectcraft_plugin::{Owner, Surface};
@@ -625,6 +625,7 @@ pub(crate) fn theme(t: &Tokens) -> Theme {
         selected: t.row_selected,
         series: std::array::from_fn(|i| t.labels[i + 1]),
         heading: Tokens::semibold(0.0).family,
+        sizes: TextSizes::default(),
     }
 }
 
