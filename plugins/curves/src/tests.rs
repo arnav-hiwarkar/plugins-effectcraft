@@ -139,7 +139,7 @@ fn the_control_returns_the_edited_value_and_shows_a_channel_popup_reset_button_a
 fn a_thumbnail_is_opaque_and_draws_the_curve_in_white_where_the_curve_passes() {
     let rgba = thumbnail(&PRESETS[5]);
     assert_eq!(rgba.len(), (THUMB * THUMB * 4) as usize);
-    assert!(rgba.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     let at = |x: u32, y: u32| &rgba[((y * THUMB + x) * 4) as usize..][..3];
     assert_eq!(at(THUMB / 2, THUMB / 2), [240, 240, 240]);
     assert_eq!(at(THUMB / 2 + 10, THUMB / 2 - 10)[0], 32);
