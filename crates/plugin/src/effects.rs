@@ -781,4 +781,14 @@ mod tests {
         assert!(!passes_through(&spec, &ctx_with(&with(&[("amount", Value::Scalar(0.4))]))));
         assert!(!passes_through(&spec, &ctx_with(&with(&[]))));
     }
+
+    #[test]
+    fn an_integer_slider_is_declared_with_no_decimals() {
+        let slider = Param::slider("copies", "Copies", 3.0, 0.0..=8.0);
+        let decimals = |param: &Param| match declare(param).ui {
+            ParamUi::Slider { decimals, .. } => Some(decimals),
+            _ => None,
+        };
+        assert_eq!((decimals(&slider), decimals(&slider.clone().integer())), (Some(2), Some(0)));
+    }
 }
