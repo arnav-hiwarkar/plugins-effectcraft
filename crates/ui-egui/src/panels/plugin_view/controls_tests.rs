@@ -10,7 +10,7 @@ use crate::panels::plugin_tools::tests::{harness, probe_session};
 const PROBE: &str = "test.viewer-tool-ui";
 const CONTROLS: &str = "plugin.test.viewer-tool-ui.controls";
 
-fn open_controls() -> Harness<'static, EffectcraftApp> {
+pub(super) fn open_controls() -> Harness<'static, EffectcraftApp> {
     let mut harness = harness(probe_session());
     let controls = PanelKind::plugin(PROBE, "controls");
     until(&mut harness, "the controls panel registering", |h| crate::panels::plugin_view::running_panel(h.state(), controls).is_some());

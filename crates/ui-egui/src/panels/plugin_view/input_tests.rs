@@ -146,3 +146,141 @@ fn a_pen_gesture_pressed_in_the_main_view_and_released_over_the_other_view_of_a_
     settle(&mut harness, |h| h.state().plugin_ui.panels.idle());
     assert_eq!(tool_texts(&mut harness), before, "the other view took a press for the tool");
 }
+
+fn float(harness: &mut Harness<'_, EffectcraftApp>, kind: crate::dock::PanelKind) {
+    use crate::dock::WorkspaceExt;
+    let ctx = harness.ctx.clone();
+    let place = egui::Rect::from_min_size(egui::pos2(320.0, 180.0), egui::vec2(420.0, 320.0));
+    harness.state_mut().dock_command(&ctx, craft_behavior::dock::Action::float(kind, place)).unwrap();
+    until(harness, "the panel floating", |h| h.state().ui.dock.is_floating(kind));
+    harness.run_steps(3);
+}
+
+fn focused_in(harness: &Harness<'_, EffectcraftApp>, kind: crate::dock::PanelKind) -> Option<bool> {
+    let focused = crate::framework::focused_widget(&harness.ctx)?;
+    let auto = &harness.state().auto;
+    Some(auto.previous.iter().chain(&auto.elements).any(|element| element.response_id == Some(focused) && element.panel == Some(kind)))
+}
+
+#[test]
+fn typed_text_reaches_a_floating_plugin_panel_after_a_click_in_it() {
+    use super::places_tests::{NOTES, fresh_note, note_shown, open, type_note};
+    use crate::dock::WorkspaceExt;
+    let _notes = NOTES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut harness = harness(probe_session());
+    until(&mut harness, "the probe's notes panel registering", |h| {
+        h.state().session.plugin_items.iter().any(|item| item.plugin == PROBE && item.id == "notes")
+    });
+    open(&mut harness, json!({"plugin": PROBE, "panel": "notes", "instance": "afloat"}));
+    fresh_note(&mut harness, "afloat");
+    let kind = crate::dock::PanelKind::plugin_instance(PROBE, "notes", "afloat");
+    float(&mut harness, kind);
+    note_shown(&mut harness, "afloat");
+    harness.state_mut().ui.focused = crate::dock::PanelKind::Timeline;
+    type_note(&mut harness, "afloat", "tea");
+    until(&mut harness, "the floating note holding the typed text", |h| super::panel_tests::shows(h, "note afloat: tea"));
+    assert!(harness.state().ui.dock.is_floating(kind));
+    assert_eq!(harness.state().ui.focused, kind, "the click in the floating panel focused it");
+}
+
+#[test]
+fn a_panel_chord_works_in_a_floating_plugin_panel() {
+    use super::app_tests::{click, names, said, with_app_panel};
+    let mut harness = with_app_panel();
+    let kind = crate::dock::PanelKind::plugin(PROBE, "app");
+    float(&mut harness, kind);
+    harness.state_mut().ui.focused = crate::dock::PanelKind::Timeline;
+    let body = element(&harness, &format!("plugin.{PROBE}.app"));
+    click(&mut harness, body.max - egui::vec2(12.0, 12.0), egui::PointerButton::Primary);
+    assert_eq!(harness.state().ui.focused, kind);
+    harness.key_press(egui::Key::Delete);
+    said(&mut harness, "pressed Delete");
+    assert_eq!(names(&harness), ["Keep"], "the key went to the floating panel, not to the app's Clear");
+}
+
+#[test]
+fn tab_moves_into_and_out_of_a_docked_plugin_panel() {
+    use super::app_tests::with_app_panel;
+    let mut harness = with_app_panel();
+    let kind = crate::dock::PanelKind::plugin(PROBE, "app");
+    let controls = {
+        let auto = &harness.state().auto;
+        auto.elements.iter().filter(|element| element.panel == Some(kind) && element.response_id.is_some()).count()
+    };
+    assert!(controls > 0);
+    let mut walk = Vec::new();
+    for _ in 0..600 {
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        walk.push(focused_in(&harness, kind));
+        let entered = walk.iter().position(|at| *at == Some(true));
+        if entered.is_some_and(|entered| walk[entered..].iter().any(|at| *at != Some(true))) {
+            break;
+        }
+    }
+    let entered = walk.iter().position(|at| *at == Some(true)).expect("Tab reaches a control of the plugin panel");
+    let inside = walk[entered..].iter().take_while(|at| **at == Some(true)).count();
+    assert!(inside < walk.len() - entered, "Tab leaves the panel again: {walk:?}");
+    assert!(inside <= controls, "Tab visits each control of the panel at most once before leaving: {inside} stops for {controls} controls");
+}
+
+#[test]
+fn escape_cancels_a_plugin_form_and_returns_focus() {
+    use super::app_tests::{click, names, said, with_app_panel};
+    use super::panel_tests::shows;
+    let mut harness = with_app_panel();
+    let kind = crate::dock::PanelKind::plugin(PROBE, "app");
+    let body = element(&harness, &format!("plugin.{PROBE}.app"));
+    click(&mut harness, body.max - egui::vec2(12.0, 12.0), egui::PointerButton::Primary);
+    assert_eq!(harness.state().ui.focused, kind);
+    let ctx = harness.ctx.clone();
+    let ask = effectcraft_engine::shortcuts::plugin_command_params(PROBE, "ask");
+    crate::menus::invoke(harness.state_mut(), &ctx, "plugin.run", ask).unwrap();
+    until(&mut harness, "the plugin's form", |h| shows(h, "Radius"));
+    harness.key_press(egui::Key::Delete);
+    harness.run_steps(3);
+    assert!(!shows(&harness, "pressed Delete"), "a key pressed while the form is up does not reach the panel behind it");
+    harness.key_press(egui::Key::Escape);
+    until(&mut harness, "the form closing", |h| !shows(h, "Radius") && h.state().plugin_ui.panels.idle());
+    assert_eq!(harness.state().ui.focused, kind, "the panel that had the keyboard has it again");
+    assert_eq!(crate::framework::focused_widget(&harness.ctx), None, "no control of the closed form holds the keyboard");
+    harness.key_press(egui::Key::Delete);
+    said(&mut harness, "pressed Delete");
+    assert_eq!(names(&harness), ["Keep"]);
+}
+
+#[test]
+fn every_plugin_widget_has_a_role_and_a_label_in_the_accesskit_tree() {
+    use egui::accesskit::Role;
+    let harness = super::controls_tests::open_controls();
+    let body = element(&harness, &format!("plugin.{PROBE}.controls"));
+    let registered: Vec<egui::Rect> = {
+        let kind = crate::dock::PanelKind::plugin(PROBE, "controls");
+        let auto = &harness.state().auto;
+        let rect = |r: [f32; 4]| egui::Rect::from_min_size(egui::pos2(r[0], r[1]), egui::vec2(r[2], r[3]));
+        auto.elements.iter().filter(|element| element.panel == Some(kind) && element.response_id.is_some()).map(|element| rect(element.rect)).collect()
+    };
+    assert!(registered.len() > 3, "the controls panel registers its widgets: {}", registered.len());
+    let nodes: Vec<_> = harness
+        .query_all(egui_kittest::kittest::by())
+        .filter(|node| node.accesskit_node().raw_bounds().is_some())
+        .filter(|node| body.contains(node.rect().center()))
+        .collect();
+    let unnamed: Vec<String> = nodes
+        .iter()
+        .filter(|node| !matches!(node.accesskit_node().role(), Role::GenericContainer | Role::Unknown | Role::Label | Role::TextRun | Role::ScrollBar))
+        .filter(|node| {
+            let named = node.accesskit_node().label().or(node.accesskit_node().value()).is_some_and(|text| !text.trim().is_empty());
+            !named || matches!(node.accesskit_node().role(), Role::Unknown | Role::GenericContainer)
+        })
+        .map(|node| format!("{:?} at {:?}", node.accesskit_node().role(), node.rect()))
+        .collect();
+    assert!(unnamed.is_empty(), "controls a screen reader cannot name: {unnamed:?}");
+    for widget in registered {
+        let named = nodes.iter().any(|node| {
+            let at = node.rect();
+            at.intersects(widget) && !matches!(node.accesskit_node().role(), Role::GenericContainer | Role::Unknown) && node.accesskit_node().label().is_some()
+        });
+        assert!(named, "the widget at {widget:?} has no node with a role and a label");
+    }
+}
