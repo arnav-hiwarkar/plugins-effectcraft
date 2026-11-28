@@ -61,14 +61,14 @@ effectcraft-svg = { path = "crates/svg" }
 effectcraft-engine = { path = "crates/engine" }
 effectcraft-host = { path = "crates/host" }
 effectcraft-plugin = { path = "crates/plugin" }
-craft-plugin = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "df49f495554a86c01a30c9ea0795a7ae7884383b" }
-craft-plugin-host = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "df49f495554a86c01a30c9ea0795a7ae7884383b" }
-craft-plugin-ui = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "df49f495554a86c01a30c9ea0795a7ae7884383b" }
-craft-plugin-helper = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "df49f495554a86c01a30c9ea0795a7ae7884383b" }
-craft-ext-core = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "df49f495554a86c01a30c9ea0795a7ae7884383b" }
-craft-ext-store = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "df49f495554a86c01a30c9ea0795a7ae7884383b" }
-craft-ext-market = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "df49f495554a86c01a30c9ea0795a7ae7884383b" }
-craft-ext-manager = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "df49f495554a86c01a30c9ea0795a7ae7884383b", features = ["ui", "store"] }
+craft-plugin = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "6201ea9fb000bad3b0516806a303d62ef272eeed" }
+craft-plugin-host = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "6201ea9fb000bad3b0516806a303d62ef272eeed" }
+craft-plugin-ui = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "6201ea9fb000bad3b0516806a303d62ef272eeed" }
+craft-plugin-helper = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "6201ea9fb000bad3b0516806a303d62ef272eeed" }
+craft-ext-core = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "6201ea9fb000bad3b0516806a303d62ef272eeed" }
+craft-ext-store = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "6201ea9fb000bad3b0516806a303d62ef272eeed" }
+craft-ext-market = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "6201ea9fb000bad3b0516806a303d62ef272eeed" }
+craft-ext-manager = { git = "https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta", rev = "6201ea9fb000bad3b0516806a303d62ef272eeed", features = ["ui", "store"] }
 effectcraft-ui-egui = { path = "crates/ui-egui" }
 effectcraft-automation = { path = "crates/automation" }
 effectcraft-script = { path = "crates/script" }
