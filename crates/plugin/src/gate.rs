@@ -139,7 +139,7 @@ fn family(id: &str) -> &str {
     id.split('.').next().unwrap_or_default()
 }
 
-fn needed(id: &str, params: &Value, needs: &mut BTreeSet<Permission>) -> Result<(), String> {
+pub(crate) fn needed(id: &str, params: &Value, needs: &mut BTreeSet<Permission>) -> Result<(), String> {
     if id == "engine.batch" {
         return steps(params)?.into_iter().try_for_each(|(inner, inner_params)| needed(inner, inner_params, needs));
     }
@@ -366,12 +366,7 @@ impl Host for SessionHost<'_> {
     }
 
     fn data(&mut self, plugin: &str, place: Place, key: &str) -> Result<Option<Vec<u8>>, String> {
-        let project = &*self.session.project;
-        let found = match place {
-            Place::Layer(id) => &project.comps().find_map(|(_, comp)| comp.layer(LayerId(id))).ok_or(no_layer(id).to_string())?.plugin_data,
-            _ => &project.plugin_data,
-        };
-        Ok(found.get(plugin).and_then(|keys| keys.get(key)).cloned())
+        read_data(&self.session.project, plugin, place, key)
     }
 
     fn set_data(&mut self, plugin: &str, place: Place, key: &str, value: Option<Vec<u8>>) -> Result<(), String> {
@@ -398,6 +393,14 @@ impl Host for SessionHost<'_> {
             })
             .map_err(|e| e.to_string())
     }
+}
+
+pub(crate) fn read_data(project: &Project, plugin: &str, place: Place, key: &str) -> Result<Option<Vec<u8>>, String> {
+    let found = match place {
+        Place::Layer(id) => &project.comps().find_map(|(_, comp)| comp.layer(LayerId(id))).ok_or(no_layer(id).to_string())?.plugin_data,
+        _ => &project.plugin_data,
+    };
+    Ok(found.get(plugin).and_then(|keys| keys.get(key)).cloned())
 }
 
 fn no_layer(id: u64) -> EngineError {
