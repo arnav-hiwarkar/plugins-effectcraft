@@ -144,7 +144,7 @@ pub struct Registered {
     pub spec: &'static EffectSpec,
     pub effect: DynamicEffect,
     pub gpu_planned: std::sync::atomic::AtomicBool,
-    pub gpu_stopped: std::sync::OnceLock<String>,
+    gpu_declined: std::sync::Mutex<std::collections::HashMap<u64, crate::Params>>,
     pub gpu_probe: std::sync::OnceLock<GpuProbeDyn>,
     gpu_probed: std::sync::OnceLock<()>,
 }
@@ -152,6 +152,29 @@ pub struct Registered {
 impl Registered {
     pub fn passes_through(&self, ctx: &EffectCtx) -> bool {
         self.effect.identity.as_ref().is_some_and(|identity| identity(ctx))
+    }
+
+    /// The GPU declined this instance at these settings: it renders on the CPU until its
+    /// params change or its plug-in is registered again.
+    pub fn decline_gpu(&self, ctx: &EffectCtx) {
+        let Ok(mut declined) = self.gpu_declined.lock() else { return };
+        if declined.len() >= MAX_GPU_DECLINES && !declined.contains_key(&ctx.env.instance) {
+            declined.clear();
+        }
+        declined.insert(ctx.env.instance, ctx.params.clone());
+    }
+
+    /// Whether the GPU declined this instance at these settings ([`Registered::decline_gpu`]).
+    pub fn gpu_declined(&self, ctx: &EffectCtx) -> bool {
+        let Ok(mut declined) = self.gpu_declined.lock() else { return false };
+        match declined.get(&ctx.env.instance) {
+            Some(params) if params.values == ctx.params.values => true,
+            Some(_) => {
+                declined.remove(&ctx.env.instance);
+                false
+            }
+            None => false,
+        }
     }
 
     pub fn probe_gpu(&self) {
@@ -163,6 +186,8 @@ impl Registered {
         });
     }
 }
+
+const MAX_GPU_DECLINES: usize = 4096;
 
 static REGISTRY: RwLock<Vec<Arc<Registered>>> = RwLock::new(Vec::new());
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -222,7 +247,7 @@ pub fn register(effect: DynamicEffect) {
         spec,
         effect,
         gpu_planned,
-        gpu_stopped: std::sync::OnceLock::new(),
+        gpu_declined: Default::default(),
         gpu_probe: std::sync::OnceLock::new(),
         gpu_probed: std::sync::OnceLock::new(),
     }));

@@ -1,5 +1,6 @@
 use effectcraft_effects::dynamic::{self, DynamicEffect, GpuPass, GpuProgram, GpuSlot};
 use effectcraft_effects::{Buf, EffectCtx, Params};
+use effectcraft_keyframe::Value;
 use effectcraft_render::{Accelerator, FxStep};
 
 use super::{diff, gpu, pattern};
@@ -308,10 +309,11 @@ fn a_loop_that_never_ends_stops_at_the_cap_then_its_shader_is_turned_off_and_rep
     register("test.gpu.spin", SPIN_WGSL, spin_program(Vec::new()));
     assert!(small("test.gpu.spin").is_none(), "the first frame, whose loop was cut at the cap, renders on the CPU");
     assert!(small("test.gpu.spin").is_none(), "the next frame declines before it records");
-    let registered = dynamic::get("test.gpu.spin").expect("registered");
-    let stopped = registered.gpu_stopped.get().expect("the effect carries the reason");
-    assert!(stopped.starts_with("a loop in this shader ran past 1048576 iterations in one invocation"), "{stopped}");
-    assert!(g.ctx.plugin_reports("test.gpu.spin").contains(stopped), "the GPU log names it");
+    let reports = g.ctx.plugin_reports("test.gpu.spin");
+    assert!(
+        reports.iter().any(|why| why.starts_with("a loop in this shader ran past 1048576 iterations in one invocation")),
+        "the GPU log names it: {reports:?}"
+    );
     assert!(g.ctx.check_health().is_ok(), "the device stays usable");
     register("test.gpu.after-spin", TINT_WGSL, tint_program());
     renders_on_the_gpu_like_the_cpu("test.gpu.after-spin");
@@ -426,4 +428,30 @@ fn warming_up_leaves_the_buffers_of_a_live_render_alone() {
     assert_eq!(g.ctx.plugin_draw.kept_bytes("test.gpu.warm-draw", "mesh"), Some(24), "the live render keeps its one triangle");
     crate::fx_plugin::warm(&g.ctx, &dynamic::get("test.gpu.warm-draw").expect("registered"));
     assert_eq!(g.ctx.plugin_draw.kept_bytes("test.gpu.warm-draw", "mesh"), Some(24), "the warm-up's two triangles do not replace it");
+}
+
+#[test]
+fn an_instance_the_gpu_declined_renders_on_the_cpu_until_its_params_change() {
+    let Some(g) = gpu() else { return };
+    let mut declining = effect("test.gpu.declined-instance", "fn helper() {}", tint_program());
+    declining.params = vec![dynamic::DynamicParam { id: "amount".into(), name: "Amount".into(), default: Value::Scalar(1.0), ui: Default::default() }];
+    dynamic::register(declining);
+    let frame = |amount: f64| {
+        let mut scene = crate::tests::Scene::new(effectcraft_project::BitDepth::Bpc32);
+        let mut layer = scene.footage(8, 8);
+        scene.effect(&mut layer, "test.gpu.declined-instance", &[("amount", Value::Scalar(amount))]);
+        scene.push(layer);
+        let mut r = effectcraft_render::Renderer::new(
+            &scene.p,
+            &crate::tests::Pattern,
+            effectcraft_render::RenderOpts { backend: effectcraft_render::Backend::Gpu, ..crate::tests::opts() },
+        );
+        r.accel = Some(g);
+        let before = g.ctx.transfer_stats().uploads;
+        r.comp_frame_cpu(scene.cid, effectcraft_time::Tick::ZERO);
+        g.ctx.transfer_stats().uploads - before
+    };
+    assert!(frame(1.0) > 0, "the first frame offers the effect to the GPU, which declines it");
+    assert_eq!(frame(1.0), 0, "the next frame does no GPU work for it");
+    assert!(frame(2.0) > 0, "new params offer it to the GPU again");
 }

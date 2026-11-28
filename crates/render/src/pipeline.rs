@@ -1011,13 +1011,14 @@ impl<'a> Renderer<'a> {
                         },
                     })
                     .collect();
+                let usable = steps.iter().take_while(|step| effectcraft_effects::catalog::gpu_supported(step.spec.id, &step.ctx)).count();
                 let t0 = web_time::Instant::now();
-                if target.gpu(&steps) {
+                if usable > 0 && target.gpu(&steps[..usable]) {
                     if let Some(v) = timing.as_deref_mut() {
-                        let ms = t0.elapsed().as_secs_f64() * 1e3 / run.len() as f64;
-                        v.extend(run.iter().map(|(_, _, s)| (format!("{} (gpu)", s.id), ms)));
+                        let ms = t0.elapsed().as_secs_f64() * 1e3 / usable as f64;
+                        v.extend(run.iter().take(usable).map(|(_, _, s)| (format!("{} (gpu)", s.id), ms)));
                     }
-                    k += run.len();
+                    k += usable;
                     input_quantized = false;
                     continue;
                 }

@@ -374,18 +374,19 @@ fn plugins_are_told_the_padding_the_app_applies_on_the_cpu_and_the_gpu() {
 }
 
 #[test]
-fn a_shader_the_gpu_turned_off_is_the_effects_error_and_in_the_plugins_log_once() {
+fn an_effect_the_gpu_declined_renders_on_the_cpu_without_an_error() {
     let _shared = crate::shared();
     let app = app("test.gpu-stopped", &[]);
     let spec = effects::find(&format!("{}.gpu-invert", app.id)).expect("the probe registered its GPU effect");
     let registered = effects::dynamic::get(spec.id).expect("registered");
-    registered.gpu_stopped.set("a loop ran past the cap".into()).expect("not stopped before");
-    let params = params(spec, &[("amount", 0.8)]);
-    effects::apply(spec, &ctx(&params), picture());
-    effects::apply(spec, &ctx(&params), picture());
-    assert_eq!(app.plugins.render_error(spec.id).as_deref(), Some("on the GPU: a loop ran past the cap"));
-    let logs: Vec<String> = app.plugins.get(&app.id).expect("loaded").plugin.logs(0).into_iter().map(|line| line.message).collect();
-    assert_eq!(logs, ["effect `gpu-invert` on the GPU: a loop ran past the cap"]);
+    let declined = params(spec, &[("amount", 0.8)]);
+    registered.decline_gpu(&ctx(&declined));
+    assert!(!effects::catalog::gpu_supported(spec.id, &ctx(&declined)), "the declined instance is not offered to the GPU");
+    let rendered = effects::apply(spec, &ctx(&declined), picture());
+    assert_ne!(rendered.img.data[0], picture().img.data[0], "the CPU renders it");
+    assert_eq!(app.plugins.render_error(spec.id), None, "a decline is no error of the effect");
+    let changed = params(spec, &[("amount", 0.5)]);
+    assert!(effects::catalog::gpu_supported(spec.id, &ctx(&changed)), "other params are offered to the GPU again");
 }
 
 #[test]

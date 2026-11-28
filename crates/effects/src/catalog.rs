@@ -103,6 +103,9 @@ const CPU_ONLY_CONTROLS: &[(&str, &[&str])] = &[
 /// `CPU_ONLY_CONTROLS`; plus Cell Pattern's HQ variants, Turbulent Displace's locked
 /// pinning and CC Particle World's motion trails and textured squares).
 pub fn gpu_supported(id: &str, ctx: &crate::EffectCtx) -> bool {
+    if crate::dynamic::get(id).is_some_and(|registered| registered.gpu_declined(ctx)) {
+        return false;
+    }
     match id {
         "ec.generate.cellpattern" if (6..=10).contains(&ctx.params.e("cellPattern")) => return false,
         "ec.distort.turbulentdisplace" if ctx.params.e("pinning") >= 8 => return false,

@@ -21,7 +21,7 @@ pub(crate) fn apply(e: &mut Enc, registered: &Registered, ctx: &EffectCtx, mut b
     let guard = g.plugin_guard(id, revision, wgsl);
     if let Some(Err(why)) = guard.as_ref().ok().map(|guard| guard.check()) {
         g.plugin_declined(id, &why);
-        let _ = registered.gpu_stopped.set(why);
+        registered.decline_gpu(ctx);
         return None;
     }
     let mut stage = Stage::new(id, revision, wgsl, &program, guard.as_ref().ok().map(|guard| guard.bind.clone()));
@@ -35,6 +35,7 @@ pub(crate) fn apply(e: &mut Enc, registered: &Registered, ctx: &EffectCtx, mut b
         Ok(prepared) => prepared,
         Err(why) => {
             g.plugin_declined(id, &why);
+            registered.decline_gpu(ctx);
             return None;
         }
     };
@@ -59,6 +60,7 @@ pub(crate) fn apply(e: &mut Enc, registered: &Registered, ctx: &EffectCtx, mut b
     }
     if let Err(why) = record(e, &program, &pipelines, &guard.bind, &mut stage, &mut images, &sizes) {
         g.plugin_declined(id, &why);
+        registered.decline_gpu(ctx);
         return None;
     }
     e.read_loop_flag(&guard);
