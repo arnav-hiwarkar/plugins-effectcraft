@@ -407,6 +407,7 @@ impl Host for RenderHost<'_, '_> {
             points: mask.points.iter().map(|p| to_px(grid, *p)).collect(),
             closed: mask.closed,
             inverted: mask.inverted,
+            ..MaskPath::default()
         };
         self.ctx.env.masks.iter().map(convert).collect()
     }

@@ -28,7 +28,7 @@ fn plugins_that_were_live_when_the_app_closed_unexpectedly_stay_off_until_turned
     let (first, _source) = installed(root.path(), id);
     let running = first.get(id).unwrap().bundle.folder_digest().unwrap();
     drop(first);
-    craft_plugin_host::Registry::open(root.path()).mark_running(&BTreeMap::from([(id.to_string(), running)])).unwrap();
+    craft_plugin_host::Registry::open(root.path(), &effectcraft_plugin::app()).mark_running(&BTreeMap::from([(id.to_string(), running)])).unwrap();
 
     let next = Plugins::open(root.path(), false);
     assert!(next.get(id).is_none());
