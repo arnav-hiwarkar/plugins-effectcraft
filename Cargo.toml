@@ -65,6 +65,7 @@ craft-plugin = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensio
 craft-plugin-host = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "81d94cf3a6d5edbcab26e710967da735a8f75d33" }
 craft-plugin-ui = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "81d94cf3a6d5edbcab26e710967da735a8f75d33" }
 craft-plugin-helper = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "81d94cf3a6d5edbcab26e710967da735a8f75d33" }
+craft-plugin-wgpu = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "81d94cf3a6d5edbcab26e710967da735a8f75d33" }
 craft-ext-core = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "81d94cf3a6d5edbcab26e710967da735a8f75d33" }
 craft-ext-store = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "81d94cf3a6d5edbcab26e710967da735a8f75d33" }
 craft-ext-market = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "81d94cf3a6d5edbcab26e710967da735a8f75d33" }

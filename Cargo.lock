@@ -2953,6 +2953,7 @@ version = "0.25.1"
 dependencies = [
  "chrono",
  "craft-cms",
+ "craft-plugin-host",
  "effectcraft-color",
  "effectcraft-geom",
  "effectcraft-keyframe",
