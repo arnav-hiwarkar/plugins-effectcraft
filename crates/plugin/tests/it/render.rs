@@ -314,12 +314,12 @@ fn a_plugin_that_starts_after_its_project_opened_gives_existing_instances_their_
     assert!(app.session.execute("prop.get", path.clone()).is_err());
 
     app.session.mark_saved();
+    let undo = app.session.history.undo.len();
 
     app.session.execute("plugin.load", json!({"path": app.bundle.path()})).unwrap();
-    assert_eq!(app.session.execute("prop.get", path.clone()).unwrap()["value"], json!(1.0));
-    assert!(app.session.is_dirty(), "the migrated project still looks saved");
-    app.session.execute("edit.undo", json!({})).unwrap();
-    assert!(app.session.execute("prop.get", path).is_err(), "undo kept the migrated parameter");
+    assert_eq!(app.session.execute("prop.get", path).unwrap()["value"], json!(1.0));
+    assert!(!app.session.is_dirty(), "a plug-in starting gave a saved project unsaved changes");
+    assert_eq!(app.session.history.undo.len(), undo, "a plug-in starting left an undo step");
 }
 
 fn tally(app: &App) -> u64 {
@@ -561,7 +561,7 @@ pub(crate) fn native_probe(app: &App) -> &'static str {
         std::fs::copy(app.bundle.path().join("probe.wasm"), source.path().join("probe.wasm")).unwrap();
         std::fs::copy(&library, source.path().join(&file)).unwrap();
         let entry = json!({"wasm": "probe.wasm", "native": {format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH): file}});
-        let manifest = json!({"id": native, "name": "Probe", "version": "1.0.0", "entry": entry});
+        let manifest = json!({"id": native, "name": "Probe", "version": "1.0.0", "api": 2, "entry": entry});
         std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
         let shown = app.plugins.install(source.path()).unwrap();
         super::approve(app.plugins, &shown);

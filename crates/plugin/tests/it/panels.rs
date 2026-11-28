@@ -519,7 +519,7 @@ fn native_lanes_probe(app: &App) -> String {
     let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     let manifest = json!({
         "id": id, "name": "Native Lanes Probe", "version": "1.0.0",
-        "entry": {"native": {target: file}},
+        "api": 2, "entry": {"native": {target: file}},
         "permissions": ["document.read"]
     });
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
