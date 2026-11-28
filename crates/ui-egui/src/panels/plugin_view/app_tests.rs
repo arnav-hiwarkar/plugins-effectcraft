@@ -72,8 +72,10 @@ fn a_panel_key_waits_while_a_file_dialog_is_up() {
     const ID: &str = "test.modal-shortcut";
     let mut s = session();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modal-key-probe");
-    let probe =
-        bundle(&wasm(&source, "modal-key-probe"), json!({"id": ID, "name": "Modal Shortcut Probe", "version": "1.0.0", "entry": {"wasm": "plugin.wasm"}}));
+    let probe = bundle(
+        &wasm(&source, "modal-key-probe"),
+        json!({"id": ID, "name": "Modal Shortcut Probe", "version": "1.0.0", "api": 2, "entry": {"wasm": "plugin.wasm"}}),
+    );
     let plugins = effectcraft_plugin::plugins().unwrap();
     plugins.load_for_session(probe.path()).unwrap();
     effectcraft_plugin::install(&mut s, None);
