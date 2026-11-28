@@ -345,3 +345,74 @@ fn collect_files_numbers_repeated_names_from_the_name() {
     names.sort();
     assert_eq!(names, ["2_a.mov", "3_a.mov", "a.mov"]);
 }
+
+// ---------------------------------------------------------------- plugin export hooks
+
+fn refuse_exports(hook: crate::plugin_hooks::PluginHook, _path: &str) -> Vec<crate::plugin_hooks::PluginVeto> {
+    match hook {
+        crate::plugin_hooks::PluginHook::BeforeExport => {
+            vec![crate::plugin_hooks::PluginVeto { plugin: "Watermark Guard".into(), reason: "no watermark yet".into() }]
+        }
+        crate::plugin_hooks::PluginHook::BeforeSave => Vec::new(),
+    }
+}
+
+fn vetoed(s: &mut crate::Session, command: &str, params: Value, dir: &std::path::Path) {
+    let listed = listing(dir);
+    let e = s.execute(command, params).expect_err(&format!("{command} wrote despite the veto")).to_string();
+    assert!(e.contains("Watermark Guard: no watermark yet"), "{command}: {e}");
+    assert_eq!(listing(dir), listed, "{command}: the veto wrote nothing");
+}
+
+/// Every command that writes to a path it is given asks the plugins first, and a veto writes nothing.
+#[test]
+fn an_export_veto_refuses_every_writer() {
+    let with_path = |path: &str| json!({"path": path});
+    let cases: &[(&str, &str, fn(&mut Fixture), fn(&str) -> Value)] = &[
+        ("comp.saveFrameAs", "png", nothing, with_path),
+        ("comp.saveFrameAsPsd", "psd", nothing, with_path),
+        ("comp.saveFrameAsExr", "exr", nothing, with_path),
+        ("file.exportLottie", "json", nothing, with_path),
+        ("file.exportLottie", "lottie", nothing, with_path),
+        ("file.exportAep", "aep", nothing, |path| json!({"path": path, "allowLosses": true})),
+        ("file.saveCopyAsXml", "ecprojx", nothing, with_path),
+        ("file.exportTimeline", "xml", nothing, |path| json!({"path": path, "prerender": "none"})),
+        ("essential.exportTemplate", "ectemplate", expose_opacity, with_path),
+        ("anim.savePreset", "ecpreset", select_opacity, with_path),
+        ("view.exportGuides", "json", add_guide, with_path),
+        ("shortcuts.export", "json", nothing, with_path),
+        ("file.collectFiles", "", nothing, |path| json!({"folder": path})),
+    ];
+    for (command, ext, setup, params) in cases {
+        let mut f = Fixture::new(&format!("veto-{command}-{ext}"));
+        f.comp("Main");
+        f.s.execute("layer.newSolid", json!({"name": "Red", "color": "#ff0000"})).unwrap();
+        setup(&mut f);
+        f.s.plugin_hooks = Some(refuse_exports);
+        let path = if ext.is_empty() { f.text("collected") } else { f.text(&format!("out.{ext}")) };
+        let dir = f.dir.clone();
+        vetoed(&mut f.s, command, params(&path), &dir);
+        assert!(f.exported().is_empty(), "{command}: nothing was rendered");
+    }
+    let (mut s, lid, uid) = super::blender::fixture(false);
+    s.plugin_hooks = Some(refuse_exports);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shot.py").to_string_lossy().into_owned();
+    vetoed(&mut s, "camera.exportBlender", json!({"layer": lid.0, "effect": uid, "path": path}), dir.path());
+}
+
+/// Save a Copy writes the project's file: it asks the plugins about a save, which never stops it.
+#[test]
+fn save_a_copy_asks_the_save_hook() {
+    fn note_saves(hook: crate::plugin_hooks::PluginHook, path: &str) -> Vec<crate::plugin_hooks::PluginVeto> {
+        let veto = crate::plugin_hooks::PluginVeto { plugin: "Tidy".into(), reason: "unused footage".into() };
+        if hook == crate::plugin_hooks::PluginHook::BeforeSave { vec![veto] } else { refuse_exports(hook, path) }
+    }
+    let mut f = Fixture::new("veto-save-copy");
+    f.s.plugin_hooks = Some(note_saves);
+    f.s.drain_events();
+    f.s.execute("file.saveCopy", json!({"path": f.text("Copy.ecproj")})).unwrap();
+    assert!(f.path("Copy.ecproj").is_file());
+    let noted = f.s.drain_events().into_iter().any(|e| matches!(e, crate::Event::Toast { message, .. } if message == "Tidy: unused footage"));
+    assert!(noted, "the save hook's note is shown");
+}

@@ -531,8 +531,9 @@ impl Session {
     }
 
     /// Write `bytes` to `path` through the host's services, unless the project reads the file
-    /// there ([`Session::refuse_export`]). Every command that writes to a path it is given
-    /// writes through this; Save and Save As (the project's own file) do not.
+    /// there ([`Session::refuse_export`]) or a plugin vetoes the export. Every command that
+    /// writes to a path it is given writes through this; Save, Save As and Save a Copy (the
+    /// project's own file) write through [`Session::write_guarded`].
     pub fn write_output(&self, path: &str, bytes: &[u8]) -> crate::Result<()> {
         self.write_output_with(&self.protected_files(), path, bytes)
     }
@@ -540,10 +541,27 @@ impl Session {
     /// [`Session::write_output`] against files already found ([`Session::protected_files`]),
     /// for a command that writes many.
     pub(crate) fn write_output_with(&self, protected: &Protected, path: &str, bytes: &[u8]) -> crate::Result<()> {
+        self.check_guarded(protected, path)?;
+        self.plugins_before_export([path]).map_err(crate::EngineError::Other)?;
+        self.write_file(path, bytes)
+    }
+
+    /// [`Session::write_output_with`] without asking the plugins: the caller asked them about a
+    /// save, or about every file it writes before writing the first.
+    pub(crate) fn write_guarded(&self, protected: &Protected, path: &str, bytes: &[u8]) -> crate::Result<()> {
+        self.check_guarded(protected, path)?;
+        self.write_file(path, bytes)
+    }
+
+    fn check_guarded(&self, protected: &Protected, path: &str) -> crate::Result<()> {
         self.refuse_script_write(path)?;
-        if let Some(source) = protected.find(Path::new(path)) {
-            return Err(crate::EngineError::Other(source.refusal(path, Use::Export)));
+        match protected.find(Path::new(path)) {
+            Some(source) => Err(crate::EngineError::Other(source.refusal(path, Use::Export))),
+            None => Ok(()),
         }
+    }
+
+    fn write_file(&self, path: &str, bytes: &[u8]) -> crate::Result<()> {
         self.services.write_file(path, bytes).map_err(|e| crate::EngineError::Other(format!("cannot write {path}: {e}")))
     }
 
