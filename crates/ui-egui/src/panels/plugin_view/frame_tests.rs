@@ -103,7 +103,7 @@ fn a_frame_whose_request_changes_on_every_draw_keeps_one_preview_with_one_render
             let mut auto = crate::automation::Registry::default();
             let tree = vec![Widget::Frame { id: 7, request: request(*step), size: [80.0, 45.0] }];
             let source = super::Source { plugin: PROBE, images, session: Some(session) };
-            super::draw(ui, &tree, &tokens, &mut auto, "plugin.test.panel", source);
+            super::draw(ui, &tree, &tokens, &mut auto, "plugin.test.panel", source, &|_| false);
         },
         state,
     );
@@ -137,7 +137,7 @@ fn previews(session: effectcraft_engine::Session, widgets: u64, size: [f32; 2], 
                 .map(|id| Widget::Frame { id, request: FrameRequest { time: f64::from(*step) / 30.0 + id as f64 / 100.0, scale, ..Default::default() }, size })
                 .collect();
             let source = super::Source { plugin: PROBE, images, session: Some(session) };
-            super::draw(ui, &tree, &tokens, &mut auto, "plugin.test.panel", source);
+            super::draw(ui, &tree, &tokens, &mut auto, "plugin.test.panel", source, &|_| false);
         },
         (super::Images::default(), session, 0),
     )

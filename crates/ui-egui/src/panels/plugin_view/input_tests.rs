@@ -284,3 +284,42 @@ fn every_plugin_widget_has_a_role_and_a_label_in_the_accesskit_tree() {
         assert!(named, "the widget at {widget:?} has no node with a role and a label");
     }
 }
+
+#[test]
+fn typed_text_in_a_plugin_panel_survives_a_slow_reply_that_echoes_older_text() {
+    use super::places_tests::{NOTES, fresh_note, open, type_note};
+    let _notes = NOTES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut harness = harness(probe_session());
+    until(&mut harness, "the probe's notes panel registering", |h| {
+        h.state().session.plugin_items.iter().any(|item| item.plugin == PROBE && item.id == "notes")
+    });
+    open(&mut harness, json!({"plugin": PROBE, "panel": "notes", "instance": "slow"}));
+    fresh_note(&mut harness, "slow");
+    let owner = effectcraft_plugin::Owner::panel(PROBE, "notes", Some("slow"));
+    let scope = format!("plugin.{PROBE}.notes#slow");
+    let field = |h: &Harness<'_, EffectcraftApp>| {
+        let within = element(h, &scope);
+        let input = h.query_all(egui_kittest::kittest::by().role(egui::accesskit::Role::TextInput)).find(|node| within.contains(node.rect().center()));
+        input.and_then(|node| node.accesskit_node().value()).unwrap_or_default()
+    };
+    let hold = effectcraft_plugin::plugins().expect("plugins are installed").get(PROBE).expect("the probe runs").bundle.dir.join("hold-notes");
+    std::fs::write(&hold, "").expect("hold the notes panel's call");
+    type_note(&mut harness, "slow", "a");
+    until(&mut harness, "the first call held by the plugin", |h| h.state().plugin_ui.panels.busy(&owner));
+    let held = harness.state().plugin_ui.panels.calls(&owner);
+    let within = element(&harness, &scope);
+    harness
+        .get_all(egui_kittest::kittest::by().role(egui::accesskit::Role::TextInput))
+        .find(|node| within.contains(node.rect().center()))
+        .expect("the notes panel shows its text field")
+        .type_text("b");
+    harness.run_steps(2);
+    assert_eq!(field(&harness), "ab");
+    assert_eq!(harness.state().plugin_ui.panels.calls(&owner), held, "the second letter waits behind the held call");
+    std::fs::remove_file(&hold).expect("let the call go");
+    until(&mut harness, "the plugin answering both letters", |h| {
+        assert_eq!(field(h), "ab", "the reply to the first letter never replaces what was typed after it");
+        !h.state().plugin_ui.panels.busy(&owner) && h.state().plugin_ui.panels.calls(&owner) > held && super::panel_tests::shows(h, "note slow: ab")
+    });
+    assert_eq!(field(&harness), "ab");
+}
