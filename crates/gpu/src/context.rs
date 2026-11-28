@@ -1515,8 +1515,6 @@ impl GpuContext {
         built.as_ref().ok()
     }
 
-    /// The plugin executor of this device, built the first time a plugin effect asks for it. It
-    /// forgets the shaders of effects that were unregistered or registered again since last asked.
     pub(crate) fn plugin_gpu(&self) -> Result<&PluginGpu, String> {
         let build = || PluginGpu::new(&self.device, &self.queue).inspect_err(|why| log::warn!("gpu {}: plugin effects render on the CPU: {why}", self.name));
         let gpu = self.plugin.get_or_init(build).as_ref().map_err(String::clone)?;
@@ -2056,13 +2054,10 @@ impl<'g> Enc<'g> {
         self.encoder()
     }
 
-    /// Keeps the loop flag of a plugin program this encoder recorded until its work is submitted.
     pub(crate) fn holds_loop_flag(&mut self, flag: LoopFlag) {
         self.guards.push(flag);
     }
 
-    /// Submits once enough work is recorded, so command buffers and the transient textures they
-    /// hold stay bounded.
     pub(crate) fn bound(&mut self) {
         if self.pending >= 256 {
             self.submit();

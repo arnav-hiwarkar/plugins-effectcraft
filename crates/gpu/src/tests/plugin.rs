@@ -1,6 +1,7 @@
 use craft_plugin_wgpu::{Counted, EffectKey};
 use effectcraft_effects::dynamic::{self, DynamicEffect, GpuPass, GpuProgram, GpuSlot};
 use effectcraft_effects::{Buf, EffectCtx, Params};
+use effectcraft_keyframe::Value;
 use effectcraft_render::{Accelerator, FxStep};
 
 use super::{diff, gpu, pattern};
@@ -352,6 +353,32 @@ fn a_loop_that_never_ends_stops_at_the_cap_then_its_shader_is_turned_off_and_rep
     assert!(g.ctx.check_health().is_ok(), "the device stays usable");
     register("test.gpu.after-spin", TINT_WGSL, tint_program());
     renders_on_the_gpu_like_the_cpu("test.gpu.after-spin");
+}
+
+#[test]
+fn an_instance_the_gpu_declined_renders_on_the_cpu_until_its_params_change() {
+    let Some(g) = gpu() else { return };
+    let mut declining = effect("test.gpu.declined-instance", "fn helper() {}", tint_program());
+    declining.params = vec![dynamic::DynamicParam { id: "amount".into(), name: "Amount".into(), default: Value::Scalar(1.0), ui: Default::default() }];
+    dynamic::register(declining);
+    let frame = |amount: f64| {
+        let mut scene = crate::tests::Scene::new(effectcraft_project::BitDepth::Bpc32);
+        let mut layer = scene.footage(8, 8);
+        scene.effect(&mut layer, "test.gpu.declined-instance", &[("amount", Value::Scalar(amount))]);
+        scene.push(layer);
+        let mut r = effectcraft_render::Renderer::new(
+            &scene.p,
+            &crate::tests::Pattern,
+            effectcraft_render::RenderOpts { backend: effectcraft_render::Backend::Gpu, ..crate::tests::opts() },
+        );
+        r.accel = Some(g);
+        let before = g.ctx.counters().uploads;
+        r.comp_frame_cpu(scene.cid, effectcraft_time::Tick::ZERO);
+        g.ctx.counters().uploads - before
+    };
+    assert!(frame(1.0) > 0, "the first frame offers the effect to the GPU, which declines it");
+    assert_eq!(frame(1.0), 0, "the next frame does no GPU work for it");
+    assert!(frame(2.0) > 0, "new params offer it to the GPU again");
 }
 
 pub(crate) fn register_spin(id: &str, variant: &str) {

@@ -14,13 +14,17 @@ pub(crate) fn apply(e: &mut Enc, registered: &Registered, ctx: &EffectCtx, mut b
     let (Some(wgsl), Some(plan)) = (effect.shader.as_deref(), effect.gpu.as_ref()) else { return None };
     let key = EffectKey { id: registered.spec.id, revision: effect.revision, wgsl };
     let g = e.g;
-    let gpu = g.plugin_gpu().ok()?;
+    let declined = || {
+        registered.decline_gpu(ctx);
+        None
+    };
+    let Ok(gpu) = g.plugin_gpu() else { return declined() };
     let program = plan(ctx, Grid { width: b.img.width, height: b.img.height, offset: b.offset, scale: b.scale }, Planning::Frame)?;
     let builds = gpu.warm(key, &program, &mut |event| g.counters.plugin(event)).is_ok();
     let inputs = if builds {
         if let Err(why) = padded_frame(&b, program.padding) {
             log::warn!("gpu {}: plugin effect {} renders on the CPU: {why}", g.name, key.id);
-            return None;
+            return declined();
         }
         b.pad_sides(e, program.padding)?;
         let layers = program.layers.iter().map(|param| layer_image(e, ctx, &b, param)).collect::<Option<Vec<_>>>()?;
@@ -41,10 +45,10 @@ pub(crate) fn apply(e: &mut Enc, registered: &Registered, ctx: &EffectCtx, mut b
             log::debug!("gpu {}: plugin effect {} ran {passes} passes at {}x{}", g.name, key.id, frame[0], frame[1]);
             Some(b)
         }
-        Ran::Done { .. } | Ran::Declined(_) => None,
+        Ran::Done { .. } | Ran::Declined(_) => declined(),
         Ran::Stopped(why) => {
             let _ = registered.gpu_stopped.set(why);
-            None
+            declined()
         }
     }
 }

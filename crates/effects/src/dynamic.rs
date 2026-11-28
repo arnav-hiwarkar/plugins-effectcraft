@@ -73,11 +73,34 @@ pub struct Registered {
     pub gpu_stopped: std::sync::OnceLock<String>,
     pub gpu_probe: std::sync::OnceLock<GpuProbeDyn>,
     gpu_probed: std::sync::OnceLock<()>,
+    gpu_declined: std::sync::Mutex<std::collections::HashMap<u64, crate::Params>>,
 }
+
+const MAX_GPU_DECLINES: usize = 4096;
 
 impl Registered {
     pub fn passes_through(&self, ctx: &EffectCtx) -> bool {
         self.effect.identity.as_ref().is_some_and(|identity| identity(ctx))
+    }
+
+    pub fn decline_gpu(&self, ctx: &EffectCtx) {
+        let Ok(mut declined) = self.gpu_declined.lock() else { return };
+        if declined.len() >= MAX_GPU_DECLINES && !declined.contains_key(&ctx.env.instance) {
+            declined.clear();
+        }
+        declined.insert(ctx.env.instance, ctx.params.clone());
+    }
+
+    pub fn gpu_declined(&self, ctx: &EffectCtx) -> bool {
+        let Ok(mut declined) = self.gpu_declined.lock() else { return false };
+        match declined.get(&ctx.env.instance) {
+            Some(params) if params.values == ctx.params.values => true,
+            Some(_) => {
+                declined.remove(&ctx.env.instance);
+                false
+            }
+            None => false,
+        }
     }
 
     pub fn probe_gpu(&self) {
@@ -151,6 +174,7 @@ pub fn register(effect: DynamicEffect) {
         gpu_stopped: std::sync::OnceLock::new(),
         gpu_probe: std::sync::OnceLock::new(),
         gpu_probed: std::sync::OnceLock::new(),
+        gpu_declined: Default::default(),
     }));
     GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
