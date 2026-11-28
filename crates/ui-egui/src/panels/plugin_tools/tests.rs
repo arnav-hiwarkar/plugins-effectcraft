@@ -267,8 +267,7 @@ pub(crate) fn load_probe() {
     static BUNDLE: OnceLock<ProcessDir> = OnceLock::new();
     load(&BUNDLE, || {
         let probe = craft_plugin_host::testing::probe_dir();
-        let manifest =
-            json!({"id": PROBE, "name": "Probe", "version": "1.0.0", "entry": {"wasm": "plugin.wasm"}, "permissions": ["document.read", "document.write"]});
+        let manifest = json!({"id": PROBE, "name": "Probe", "version": "1.0.0", "api": 2, "entry": {"wasm": "plugin.wasm"}, "permissions": ["document.read", "document.write"]});
         bundle(&wasm(probe, "probe"), manifest)
     });
 }
@@ -276,6 +275,30 @@ pub(crate) fn load_probe() {
 pub(crate) fn probe_session() -> Session {
     let mut session = session();
     load_probe();
+    effectcraft_plugin::install(&mut session, Some(config()));
+    session
+}
+
+pub(crate) const WORDS: &str = "test.words";
+
+pub(crate) fn words_session() -> Session {
+    static BUNDLE: OnceLock<ProcessDir> = OnceLock::new();
+    let mut session = session();
+    load(&BUNDLE, || {
+        let manifest = json!({
+            "id": WORDS,
+            "name": "Words",
+            "version": "1.0.0",
+            "api": 2,
+            "entry": {"wasm": "plugin.wasm"},
+            "strings": {"en": "en.json", "de": "de.json"},
+        });
+        let dir = bundle(&wasm(craft_plugin_host::testing::probe_dir(), "probe"), manifest);
+        for (table, title) in [("en.json", "Export Frames"), ("de.json", "Bilder exportieren")] {
+            std::fs::write(dir.path().join(table), json!({"export.title": title}).to_string()).expect("write the string table");
+        }
+        dir
+    });
     effectcraft_plugin::install(&mut session, Some(config()));
     session
 }

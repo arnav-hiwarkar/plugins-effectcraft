@@ -4,7 +4,7 @@ use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
 use crate::EffectcraftApp;
-use crate::panels::plugin_tools::tests::{harness, menu_row, probe_session, settle};
+use crate::panels::plugin_tools::tests::{WORDS, harness, menu_row, probe_session, settle, words_session};
 
 const PROBE: &str = "test.viewer-tool-ui";
 
@@ -128,4 +128,37 @@ fn a_viewer_command_runs_from_the_viewer_context_menu() {
     let pos = center(&harness, &entry);
     click(&mut harness, pos, egui::PointerButton::Primary);
     settle(&mut harness, |h| marked(h) == 1);
+}
+
+#[test]
+fn a_plugin_label_written_as_a_key_shows_in_the_interface_language_in_the_window_menu() {
+    let mut harness = harness(words_session());
+    let title = |h: &Harness<'_, EffectcraftApp>| {
+        h.state().session.plugin_items.iter().find(|item| item.plugin == WORDS && item.id == "export").map(|item| item.title.clone())
+    };
+    let in_window_menu = |h: &mut Harness<'_, EffectcraftApp>, label: &str| {
+        h.run_steps(3);
+        let window = center(h, "menu.Window");
+        click(h, window, egui::PointerButton::Primary);
+        h.get(menu_row("Plug-ins")).hover();
+        h.run_steps(3);
+        let listed = h.query_all(menu_row(label)).count();
+        for _ in 0..2 {
+            h.key_press(egui::Key::Escape);
+            h.run_steps(2);
+        }
+        listed
+    };
+    harness.state_mut().ui.show_menu_bar = true;
+    settle(&mut harness, |h| title(h).is_some() && h.state().auto.find("menu.Window").is_some());
+    assert_eq!(title(&harness).as_deref(), Some("Export Frames"));
+    assert_eq!(in_window_menu(&mut harness, "Export Frames"), 1);
+
+    harness.state_mut().session.prefs.general.language = "de".into();
+    settle(&mut harness, |h| title(h).as_deref() == Some("Bilder exportieren"));
+    assert_eq!(in_window_menu(&mut harness, "Bilder exportieren"), 1, "the Window menu lists the panel under its German title");
+    assert_eq!(in_window_menu(&mut harness, "Export Frames"), 0);
+
+    harness.state_mut().session.prefs.general.language = "en".into();
+    settle(&mut harness, |h| title(h).as_deref() == Some("Export Frames"));
 }
