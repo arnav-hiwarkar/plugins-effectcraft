@@ -30,10 +30,10 @@ impl Effect for Posterize {
     }
 
     fn pass(&self, _cx: &Cx, pass: &Pass, out: &mut Frame) -> Result<()> {
-        let levels = pass.f[0];
+        let (levels, left) = (pass.f[0], out.origin[0]);
         for (y, row) in out.rows_mut() {
             for (x, pixel) in row.iter_mut().enumerate() {
-                let c = pass.src.at(x as isize, y as isize);
+                let c = pass.src.at((left + x) as isize, y as isize);
                 *pixel = [(c[0] * levels + 0.5).floor() / levels, (c[1] * levels + 0.5).floor() / levels, (c[2] * levels + 0.5).floor() / levels, c[3]];
             }
         }
