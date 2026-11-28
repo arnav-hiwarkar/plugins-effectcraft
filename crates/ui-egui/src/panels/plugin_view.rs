@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use craft_plugin::{PanelPlace, PanelSize, PanelSpec};
+use craft_plugin::{PanelPlace, PanelSpec};
 use craft_plugin_ui::{TextSizes, Theme};
 use effectcraft_engine::{PluginItem, Session};
 use effectcraft_plugin::ui::{Drag, Dropped, UiEvent, Widget};
@@ -57,7 +57,7 @@ pub(crate) fn submit(app: &mut EffectcraftApp, ui: &egui::Ui, key: &Owner, event
 
 #[derive(Default)]
 pub(crate) struct Images {
-    textures: HashMap<(String, String), (u64, egui::TextureHandle)>,
+    textures: craft_plugin_ui::Images,
     frames: HashMap<(String, egui::Id), Preview>,
     running: Arc<AtomicUsize>,
     tickets: u64,
@@ -121,25 +121,11 @@ fn rendered(job: effectcraft_plugin::Job<effectcraft_plugin::Pixels>, fit: [usiz
 
 impl Images {
     fn texture(&mut self, ctx: &egui::Context, plugin: &str, key: &str) -> Option<egui::TextureId> {
-        let Some(image) = effectcraft_plugin::image(plugin, key) else {
-            self.textures.remove(&(plugin.to_string(), key.to_string()));
-            return None;
-        };
-        let slot = (plugin.to_string(), key.to_string());
-        if let Some((generation, texture)) = self.textures.get(&slot)
-            && *generation == image.generation
-        {
-            return Some(texture.id());
-        }
-        let pixels = egui::ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &image.rgba);
-        let texture = ctx.load_texture(format!("plugin.{plugin}.{key}"), pixels, egui::TextureOptions::LINEAR);
-        let id = texture.id();
-        self.textures.insert(slot, (image.generation, texture));
-        Some(id)
+        self.textures.texture(ctx, plugin, key, effectcraft_plugin::image(plugin, key).as_deref())
     }
 
     pub fn prune(&mut self) {
-        self.textures.retain(|(plugin, _), _| effectcraft_plugin::plugins().is_some_and(|p| p.get(plugin).is_some()));
+        self.textures.prune(|plugin| effectcraft_plugin::plugins().is_some_and(|plugins| plugins.get(plugin).is_some()));
     }
 
     fn frame(
@@ -391,14 +377,6 @@ fn shown(app: &mut EffectcraftApp, body: &mut egui::Ui, scope: &str, surface: Su
 pub(crate) const STATUS_H: f32 = 22.0;
 const ROW_GAP: f32 = 8.0;
 
-fn row_width(size: PanelSize) -> f32 {
-    match size {
-        PanelSize::Small => 160.0,
-        PanelSize::Medium => 280.0,
-        PanelSize::Large => 440.0,
-    }
-}
-
 fn row(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, plugin: &str, spec: &PanelSpec) {
     let scope = panel_scope(plugin, &spec.id, None);
     let owner = Owner::panel(plugin, &spec.id, None);
@@ -422,7 +400,7 @@ pub(crate) fn status_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect
         if right - rect.min.x < ROW_GAP {
             break;
         }
-        let width = row_width(spec.size).min(right - rect.min.x);
+        let width = craft_plugin_ui::row_width(spec.size).min(right - rect.min.x);
         let item = Rect::from_min_max(pos2(right - width, rect.min.y), pos2(right, rect.max.y));
         row(app, ui, item, plugin, spec);
         right = item.min.x - ROW_GAP;
@@ -436,7 +414,7 @@ pub(crate) fn option_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, x: f32, cy
     let Some(spec) = options.and_then(|panel| effectcraft_plugin::panel_spec(&tool.plugin, &panel)).filter(|spec| spec.place == PanelPlace::Bar) else {
         return x;
     };
-    let width = row_width(spec.size);
+    let width = craft_plugin_ui::row_width(spec.size);
     row(app, ui, Rect::from_min_size(pos2(x, cy - 13.0), vec2(width, 26.0)), &tool.plugin, &spec);
     x + width + ROW_GAP
 }
@@ -485,7 +463,7 @@ pub(crate) fn open(
         let mut actions = vec![Action::open(kind, app.ui.dock.is_open(anchor).then_some(anchor))];
         if (spec.place == PanelPlace::Float || request == Request::Float) && !placed_before {
             let screen = ctx.input_for(egui::ViewportId::ROOT, |input| input.content_rect());
-            let rect = Rect::from_center_size(screen.center(), float_size(spec.size).min(screen.size()));
+            let rect = Rect::from_center_size(screen.center(), craft_plugin_ui::float_size(spec.size).min(screen.size()));
             actions.push(Action::float(kind, rect));
         }
         app.apply_dock_all(actions)?;
@@ -510,10 +488,7 @@ pub(crate) fn paint_icon(app: &mut EffectcraftApp, painter: &egui::Painter, rect
 }
 
 fn typed(ui: &egui::Ui) -> String {
-    if crate::framework::widget_has_keyboard(ui.ctx()) {
-        return String::new();
-    }
-    ui.input(|i| i.events.iter().filter_map(|e| if let egui::Event::Text(text) = e { Some(text.as_str()) } else { None }).collect())
+    if crate::framework::widget_has_keyboard(ui.ctx()) { String::new() } else { craft_plugin_ui::typed_text(ui.ctx()) }
 }
 
 fn not_running(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, kind: PanelKind) {
@@ -603,14 +578,6 @@ pub(crate) fn named_icon(name: &str) -> Option<crate::icons::Icon> {
     })
 }
 
-pub(crate) fn float_size(size: PanelSize) -> egui::Vec2 {
-    match size {
-        PanelSize::Small => vec2(260.0, 220.0),
-        PanelSize::Medium => vec2(360.0, 320.0),
-        PanelSize::Large => vec2(520.0, 440.0),
-    }
-}
-
 pub(crate) fn theme(t: &Tokens) -> Theme {
     Theme {
         text: t.text,
@@ -626,7 +593,7 @@ pub(crate) fn theme(t: &Tokens) -> Theme {
         selected: t.row_selected,
         series: std::array::from_fn(|i| t.labels[i + 1]),
         heading: Tokens::semibold(0.0).family,
-        sizes: TextSizes::default(),
+        sizes: TextSizes { body: Tokens::ui(12.0).size, small: Tokens::ui(10.5).size, heading: Tokens::ui(15.0).size, title: Tokens::ui(13.0).size },
     }
 }
 
