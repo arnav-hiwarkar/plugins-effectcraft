@@ -60,6 +60,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("sam2", 3),
     ("lottie", 3),
     ("format", 3),
+    ("helper-host", 3),
     ("interchange", 3),
     ("plugin", 5),
     ("engine", 4),
