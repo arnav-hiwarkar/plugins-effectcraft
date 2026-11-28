@@ -136,14 +136,17 @@ impl CoreCallHost for ReadHost<'_> {
     }
 }
 
-pub(crate) fn ask(session: &Session, hook: PluginHook, path: &str) -> Vec<PluginVeto> {
+pub(crate) fn ask(session: &Session, hook: PluginHook, path: &str, files: &[String]) -> Vec<PluginVeto> {
     let kind = match hook {
         PluginHook::BeforeSave => HookKind::BeforeSave,
         PluginHook::BeforeExport => HookKind::BeforeExport,
+        PluginHook::AfterOpen => HookKind::AfterOpen,
+        PluginHook::BeforeClose => HookKind::BeforeClose,
+        PluginHook::AfterRender => HookKind::AfterRender,
     };
     running_plugins()
         .iter()
-        .filter_map(|loaded| match loaded.plugin.hook(&mut ReadHost::new(session), kind, path) {
+        .filter_map(|loaded| match loaded.plugin.hook_files(&mut ReadHost::new(session), kind, path, files) {
             Ok(HookReply::Continue) => None,
             Ok(HookReply::Veto { reason }) => Some(PluginVeto { plugin: loaded.bundle.manifest.name.clone(), reason }),
             Err(error) => {

@@ -86,7 +86,7 @@ fn register(loaded: &Arc<Loaded>) {
             state_version: spec.version,
             migrate: Some(Box::new(move |from, values| migrate(&migrate_plugin, &migrate_spec, from, values))),
             param_state: Some(Box::new(move |id, value| {
-                state_params.iter().find(|param| param.id == id).map_or([true, true], |param| param_state(param, value))
+                state_params.iter().find(|param| param.id == id).map_or([true, true], |param| param_state(param, &state_params, value))
             })),
             aux: Channel::unique(&reads_aux(spec)).iter().flat_map(aux_lookups).collect(),
             identity: (!spec.identity.is_empty()).then(|| -> dynamic::IdentityDyn { Box::new(move |ctx| passes_through(&identity_spec, ctx)) }),
@@ -286,8 +286,17 @@ pub fn plugin_param(effect: &str, param: &str) -> Option<Param> {
     spec.params.iter().find(|declared| declared.id == param).cloned()
 }
 
-fn param_state(param: &Param, value: &dyn Fn(&str) -> Option<Value>) -> [bool; 2] {
-    let wire = |id: &str| value(id).as_ref().and_then(saved_to_wire);
+fn param_state(param: &Param, params: &[Param], value: &dyn Fn(&str) -> Option<Value>) -> [bool; 2] {
+    let wire = |id: &str| {
+        let saved = value(id)?;
+        match params.iter().find(|sibling| sibling.id == id).map(|sibling| &sibling.kind) {
+            Some(ParamKind::Choice { options, default }) => {
+                let picked = usize::try_from(saved.as_enum()).ok().and_then(|at| options.get(at)).map_or(default.as_str(), |option| option.id.as_str());
+                Some(Wire::Text(picked.to_string()))
+            }
+            _ => saved_to_wire(&saved),
+        }
+    };
     [param.visible(wire), param.enabled(wire)]
 }
 

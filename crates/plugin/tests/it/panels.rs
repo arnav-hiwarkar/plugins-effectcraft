@@ -119,24 +119,15 @@ fn relay_said(app: &mut App, panels: &mut Panels, frame: &mut u64) -> String {
 }
 
 #[test]
-fn a_plugin_built_before_ui_levels_still_gets_its_panel_clicks_and_its_tool_events() {
-    let mut app = app("test.panels-before-levels-host", &[]);
+fn a_plugin_built_before_api_3_is_refused_with_rebuild_advice() {
+    let app = app("test.panels-before-levels-host", &[]);
     let bundle = tempfile::tempdir().unwrap();
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/legacy/probe-before-regions.wasm");
     std::fs::copy(fixture, bundle.path().join("probe.wasm")).unwrap();
-    let permissions = ["document.read", "document.write"];
-    let manifest =
-        json!({"id": "test.before-levels", "name": "Old Probe", "version": "1.0.0", "api": 3, "entry": {"wasm": "probe.wasm"}, "permissions": permissions});
+    let manifest = json!({"id": "test.before-levels", "name": "Old Probe", "version": "1.0.0", "api": 2, "entry": {"wasm": "probe.wasm"}});
     std::fs::write(bundle.path().join("plugin.json"), manifest.to_string()).unwrap();
-    app.plugins.load_for_session(bundle.path()).expect("a plugin built before UI levels loads");
-    let (mut panels, mut frame) = (Panels::default(), 0);
-    let surface = Surface::Panel { plugin: "test.before-levels", panel: "counter", instance: None };
-    let count = button(&settled(&mut app, &mut panels, surface, &mut frame), 0);
-    panels.submit(&surface.owner(), vec![click(count)], "");
-    assert_eq!(lines(&settled(&mut app, &mut panels, surface, &mut frame)), ["1 clicks at speed 0"]);
-    panels.tool(&app.session, "test.before-levels", "stamp", crate::viewer::event(ToolEventKind::Down, [4.0, 5.0])).unwrap();
-    crate::viewer::settle(&mut app, &mut panels);
-    assert_eq!(app.layer_names(), ["Stamp"]);
+    let loaded = format!("{:?}", app.plugins.load_for_session(bundle.path()));
+    assert!(loaded.contains("rebuild the plugin with the current kit"), "{loaded}");
 }
 
 #[test]
@@ -519,7 +510,7 @@ fn native_lanes_probe(app: &App) -> String {
     std::fs::copy(library, source.path().join(&file)).unwrap();
     let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     let manifest = json!({
-        "id": id, "name": "Native Lanes Probe", "version": "1.0.0", "api": 3,
+        "id": id, "name": "Native Lanes Probe", "version": "1.0.0",
         "api": 3, "entry": {"native": {target: file}},
         "permissions": ["document.read"]
     });
@@ -723,7 +714,7 @@ fn sandboxed_lanes_probe(app: &App, id: &str) -> Sandboxed {
     let bundle = tempfile::tempdir().unwrap();
     std::fs::copy(crate::build_plugin::wasm(&fixture, "native-lanes-probe"), bundle.path().join("plugin.wasm")).unwrap();
     let manifest = json!({
-        "id": id, "name": "Lanes Probe", "version": "1.0.0", "api": 3,
+        "id": id, "name": "Lanes Probe", "version": "1.0.0",
         "api": 3, "entry": {"wasm": "plugin.wasm"},
         "permissions": ["document.read", "document.write"]
     });

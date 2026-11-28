@@ -223,6 +223,7 @@ impl Session {
 
     /// Replace the whole project (open/new), resetting history and state.
     pub fn replace_project(&mut self, mut p: Project, path: Option<String>) {
+        self.plugins_before_close();
         // Work still running for the closed project stops reading it (see `project_closed`).
         self.project_closed.store(true, std::sync::atomic::Ordering::SeqCst);
         self.project_closed = Arc::default();

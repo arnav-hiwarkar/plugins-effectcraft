@@ -65,11 +65,13 @@ fn a_plugin_cannot_approve_or_manage_plugins() {
 }
 
 #[test]
-fn a_read_inside_an_edit_batch_still_needs_the_read_permission() {
-    let mut app = app("test.gate-batch-read", &["document.write"]);
-    let denied = app.run("read-inside-edit").unwrap_err();
-    assert!(denied.contains("document.read"), "{denied}");
-    assert!(app.layer_names().is_empty(), "{:?}", app.layer_names());
+fn a_read_inside_an_edit_batch_needs_a_document_permission_and_write_includes_reading() {
+    let mut unpermitted = app("test.gate-batch-read", &[]);
+    let denied = unpermitted.run("read-inside-edit").unwrap_err();
+    assert!(denied.contains("document."), "{denied}");
+    assert!(unpermitted.layer_names().is_empty(), "{:?}", unpermitted.layer_names());
+    let mut writer = app("test.gate-batch-write", &["document.write"]);
+    writer.run("read-inside-edit").expect("document.write lets a plugin read the document as well");
 }
 
 #[test]

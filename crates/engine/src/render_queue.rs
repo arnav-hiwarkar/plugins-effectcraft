@@ -783,6 +783,7 @@ impl Session {
         job.shared.update_reply(&updates);
         let changed = !updates.is_empty();
         let mut post: Vec<(u64, String)> = vec![];
+        let mut rendered: Vec<String> = vec![];
         if changed {
             let p = Arc::make_mut(&mut self.project);
             for u in &updates {
@@ -803,16 +804,18 @@ impl Session {
                                 i.last_output = output.clone();
                             }
                             i.last_timing = timing.clone();
-                            if let (RenderStatus::Done, Some(o)) = (status, output)
-                                && !i.post_render.is_none()
-                            {
-                                post.push((*id, o.clone()));
+                            if let (RenderStatus::Done, Some(o)) = (status, output) {
+                                rendered.push(o.clone());
+                                if !i.post_render.is_none() {
+                                    post.push((*id, o.clone()));
+                                }
                             }
                         }
                     }
                 }
             }
             self.bump();
+            self.plugins_after_render(&rendered);
         }
         let mut completed = None;
         if finished && let Some(mut job) = self.render_job.take() {

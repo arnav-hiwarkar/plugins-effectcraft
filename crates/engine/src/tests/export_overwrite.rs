@@ -348,12 +348,12 @@ fn collect_files_numbers_repeated_names_from_the_name() {
 
 // ---------------------------------------------------------------- plugin export hooks
 
-fn refuse_exports(_: &crate::Session, hook: crate::plugin_hooks::PluginHook, _path: &str) -> Vec<crate::plugin_hooks::PluginVeto> {
+fn refuse_exports(_: &crate::Session, hook: crate::plugin_hooks::PluginHook, _path: &str, _files: &[String]) -> Vec<crate::plugin_hooks::PluginVeto> {
     match hook {
         crate::plugin_hooks::PluginHook::BeforeExport => {
             vec![crate::plugin_hooks::PluginVeto { plugin: "Watermark Guard".into(), reason: "no watermark yet".into() }]
         }
-        crate::plugin_hooks::PluginHook::BeforeSave => Vec::new(),
+        _ => Vec::new(),
     }
 }
 
@@ -404,9 +404,9 @@ fn an_export_veto_refuses_every_writer() {
 /// Save a Copy writes the project's file: it asks the plugins about a save, which never stops it.
 #[test]
 fn save_a_copy_asks_the_save_hook() {
-    fn note_saves(s: &crate::Session, hook: crate::plugin_hooks::PluginHook, path: &str) -> Vec<crate::plugin_hooks::PluginVeto> {
+    fn note_saves(s: &crate::Session, hook: crate::plugin_hooks::PluginHook, path: &str, files: &[String]) -> Vec<crate::plugin_hooks::PluginVeto> {
         let veto = crate::plugin_hooks::PluginVeto { plugin: "Tidy".into(), reason: "unused footage".into() };
-        if hook == crate::plugin_hooks::PluginHook::BeforeSave { vec![veto] } else { refuse_exports(s, hook, path) }
+        if hook == crate::plugin_hooks::PluginHook::BeforeSave { vec![veto] } else { refuse_exports(s, hook, path, files) }
     }
     let mut f = Fixture::new("veto-save-copy");
     f.s.plugin_hooks = Some(note_saves);

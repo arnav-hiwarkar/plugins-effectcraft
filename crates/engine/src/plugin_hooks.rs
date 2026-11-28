@@ -1,10 +1,13 @@
 use crate::Session;
 
-/// When the app asks plugins before writing a file.
+/// When the app tells or asks its plugins about a project or the files it writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PluginHook {
     BeforeSave,
     BeforeExport,
+    AfterOpen,
+    BeforeClose,
+    AfterRender,
 }
 
 /// A plugin's reason not to go ahead with a save or an export.
@@ -20,9 +23,9 @@ impl std::fmt::Display for PluginVeto {
     }
 }
 
-/// Asks every running plugin that declared `hook` about writing `path` from the session, which
-/// the plugins may read, and returns their vetoes.
-pub type PluginHooks = fn(&Session, PluginHook, &str) -> Vec<PluginVeto>;
+/// Asks every running plugin that declared `hook` about `path` (the project, or the file about to be written) and,
+/// after a render, the `files` it wrote, from the session, which the plugins may read, and returns their vetoes.
+pub type PluginHooks = fn(&Session, PluginHook, &str, &[String]) -> Vec<PluginVeto>;
 
 impl Session {
     /// Asks the plugins before a save to `path`. A save always goes ahead; each veto shows as a notice.
@@ -43,7 +46,34 @@ impl Session {
     fn plugin_vetoes<'a>(&self, hook: PluginHook, paths: impl IntoIterator<Item = &'a str>) -> Vec<PluginVeto> {
         let Some(ask) = self.plugin_hooks else { return Vec::new() };
         let mut asked = std::collections::BTreeSet::new();
-        paths.into_iter().filter(|path| asked.insert(*path)).flat_map(|path| ask(self, hook, path)).collect()
+        paths.into_iter().filter(|path| asked.insert(*path)).flat_map(|path| ask(self, hook, path, &[])).collect()
+    }
+
+    /// Tells the plugins a project opened; an objection shows as a notice.
+    pub(crate) fn plugins_after_open(&mut self) {
+        self.tell_plugins(PluginHook::AfterOpen, &[]);
+    }
+
+    /// Tells the plugins the open project is about to close; an objection shows as a notice.
+    pub(crate) fn plugins_before_close(&mut self) {
+        if self.path.is_some() {
+            self.tell_plugins(PluginHook::BeforeClose, &[]);
+        }
+    }
+
+    /// Tells the plugins a render wrote `files`; an objection shows as a notice.
+    pub(crate) fn plugins_after_render(&mut self, files: &[String]) {
+        if !files.is_empty() {
+            self.tell_plugins(PluginHook::AfterRender, files);
+        }
+    }
+
+    fn tell_plugins(&mut self, hook: PluginHook, files: &[String]) {
+        let Some(ask) = self.plugin_hooks else { return };
+        let path = self.path.clone().unwrap_or_default();
+        for veto in ask(self, hook, &path, files) {
+            self.toast(veto.to_string());
+        }
     }
 }
 
@@ -52,12 +82,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn refuse_gif(_: &Session, hook: PluginHook, path: &str) -> Vec<PluginVeto> {
+    fn refuse_gif(_: &Session, hook: PluginHook, path: &str, _files: &[String]) -> Vec<PluginVeto> {
         let veto = |reason: &str| vec![PluginVeto { plugin: "Alpha Guard".into(), reason: reason.into() }];
         match hook {
             PluginHook::BeforeSave => veto("the project keeps a temporary matte"),
             PluginHook::BeforeExport if path.ends_with(".gif") => veto("GIF drops the alpha this look needs"),
-            PluginHook::BeforeExport => Vec::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -79,10 +109,10 @@ mod tests {
         assert!(toasts.iter().any(|toast| toast == "Alpha Guard: the project keeps a temporary matte"), "{toasts:?}");
     }
 
-    fn refuse_exports(_: &Session, hook: PluginHook, _path: &str) -> Vec<PluginVeto> {
+    fn refuse_exports(_: &Session, hook: PluginHook, _path: &str, _files: &[String]) -> Vec<PluginVeto> {
         match hook {
             PluginHook::BeforeExport => vec![PluginVeto { plugin: "Watermark Guard".into(), reason: "no watermark yet".into() }],
-            PluginHook::BeforeSave => Vec::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -101,7 +131,7 @@ mod tests {
 
     #[test]
     fn a_timeline_movie_veto_runs_before_the_background_export_starts() {
-        fn refuse_movie(_: &Session, hook: PluginHook, path: &str) -> Vec<PluginVeto> {
+        fn refuse_movie(_: &Session, hook: PluginHook, path: &str, _files: &[String]) -> Vec<PluginVeto> {
             if hook == PluginHook::BeforeExport && path.ends_with(".mov") {
                 vec![PluginVeto { plugin: "Movie Guard".into(), reason: path.into() }]
             } else {
@@ -121,7 +151,7 @@ mod tests {
 
     #[test]
     fn an_export_hook_reads_the_project_it_is_asked_about() {
-        fn refuse_unmarked(s: &Session, hook: PluginHook, _path: &str) -> Vec<PluginVeto> {
+        fn refuse_unmarked(s: &Session, hook: PluginHook, _path: &str, _files: &[String]) -> Vec<PluginVeto> {
             let marked = s.active_comp().is_some_and(|comp| comp.layers.iter().any(|layer| layer.name == "Watermark"));
             if hook == PluginHook::BeforeExport && !marked {
                 vec![PluginVeto { plugin: "Watermark Guard".into(), reason: "no watermark".into() }]

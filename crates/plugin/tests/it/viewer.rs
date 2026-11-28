@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 use craft_plugin_host::ui::{Paint, Shape};
 use craft_plugin_host::viewer::{Bind, Mark, Space, ToolEvent, ToolEventKind};
 use effectcraft_engine::render::EvalCtx;
-use effectcraft_engine::time::Tick;
 use effectcraft_plugin::Panels;
 use effectcraft_plugin::viewer::{Shown, tools};
 use serde_json::{Value, json};
@@ -231,27 +230,15 @@ fn a_grab_does_not_continue_on_the_overlay_of_a_reloaded_plugin() {
 }
 
 #[test]
-fn a_plugin_built_before_viewer_controls_loads_renders_and_keeps_the_built_in_crosshair() {
-    let mut app = app("test.viewer-before", &[]);
+fn a_plugin_built_before_viewer_controls_is_refused_with_rebuild_advice() {
+    let app = app("test.viewer-before", &[]);
     let bundle = tempfile::tempdir().unwrap();
     std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/legacy/legacy.wasm"), bundle.path().join("legacy.wasm")).unwrap();
-    let manifest = json!({"id": "test.viewer-legacy", "name": "Legacy", "version": "1.0.0", "api": 3, "entry": {"wasm": "legacy.wasm"}, "permissions": []});
+    let manifest = json!({"id": "test.viewer-legacy", "name": "Legacy", "version": "1.0.0", "api": 2, "entry": {"wasm": "legacy.wasm"}});
     std::fs::write(bundle.path().join("plugin.json"), manifest.to_string()).unwrap();
-    app.plugins.load_for_session(bundle.path()).expect("a plugin built before viewer controls loads");
+    let loaded = format!("{:?}", app.plugins.load_for_session(bundle.path()));
+    assert!(loaded.contains("rebuild the plugin with the current kit"), "{loaded}");
     assert!(!tools().iter().any(|(plugin, _)| plugin == "test.viewer-legacy"), "it has no tools");
-
-    app.session.execute("layer.newSolid", json!({"name": "Aim", "color": "#000000", "width": 64, "height": 36})).unwrap();
-    app.session.execute("effect.apply", json!({"layer": "Aim", "effect": "test.viewer-legacy.mark"})).unwrap();
-    let session = &app.session;
-    let comp = session.active_comp_id().unwrap();
-    let renderer = effectcraft_engine::render::Renderer::new(&session.project, session.footage.as_ref(), Default::default());
-    let image = renderer.comp_frame(comp, Tick::ZERO);
-    let centre = image.data[(image.height / 2 * image.width + image.width / 2) as usize];
-    assert!((centre[0] - 0.5).abs() < 0.01 && (centre[1] - 0.5).abs() < 0.01, "it renders its point parameter: {centre:?}");
-
-    let shown = shown(&mut app, &mut Panels::default());
-    assert!(shown.overlay.handles.is_empty() && shown.overlay.marks.is_empty(), "it draws no overlay of its own");
-    assert!(!shown.binds("spot"), "so the viewer keeps the built-in crosshair for its point");
 }
 
 fn hold_the_viewer(app: &mut App, panels: &mut Panels) {

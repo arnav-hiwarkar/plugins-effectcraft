@@ -45,6 +45,7 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(autosave_of) = p.get("autosaveOf") else {
         let opened = open_file(s, path, |_| Some(path.to_string()))?;
         s.note_project_path(path);
+        s.plugins_after_open();
         return Ok(opened);
     };
     let claimed = autosave_of.as_str();
@@ -57,6 +58,7 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
         Some(original) if s.file_ops().is_file(std::path::Path::new(&original)) => s.note_project_path(&original),
         _ => s.note_project_replaced(),
     }
+    s.plugins_after_open();
     Ok(opened)
 }
 
