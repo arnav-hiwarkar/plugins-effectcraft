@@ -8,6 +8,6 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-craft-plugin = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "60571cace9491926e8df1c85aab2ef8e99d05121" }
+craft-plugin = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "c96d3b95a33b428b157ada597fd4ec0c026914ca" }
 
 [workspace]

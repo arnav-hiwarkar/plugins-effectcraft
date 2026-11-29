@@ -1,0 +1,11 @@
+{
+  "id": "org.craftkit.stroke",
+  "name": "Stroke",
+  "version": "1.0.0",
+  "api": 3,
+  "author": "Craft Kit",
+  "license": "MIT OR Apache-2.0",
+  "description": "A capped, tapered line along the layer's Bézier masks, trimmed by arc length, with a soft glow.",
+  "entry": { "wasm": "plugin.wasm" },
+  "permissions": []
+}

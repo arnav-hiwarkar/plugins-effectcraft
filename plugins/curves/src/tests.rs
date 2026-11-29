@@ -211,6 +211,17 @@ fn each_instance_of_the_effect_keeps_its_own_selected_channel() {
 }
 
 #[test]
+fn curves_keeps_at_most_256_instance_states() {
+    let effect = CurvesEffect::default();
+    let (popup, _) = shown_channel(&effect, 1, vec![]);
+    for instance in 1..=300 {
+        shown_channel(&effect, instance, vec![UiEvent { id: popup, kind: UiEventKind::Number(2.0) }]);
+    }
+    let kept: Vec<u64> = (1..=300).rev().filter(|instance| shown_channel(&effect, *instance, vec![]).1 == 2).collect();
+    assert_eq!(kept, (45..=300).rev().collect::<Vec<_>>());
+}
+
+#[test]
 fn an_s_curve_on_the_master_and_a_lifted_red_channel_match_the_stored_frame() {
     let plugin = TestPlugin::of(crate::plugin);
     let curves = r#"{"channels":[[[0,0],[0.3,0.2],[0.7,0.8],[1,1]],[[0,0.1],[1,1]],[[0,0],[1,1]],[[0,0],[1,0.8]],[[0,0],[1,1]]]}"#;
@@ -249,9 +260,8 @@ fn the_effect_forgets_the_channel_of_the_instance_it_showed_longest_ago() {
 
 fn selected_layer(takes_curves: bool) -> (FakeDoc, LayerId) {
     let mut doc = FakeDoc::new();
-    if takes_curves {
-        let effect = doc.schema.kinds.iter_mut().find(|kind| kind.name == motion::EFFECT).unwrap();
-        effect.props.push(PropSpec::new(PARAM, PropType::Text).writable());
+    if !takes_curves {
+        doc.schema.add_props(motion::EFFECT, [PropSpec::new(PARAM, PropType::Text)]).unwrap();
     }
     let layer = doc.add_layer("Solid", LayerKind::Null);
     doc.selection.layers = vec![layer];

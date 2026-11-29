@@ -60,7 +60,7 @@ impl Checkpoints {
 fn pipes(g: &GpuContext) -> &Pipes {
     g.particles.get_or_init(|| {
         let d = &g.device;
-        let src = [include_str!("shaders/common.wgsl"), include_str!("shaders/kernels.wgsl"), include_str!("shaders/particles.wgsl")].concat();
+        let src = [craft_plugin_wgpu::COMMON_WGSL, include_str!("shaders/kernels.wgsl"), include_str!("shaders/particles.wgsl")].concat();
         g.counters.shader_module();
         g.counters.compute_pipeline();
         let module =
