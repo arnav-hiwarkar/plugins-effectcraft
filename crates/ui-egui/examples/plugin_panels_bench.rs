@@ -41,7 +41,7 @@ fn main() {
     for dir in &bundles {
         plugins.load_for_session(dir).expect("the plugin loads");
     }
-    effectcraft_plugin::install(&mut session, Some(&work.join("config")));
+    effectcraft_plugin::pump(&mut session);
     session.execute("comp.new", json!({"name": "Bench", "width": 640, "height": 360, "duration": 2})).expect("comp.new");
     session.execute("layer.newSolid", json!({"color": "#808080"})).expect("layer.newSolid");
     let mut driver = Driver::new(EffectcraftApp::new(session), egui::vec2(1680.0, 1020.0));

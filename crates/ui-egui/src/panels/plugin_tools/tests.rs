@@ -293,7 +293,7 @@ pub(crate) fn words_session() -> Session {
         }
         dir
     });
-    effectcraft_plugin::install(&mut session, Some(config()));
+    effectcraft_plugin::pump(&mut session);
     session
 }
 

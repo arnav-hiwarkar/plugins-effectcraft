@@ -113,8 +113,10 @@ fn gaps_of(h: &mut Harness<'_, EffectcraftApp>, p: PanelKind) -> Vec<String> {
         .chain(app.auto.elements.iter())
         .map(|e| Rect::from_min_size(egui::pos2(e.rect[0], e.rect[1]), egui::vec2(e.rect[2], e.rect[3])))
         .collect();
-    let Some(panel) =
-        app.auto.find(&format!("panel.{}", p.id(&app.ui.plugin_panels))).map(|e| Rect::from_min_size(egui::pos2(e.rect[0], e.rect[1]), egui::vec2(e.rect[2], e.rect[3])))
+    let Some(panel) = app
+        .auto
+        .find(&format!("panel.{}", p.id(&app.ui.plugin_panels)))
+        .map(|e| Rect::from_min_size(egui::pos2(e.rect[0], e.rect[1]), egui::vec2(e.rect[2], e.rect[3])))
     else {
         return vec![format!("{}: panel.{} not registered", p.title(), p.id(&app.ui.plugin_panels))];
     };

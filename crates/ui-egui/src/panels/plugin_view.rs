@@ -931,7 +931,16 @@ mod tests {
         assert!(refused.contains("files.read"), "{refused}");
 
         let target = Widget::DropTarget { id: 5, children: vec![Widget::Label { text: "Drop a file".into(), style: TextStyle::Body }] };
-        let mut harness = harness_for(PROBE, vec![target]);
+        let tokens = Tokens::for_kind(Default::default());
+        let mut harness = Harness::new_ui_state(
+            move |ui, (events, session): &mut (Vec<UiEvent>, effectcraft_engine::Session)| {
+                let mut auto = Registry::default();
+                let mut images = Images::default();
+                let source = Source { plugin: PROBE, images: &mut images, session: Some(session) };
+                events.extend(draw(ui, std::slice::from_ref(&target), &tokens, &mut auto, "plugin.test.panel", source, &|_| false));
+            },
+            (Vec::new(), session),
+        );
         harness.run();
         let at = harness.get_all_by_value("Drop a file").next().map(|node| node.rect().center()).unwrap_or_default();
         let path = dropped.to_string_lossy().into_owned();
@@ -940,9 +949,9 @@ mod tests {
         harness.run();
         harness.drop_at(at);
         harness.run();
-        assert_eq!(harness.state(), &vec![UiEvent { id: 5, kind: UiEventKind::Drop(Dropped::Files { paths: vec![path] }) }]);
+        assert_eq!(harness.state().0, vec![UiEvent { id: 5, kind: UiEventKind::Drop(Dropped::Files { paths: vec![path] }) }]);
 
-        effectcraft_plugin::run_command(&mut session, PROBE, "read-user").unwrap();
+        effectcraft_plugin::run_command(&mut harness.state_mut().1, PROBE, "read-user").unwrap();
         assert_eq!(std::fs::read_to_string(data.join("read.txt")).unwrap(), "dropped footage");
     }
 

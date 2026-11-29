@@ -79,7 +79,7 @@ fn a_panel_key_waits_while_a_file_dialog_is_up() {
     );
     let plugins = effectcraft_plugin::plugins(&s).unwrap();
     plugins.load_for_session(probe.path()).unwrap();
-    effectcraft_plugin::install(&mut s, None);
+    effectcraft_plugin::pump(&mut s);
     let mut harness = harness(s);
     let kind = PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, ID, "keys");
     until(&mut harness, "the shortcut probe registering", |h| super::running_panel(h.state(), kind).is_some());

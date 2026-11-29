@@ -85,7 +85,8 @@ pub(crate) fn route(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, par
             Ok(Value::Null)
         })()),
         "window.panelWindow" => Some((|| {
-            let panel = panel_param(params.get("panel").ok_or("panelWindow: need `panel`")?, &mut app.ui.plugin_panels).map_err(|e| format!("panelWindow: {e}"))?;
+            let panel =
+                panel_param(params.get("panel").ok_or("panelWindow: need `panel`")?, &mut app.ui.plugin_panels).map_err(|e| format!("panelWindow: {e}"))?;
             let window = match params.get("window") {
                 None | Some(Value::Null) => None,
                 Some(value) => Some(value.as_bool().ok_or("panelWindow: `window` must be true or false")?),
@@ -363,7 +364,10 @@ impl EffectcraftApp {
             content.min.y = nav.max.y;
         }
         let mut child = ui.new_child(
-            egui::UiBuilder::new().max_rect(content).id_salt(("panel", p.key())).ui_stack_info(egui::UiStackInfo::default().with_tag(crate::widgets::PANEL_TAG)),
+            egui::UiBuilder::new()
+                .max_rect(content)
+                .id_salt(("panel", p.key()))
+                .ui_stack_info(egui::UiStackInfo::default().with_tag(crate::widgets::PANEL_TAG)),
         );
         child.set_clip_rect(content.intersect(ui.clip_rect()));
         panels::show(self, &mut child, p, content);

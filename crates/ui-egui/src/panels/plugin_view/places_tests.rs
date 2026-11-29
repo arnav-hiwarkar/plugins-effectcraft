@@ -70,7 +70,10 @@ fn new_notes_opens_numbered_instances_beside_the_timeline_that_keep_their_own_te
     until(&mut harness, "the probe's notes panel registering", |h| {
         h.state().session.plugin_items.iter().any(|item| item.plugin == PROBE && item.id == "notes")
     });
-    let (one, two) = (PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", "1"), PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", "2"));
+    let (one, two) = (
+        PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", "1"),
+        PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", "2"),
+    );
     assert_eq!(open(&mut harness, json!({"plugin": PROBE, "panel": "notes"}))["instance"], "1");
     assert!(harness.state().ui.dock.group_of(one).contains(&PanelKind::Timeline), "a never-placed Bottom panel opens beside the Timeline");
     until(&mut harness, "note 1", |h| {
