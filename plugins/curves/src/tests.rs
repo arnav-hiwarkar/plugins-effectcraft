@@ -211,6 +211,17 @@ fn each_instance_of_the_effect_keeps_its_own_selected_channel() {
 }
 
 #[test]
+fn curves_keeps_at_most_256_instance_states() {
+    let effect = CurvesEffect::default();
+    let (popup, _) = shown_channel(&effect, 1, vec![]);
+    for instance in 1..=300 {
+        shown_channel(&effect, instance, vec![UiEvent { id: popup, kind: UiEventKind::Number(2.0) }]);
+    }
+    let kept: Vec<u64> = (1..=300).rev().filter(|instance| shown_channel(&effect, *instance, vec![]).1 == 2).collect();
+    assert_eq!(kept, (45..=300).rev().collect::<Vec<_>>());
+}
+
+#[test]
 fn an_s_curve_on_the_master_and_a_lifted_red_channel_match_the_stored_frame() {
     let plugin = TestPlugin::of(crate::plugin);
     let curves = r#"{"channels":[[[0,0],[0.3,0.2],[0.7,0.8],[1,1]],[[0,0.1],[1,1]],[[0,0],[1,1]],[[0,0],[1,0.8]],[[0,0],[1,1]]]}"#;

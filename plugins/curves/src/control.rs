@@ -15,7 +15,7 @@ pub struct ControlState {
     pub selected: Option<usize>,
 }
 
-pub const KEPT_CONTROLS: usize = 64;
+pub const KEPT_CONTROLS: usize = 256;
 
 #[derive(Default)]
 pub struct RecentControls(Vec<(u64, ControlState)>);
