@@ -65,16 +65,6 @@ pub trait Clipboard: Send + Sync {
     fn set_text(&self, text: &str) -> Result<(), String>;
 }
 
-static CLIPBOARD: OnceLock<Box<dyn Clipboard>> = OnceLock::new();
-
-pub fn set_clipboard(clipboard: Box<dyn Clipboard>) {
-    let _ = CLIPBOARD.set(clipboard);
-}
-
-pub(crate) fn clipboard() -> Result<&'static dyn Clipboard, String> {
-    CLIPBOARD.get().map(|clipboard| clipboard.as_ref()).ok_or_else(|| "this app has no clipboard".into())
-}
-
 pub(crate) type Bound = craft_plugin_host::forward::Bound<Loaded>;
 
 pub(crate) fn bound(loaded: Arc<Loaded>, session: &Session, surface: Weak<()>) -> Bound {
@@ -195,6 +185,7 @@ struct Remote {
     bound: Bound,
     queue: Arc<AppQueue<Session>>,
     tickets: craft_plugin_host::Tickets,
+    asked: Arc<crate::forms::Forms>,
     wake: Waker,
     gesture: Option<Gesture>,
     forms: bool,
@@ -252,9 +243,8 @@ impl CoreHost for Remote {
         if !self.forms {
             return Answer::Refused("a form opens only when the command runs in the app's window, from its menus, shortcuts or `ui.menu.invoke`".into());
         }
-        let tickets = self.tickets.clone();
-        let ticket = tickets.issue();
-        crate::forms::ask(self.bound.plugin(), self.bound.project().clone(), form, tickets, ticket);
+        let ticket = self.tickets.issue();
+        self.asked.ask(self.bound.plugin(), self.bound.project().clone(), form, ticket);
         (self.wake)();
         Answer::Later(ticket)
     }
@@ -519,6 +509,7 @@ fn run(request: &Request, wake: &Waker, forms: bool, plugins: &Plugins) -> Resul
         bound: request.bound.clone(),
         queue: plugins.queue().clone(),
         tickets: tickets.clone(),
+        asked: plugins.forms().clone(),
         wake: wake.clone(),
         gesture: request.gesture.clone(),
         forms,

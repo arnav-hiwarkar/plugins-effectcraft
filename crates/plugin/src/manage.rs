@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use craft_ext_core::catalogue::Revocation;
@@ -21,7 +21,9 @@ use serde_json::{Value, json};
 
 use crate::data_only;
 use crate::effects;
-use crate::gate::SessionHost;
+use crate::forms::Forms;
+use crate::gate::{FilePicker, SessionHost};
+use crate::panels::Clipboard;
 
 pub use craft_plugin_host::lifecycle::{Loaded, PluginInfo, PluginState};
 
@@ -42,6 +44,10 @@ fn cached_revocations(suite: &Path) -> Vec<Revocation> {
 
 pub(crate) struct Ec {
     access: Result<AccessTable, String>,
+    clipboard: OnceLock<Box<dyn Clipboard>>,
+    file_picker: OnceLock<FilePicker>,
+    locale: Mutex<Option<String>>,
+    forms: Arc<Forms>,
 }
 
 impl Ec {
@@ -50,7 +56,7 @@ impl Ec {
         if let Err(error) = &access {
             log::error!("{error}");
         }
-        Ec { access }
+        Ec { access, clipboard: OnceLock::new(), file_picker: OnceLock::new(), locale: Mutex::new(None), forms: Arc::default() }
     }
 
     pub(crate) fn access(&self) -> Result<&AccessTable, String> {
@@ -130,6 +136,27 @@ pub struct Plugins {
 impl Plugins {
     pub(crate) fn access(&self) -> Result<&AccessTable, String> {
         self.lifecycle.app().access()
+    }
+
+    pub(crate) fn clipboard(&self) -> Result<&dyn Clipboard, String> {
+        self.lifecycle.app().clipboard.get().map(|clipboard| clipboard.as_ref()).ok_or_else(|| "this app has no clipboard".into())
+    }
+
+    pub(crate) fn file_picker(&self) -> Option<&FilePicker> {
+        self.lifecycle.app().file_picker.get()
+    }
+
+    pub(crate) fn forms(&self) -> &Arc<Forms> {
+        &self.lifecycle.app().forms
+    }
+
+    pub(crate) fn changes_locale(&self, locale: &str) -> bool {
+        let mut applied = self.lifecycle.app().locale.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let changed = applied.as_deref().is_some_and(|current| current != locale);
+        if applied.as_deref() != Some(locale) {
+            *applied = Some(locale.to_string());
+        }
+        changed
     }
 
     pub(crate) fn running(&self) -> Vec<Arc<Loaded>> {
@@ -304,6 +331,24 @@ fn installed(session: &Session) -> Result<Arc<Plugins>, String> {
 const PLUGINS_DIR: &str = "Plugins";
 const DEVELOPMENT_PATH: &str = "EFFECTCRAFT_PLUGIN_PATH";
 const SAFE_MODE_VARIABLE: &str = "EFFECTCRAFT_SAFE_MODE";
+
+pub fn set_clipboard(session: &Session, clipboard: Box<dyn Clipboard>) {
+    match plugins(session) {
+        Some(plugins) => {
+            let _ = plugins.lifecycle.app().clipboard.set(clipboard);
+        }
+        None => log::warn!("the clipboard was offered before plug-ins were installed, so plug-ins cannot use it"),
+    }
+}
+
+pub fn set_file_picker(session: &Session, picker: FilePicker) {
+    match plugins(session) {
+        Some(plugins) => {
+            let _ = plugins.lifecycle.app().file_picker.set(picker);
+        }
+        None => log::warn!("the file dialog was offered before plug-ins were installed, so plug-ins cannot open it"),
+    }
+}
 
 pub fn end_run(session: &Session) {
     if let Some(plugins) = plugins(session) {
