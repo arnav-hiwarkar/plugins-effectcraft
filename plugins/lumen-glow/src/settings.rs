@@ -1,5 +1,5 @@
 use craft_plugin::math::srgb_to_linear;
-use craft_plugin::{Cx, FromParam};
+use craft_plugin::{Cx, FromParam, Transfer, WorkingSpace};
 
 use crate::knee::Knee;
 use crate::profile::Profile;
@@ -58,9 +58,10 @@ impl Settings {
         let unit = |id: &str| (cx.f(id) / 100.0) as f32;
         let gamma = cx.bool("Output/gamma");
         let decode = |v: f32| if gamma { srgb_to_linear(v) } else { v };
+        let tint_space = if gamma { WorkingSpace { transfer: Transfer::Linear, ..cx.space } } else { cx.space };
         let colour = |id: &str| {
-            let c = cx.color(id);
-            [c[0], c[1], c[2]].map(decode)
+            let [r, g, b, _] = tint_space.of_srgb(cx.color(id));
+            [r, g, b]
         };
         let threshold = decode(cx.f("Glow/threshold") as f32);
         Settings {
@@ -113,6 +114,10 @@ pub mod tests {
     }
 
     pub fn cx_with(overrides: &[(&str, Value)], scale: f64) -> Cx {
+        cx_in(WorkingSpace::default(), overrides, scale)
+    }
+
+    fn cx_in(space: WorkingSpace, overrides: &[(&str, Value)], scale: f64) -> Cx {
         let mut params: BTreeMap<String, Value> = crate::spec::spec()
             .params
             .into_iter()
@@ -131,7 +136,20 @@ pub mod tests {
             assert!(params.contains_key(*id), "no parameter {id}");
             params.insert(id.to_string(), value.clone());
         }
-        Cx::new(RasterCx { params, scale, ..Default::default() })
+        Cx::new(RasterCx { params, scale, space, ..Default::default() })
+    }
+
+    #[test]
+    fn a_tint_is_converted_into_a_linear_working_space_and_gamma_correct_decodes_it_once() {
+        let inner = |linear: bool, gamma: bool| {
+            let overrides = [("Colour/tint", Value::Bool(true)), ("Output/gamma", Value::Bool(gamma))];
+            Settings::from_cx(&cx_in(WorkingSpace::from(linear), &overrides, 1.0)).tint.expect("the tint is on").inner
+        };
+        let (encoded, converted) = (inner(false, false), inner(true, false));
+        assert_eq!(encoded[0], converted[0], "full red is the same in both");
+        assert!(converted[1] < encoded[1] && converted[2] < encoded[2], "the sRGB tint {encoded:?} is darker as linear light: {converted:?}");
+        assert_eq!(inner(true, true), converted, "Gamma Correct does not decode an already linear tint again");
+        assert_eq!(inner(false, true), converted, "and decodes an sRGB tint once");
     }
 
     #[test]
