@@ -1,7 +1,7 @@
 use craft_plugin::doc::LayerKind;
-use craft_plugin::doc_core::{CatalogueItem, CatalogueKind, DocRead, motion};
+use craft_plugin::doc_core::{CatalogueItem, CatalogueKind, DocRead, PropSpec, PropType, motion};
 use craft_plugin::{Invoke, NodeRef, Trigger};
-use craft_plugin_host::doc_check::check_read;
+use craft_plugin_host::doc_check::{check_edit, check_read};
 use craft_plugin_host::testing::{FakeDoc, PanelTest, TestPlugin};
 
 use crate::panel::HINT;
@@ -69,8 +69,7 @@ fn the_palette_finds_an_effect_by_a_fuzzy_name_and_applies_it_in_one_undo_step()
     assert_eq!(plugin.panel_requests().len(), 1, "the shortcut opens the panel");
     let steps = plugin.doc().undo_steps().len();
     let mut panel = plugin.panel(PANEL).unwrap();
-    assert_eq!(names(&panel).len(), catalogue().len() - 1, "everything runnable is listed before a letter is typed: {:?}", panel.texts());
-    assert!(!names(&panel).contains(&"Soft".to_string()), "a preset of one effect is left out");
+    assert_eq!(names(&panel).len(), catalogue().len(), "everything the app can run is listed before a letter is typed: {:?}", panel.texts());
     let lumen = rows(&panel).into_iter().find(|row| row[0] == "Lumen Glow").unwrap();
     assert_eq!(lumen[1..], ["Stylize", "org.craftkit.lumen"], "a row shows the category and, for a plugin's item, who brings it");
     let own = rows(&panel).into_iter().find(|row| row[0] == "Glow").unwrap();
@@ -95,6 +94,34 @@ fn the_palette_finds_an_effect_by_a_fuzzy_name_and_applies_it_in_one_undo_step()
     let schema = motion::schema("effectcraft");
     let asked = DocRead::Catalogue { kinds: [CatalogueKind::Effect, CatalogueKind::Command, CatalogueKind::Preset].into_iter().collect() };
     assert!(check_read(&schema, ID, &asked, |node| doc.kind_of(node)).is_ok(), "the catalogue read needs no permission and passes the app's check");
+}
+
+#[test]
+fn a_preset_of_one_effect_is_applied_with_its_effect_in_one_undo_step() {
+    let (plugin, layers) = opened(&[0, 1]);
+    let mut doc = plugin.doc();
+    let plain = doc.schema.clone();
+    let effect = doc.schema.kinds.iter_mut().find(|kind| kind.name == motion::EFFECT).unwrap();
+    effect.props.push(PropSpec::new(run::APPLY_PRESET, PropType::Text).writable());
+    plugin.set_doc(doc);
+    let steps = plugin.doc().undo_steps().len();
+    let mut panel = plugin.panel(PANEL).unwrap();
+    panel.type_text(HINT, "soft").unwrap();
+    let soft = rows(&panel).into_iter().next().unwrap();
+    assert_eq!(soft, ["Soft", "ec.blur.gaussian", "org.craftkit.looks"], "a preset shows the effect it is for and who brings it");
+    panel.press("Enter").unwrap();
+    for layer in &layers {
+        assert_eq!(effects_on(&plugin, *layer), ["ec.blur.gaussian"], "the preset's effect is on every selected layer");
+    }
+    let doc = plugin.doc();
+    assert_eq!(doc.undo_steps().len(), steps + 1, "{:?}", doc.undo_steps());
+    assert_eq!(doc.undo_steps().last().map(String::as_str), Some("Apply Soft"));
+    assert!(panel.texts().contains(&"Applied Soft to 2 layers.".to_string()), "{:?}", panel.texts());
+
+    let sent = run::preset_edit("Apply Soft", "ec.blur.gaussian", "Soft", &layers);
+    assert_eq!(sent.ops.len(), layers.len(), "one step a layer, so the app applies them all or none");
+    assert!(check_edit(&doc.schema, ID, &sent, |node| doc.kind_of(node)).is_ok(), "the app's check takes the edit, as its schema names the preset property");
+    assert!(check_edit(&plain, ID, &sent, |node| doc.kind_of(node)).is_err(), "an app without that property refuses it whole");
 }
 
 #[test]

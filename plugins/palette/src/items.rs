@@ -7,12 +7,11 @@ const RECENT_FILE: &str = "recent.json";
 const MAX_RECENT: usize = 20;
 const NAME_WEIGHT: u32 = 4;
 
-/// Everything the palette offers: the app's and the plugins' effects and commands, and the animation presets.
-/// A preset of one effect (`<effect>/<name>`) is left out: the catalogue names it, but not the values it sets.
+/// Everything the palette offers: the app's and the plugins' effects, commands and presets.
 pub fn load() -> Result<Vec<CatalogueItem>> {
     let kinds = [CatalogueKind::Effect, CatalogueKind::Command, CatalogueKind::Preset].into_iter().collect();
     match doc_core::read(vec![DocRead::Catalogue { kinds }])?.into_iter().next() {
-        Some(DocInfo::Catalogue(items)) => Ok(items.into_iter().filter(|item| item.kind != CatalogueKind::Preset || !item.id.contains('/')).collect()),
+        Some(DocInfo::Catalogue(items)) => Ok(items),
         _ => Err("The app did not list what it can run.".into()),
     }
 }
