@@ -8,7 +8,7 @@ use effectcraft_engine::project::{GroupKind, Layer, PropGroup};
 use effectcraft_engine::render::{EvalCtx, effect_instance};
 use serde_json::{Value, json};
 
-use crate::effects::wire_params;
+use crate::effects::{pixel_aspect, wire_params};
 use crate::manage::{Loaded, effect_owner, running, running_plugins};
 use crate::panels::{Bound, Gesture, Key, Overlaid, Panels, Request, Target, Tooling, bound};
 
@@ -41,6 +41,12 @@ impl Shown {
         self.bound.same(&grabbed.bound) && self.cx.instance == grabbed.cx.instance && bind(self).is_some() && bind(self) == bind(grabbed)
     }
 
+    /// Where a point of the overlay lies on the layer. The overlay is laid out on the pixels of the frame on screen,
+    /// as the render is, so at reduced preview resolution its points are not layer coordinates.
+    pub fn on_layer(&self, at: [f64; 2]) -> [f64; 2] {
+        [(at[0] - self.cx.offset[0]) / self.cx.scale, (at[1] - self.cx.offset[1]) / self.cx.scale]
+    }
+
     fn point(&self, param: &str) -> Option<[f64; 2]> {
         match self.cx.params.get(param) {
             Some(Wire::List(values)) if values.len() >= 2 => Some([values[0], values[1]]),
@@ -57,7 +63,8 @@ impl Shown {
 }
 
 impl Panels {
-    pub fn overlay(&mut self, session: &mut Session, ctx: &EvalCtx, layer: &Layer, group: &PropGroup) -> Option<Arc<Shown>> {
+    /// The overlay of an effect, asked for on the pixels of the frame on screen: `scale` is that frame's render scale.
+    pub fn overlay(&mut self, session: &mut Session, ctx: &EvalCtx, layer: &Layer, group: &PropGroup, scale: f64) -> Option<Arc<Shown>> {
         let GroupKind::Effect { effect } = &group.kind else { return None };
         let (plugin, loaded, local) = effect_owner(effect).ok()?;
         let spec = loaded.plugin.contributions().effects.iter().find(|spec| spec.id == local)?.clone();
@@ -67,20 +74,31 @@ impl Panels {
             true => [ctx.comp.width, ctx.comp.height],
             false => layer_size.map(|side| side.round().max(0.0) as u32),
         };
-        let grid = Grid { width: size[0], height: size[1], offset: [0.0; 2], scale: 1.0 };
+        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        let pixels = |side: u32| (f64::from(side) * scale).round().max(1.0) as u32;
+        let grid = Grid { width: pixels(size[0]), height: pixels(size[1]), offset: [0.0; 2], scale };
+        let settings = &session.project.settings;
+        let linear = settings.working_space.is_some_and(|space| settings.linearize || space.is_linear());
+        let float = settings.bit_depth == effectcraft_engine::project::BitDepth::Bpc32;
         let instance = effect_instance(layer, group);
         let cx = RenderCx {
             params: wire_params(&spec, &params, layer_size, grid),
             time: layer.layer_time(ctx.time).seconds(),
             comp_time: ctx.time.seconds(),
             frame_rate: ctx.comp.frame_rate.as_f64(),
-            scale: 1.0,
+            scale: grid.scale,
             layer_size,
-            offset: [0.0; 2],
-            size,
+            offset: grid.offset,
+            size: [grid.width, grid.height],
             instance,
-            float: false,
-            linear: false,
+            float,
+            linear,
+            seed: group.uid as u32,
+            pixel_aspect: pixel_aspect(ctx.comp.pixel_aspect),
+            span: Some([layer.in_point.seconds(), layer.out_point.seconds()]),
+            comp_duration: ctx.comp.duration.seconds(),
+            adjustment: layer.switches.adjustment,
+            ..RenderCx::default()
         };
         let call = Call::Overlay { effect: local, cx };
         let request = serde_json::to_vec(&call).ok()?;
@@ -114,13 +132,14 @@ impl Panels {
 
     pub fn drag(&mut self, shown: &Shown, handle: usize, delta: [f64; 2], group: &PropGroup, merge: &str) -> Result<Vec<(String, Value)>, String> {
         let handle = shown.overlay.handles.get(handle).ok_or_else(|| format!("the overlay has no handle {handle}"))?;
-        let to = [handle.at[0] + delta[0], handle.at[1] + delta[1]];
+        let scale = shown.cx.scale;
+        let to = [handle.at[0] + delta[0] * scale, handle.at[1] + delta[1] * scale];
         let uid = |param: &str| group.prop(param).map(|prop| prop.uid).ok_or_else(|| format!("the effect has no parameter `{param}`"));
         let set = |param: &str, value: Value| -> Result<(String, Value), String> {
             Ok(("prop.set".to_string(), json!({"layer": shown.place[1], "prop": uid(param)?, "value": value, "merge": merge})))
         };
         match &handle.bind {
-            Bind::Point { param } => Ok(vec![set(param, json!(to))?]),
+            Bind::Point { param } => Ok(vec![set(param, json!(shown.on_layer(to)))?]),
             Bind::Angle { param, centre } => {
                 let angle = |p: [f64; 2]| (p[1] - centre[1]).atan2(p[0] - centre[0]).to_degrees();
                 let turn = (angle(to) - angle(handle.at) + 180.0).rem_euclid(360.0) - 180.0;
@@ -133,7 +152,11 @@ impl Panels {
                 Ok(vec![set(param, json!((to[0] - centre[0]).hypot(to[1] - centre[1]) / unit))?])
             }
             Bind::Rect { min, max } => {
-                [min, max].into_iter().filter_map(|param| shown.point(param).map(|[x, y]| set(param, json!([x + delta[0], y + delta[1]])))).collect()
+                let moved = |at: [f64; 2]| {
+                    let [x, y] = shown.on_layer(at);
+                    [x + delta[0], y + delta[1]]
+                };
+                [min, max].into_iter().filter_map(|param| shown.point(param).map(|at| set(param, json!(moved(at))))).collect()
             }
             Bind::Custom { param, key } => {
                 let value = match shown.cx.params.get(param) {

@@ -267,8 +267,7 @@ pub(crate) fn load_probe() {
     static BUNDLE: OnceLock<ProcessDir> = OnceLock::new();
     load(&BUNDLE, || {
         let probe = craft_plugin_host::testing::probe_dir();
-        let manifest =
-            json!({"id": PROBE, "name": "Probe", "version": "1.0.0", "entry": {"wasm": "plugin.wasm"}, "permissions": ["document.read", "document.write"]});
+        let manifest = json!({"id": PROBE, "name": "Probe", "version": "1.0.0", "api": 2, "entry": {"wasm": "plugin.wasm"}, "permissions": ["document.read", "document.write"]});
         bundle(&wasm(probe, "probe"), manifest)
     });
 }
@@ -276,6 +275,30 @@ pub(crate) fn load_probe() {
 pub(crate) fn probe_session() -> Session {
     let mut session = session();
     load_probe();
+    effectcraft_plugin::install(&mut session, Some(config()));
+    session
+}
+
+pub(crate) const WORDS: &str = "test.words";
+
+pub(crate) fn words_session() -> Session {
+    static BUNDLE: OnceLock<ProcessDir> = OnceLock::new();
+    let mut session = session();
+    load(&BUNDLE, || {
+        let manifest = json!({
+            "id": WORDS,
+            "name": "Words",
+            "version": "1.0.0",
+            "api": 2,
+            "entry": {"wasm": "plugin.wasm"},
+            "strings": {"en": "en.json", "de": "de.json"},
+        });
+        let dir = bundle(&wasm(craft_plugin_host::testing::probe_dir(), "probe"), manifest);
+        for (table, title) in [("en.json", "Export Frames"), ("de.json", "Bilder exportieren")] {
+            std::fs::write(dir.path().join(table), json!({"export.title": title}).to_string()).expect("write the string table");
+        }
+        dir
+    });
     effectcraft_plugin::install(&mut session, Some(config()));
     session
 }
@@ -688,4 +711,32 @@ fn a_plugin_button_is_found_by_its_label_keeps_focus_when_a_row_appears_above_it
     reset(&mut harness);
     let hidden = crate::menus::invoke(harness.state_mut(), &ctx, "plugin.press", json!({"layer": layer.id.0, "prop": ask})).unwrap_err();
     assert!(hidden.contains("hidden or turned off"), "{hidden}");
+}
+
+#[test]
+fn an_overlay_handle_at_half_preview_resolution_lands_where_the_render_draws_it() {
+    let mut session = halo_session();
+    let layer = session.active_comp().unwrap().layers[0].clone();
+    let effect = layer.effects().unwrap().groups().next().unwrap().uid;
+    session.state.selected_layers = vec![layer.id];
+    session.state.selected_props = vec![(LayerId(layer.id.0), effect)];
+    let mut harness = harness(session);
+    harness.state_mut().ui.viewer.zoom = Some(1.0);
+    let handle = format!("viewer.pluginHandle.{effect}.0");
+    let on_screen = |h: &Harness<'_, EffectcraftApp>| h.state().viewer_shown.as_ref().map(|(_, key)| key.scale);
+    settle(&mut harness, |h| shown_frame(h).is_some() && on_screen(h) == Some(1000) && h.state().auto.find(&handle).is_some());
+    stable_frame(&mut harness);
+    let full = element(&harness, &handle).center();
+
+    harness.state_mut().session.execute("view.res.half", json!({})).unwrap();
+    settle(&mut harness, |h| shown_frame(h).is_some() && on_screen(h) == Some(500) && h.state().auto.find(&handle).is_some());
+    stable_frame(&mut harness);
+    assert_eq!(on_screen(&harness), Some(500), "the viewer shows the half-resolution frame");
+    let half = element(&harness, &handle).center();
+    assert!((half - full).length() < 0.5, "the centre handle is at {half:?} at half resolution and at {full:?} at full");
+
+    let at = harness.state_mut().session.execute("prop.get", json!({"layer": "Sky", "path": "effects/#1/light"})).unwrap()["value"].clone();
+    let at: [f32; 2] = serde_json::from_value(at).unwrap();
+    let light = comp_point(&harness, at);
+    assert!((half - light).length() < 0.5, "and on the light the half-resolution frame draws, {light:?}");
 }

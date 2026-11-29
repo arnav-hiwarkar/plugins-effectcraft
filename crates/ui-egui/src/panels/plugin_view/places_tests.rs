@@ -10,14 +10,14 @@ use crate::panels::plugin_tools::tests::{STAMP_TOOL, element, harness, press_dra
 
 const PROBE: &str = "test.viewer-tool-ui";
 
-static NOTES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static NOTES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn open(harness: &mut Harness<'_, EffectcraftApp>, params: Value) -> Value {
+pub(super) fn open(harness: &mut Harness<'_, EffectcraftApp>, params: Value) -> Value {
     let ctx = harness.ctx.clone();
     crate::menus::invoke(harness.state_mut(), &ctx, "window.pluginPanel", params).expect("the panel opens")
 }
 
-fn type_note(harness: &mut Harness<'_, EffectcraftApp>, instance: &str, text: &str) {
+pub(super) fn type_note(harness: &mut Harness<'_, EffectcraftApp>, instance: &str, text: &str) {
     let scope = element(harness, &format!("plugin.{PROBE}.notes#{instance}"));
     let field = harness
         .query_all(egui_kittest::kittest::by().role(egui::accesskit::Role::TextInput))
@@ -98,13 +98,13 @@ fn new_notes_opens_numbered_instances_beside_the_timeline_that_keep_their_own_te
     assert!(harness.state().ui.dock.is_open(two));
 }
 
-fn note_shown(harness: &mut Harness<'_, EffectcraftApp>, instance: &str) {
+pub(super) fn note_shown(harness: &mut Harness<'_, EffectcraftApp>, instance: &str) {
     let scope = format!("plugin.{PROBE}.notes#{instance}");
     let owner = effectcraft_plugin::Owner::panel(PROBE, "notes", Some(instance));
     until(harness, &format!("note {instance}"), |h| h.state().auto.find(&scope).is_some() && !h.state().plugin_ui.panels.busy(&owner));
 }
 
-fn fresh_note(harness: &mut Harness<'_, EffectcraftApp>, instance: &str) {
+pub(super) fn fresh_note(harness: &mut Harness<'_, EffectcraftApp>, instance: &str) {
     note_shown(harness, instance);
     let empty = format!("note {instance}: ");
     if shows(harness, &empty) {

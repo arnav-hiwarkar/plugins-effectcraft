@@ -758,18 +758,7 @@ dependencies = [
 [[package]]
 name = "craft-ext-core"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6#8420bd85060d5149c5706c2ddc694860d6f226f6"
-dependencies = [
- "ed25519-dalek",
- "hex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "craft-ext-core"
-version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b#df49f495554a86c01a30c9ea0795a7ae7884383b"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -780,22 +769,11 @@ dependencies = [
 [[package]]
 name = "craft-ext-market"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6#8420bd85060d5149c5706c2ddc694860d6f226f6"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
 dependencies = [
- "craft-ext-core 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
- "craft-ext-store 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
- "craft-plugin 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
- "sha2 0.11.1",
- "tempfile",
-]
-
-[[package]]
-name = "craft-ext-market"
-version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b#df49f495554a86c01a30c9ea0795a7ae7884383b"
-dependencies = [
- "craft-ext-core 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
- "craft-ext-store 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
+ "craft-ext-core",
+ "craft-ext-store",
+ "craft-plugin",
  "sha2 0.11.1",
  "tempfile",
 ]
@@ -803,25 +781,11 @@ dependencies = [
 [[package]]
 name = "craft-ext-store"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6#8420bd85060d5149c5706c2ddc694860d6f226f6"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
 dependencies = [
- "craft-ext-core 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
- "craft-plugin 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
+ "craft-ext-core",
+ "craft-plugin",
  "semver",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "zip 9.1.3",
-]
-
-[[package]]
-name = "craft-ext-store"
-version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b#df49f495554a86c01a30c9ea0795a7ae7884383b"
-dependencies = [
- "craft-ext-core 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
- "craft-plugin 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -951,17 +915,7 @@ dependencies = [
 [[package]]
 name = "craft-plugin"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6#8420bd85060d5149c5706c2ddc694860d6f226f6"
-dependencies = [
- "semver",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "craft-plugin"
-version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b#df49f495554a86c01a30c9ea0795a7ae7884383b"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
 dependencies = [
  "semver",
  "serde",
@@ -971,27 +925,10 @@ dependencies = [
 [[package]]
 name = "craft-plugin-helper"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6#8420bd85060d5149c5706c2ddc694860d6f226f6"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
 dependencies = [
  "bytemuck",
- "craft-plugin 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
- "getrandom 0.3.4",
- "libc",
- "log",
- "rayon",
- "rustix",
- "serde_json",
- "sha2 0.11.1",
- "wasmtime",
-]
-
-[[package]]
-name = "craft-plugin-helper"
-version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b#df49f495554a86c01a30c9ea0795a7ae7884383b"
-dependencies = [
- "bytemuck",
- "craft-plugin 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
+ "craft-plugin",
  "getrandom 0.3.4",
  "libc",
  "log",
@@ -1005,38 +942,14 @@ dependencies = [
 [[package]]
 name = "craft-plugin-host"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6#8420bd85060d5149c5706c2ddc694860d6f226f6"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
 dependencies = [
  "bytemuck",
- "craft-ext-core 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
- "craft-ext-market 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
- "craft-ext-store 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
- "craft-plugin 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
- "craft-plugin-helper 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
- "log",
- "rayon",
- "rustix",
- "same-file",
- "scoped-tls-hkt",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "url",
- "wasmtime",
-]
-
-[[package]]
-name = "craft-plugin-host"
-version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b#df49f495554a86c01a30c9ea0795a7ae7884383b"
-dependencies = [
- "bytemuck",
- "craft-ext-core 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
- "craft-ext-market 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
- "craft-ext-store 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
- "craft-plugin 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
- "craft-plugin-helper 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
+ "craft-ext-core",
+ "craft-ext-market",
+ "craft-ext-store",
+ "craft-plugin",
+ "craft-plugin-helper",
  "log",
  "rayon",
  "rustix",
@@ -1670,7 +1583,7 @@ dependencies = [
  "chrono",
  "craft-doc",
  "craft-docpath",
- "craft-plugin 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
+ "craft-plugin",
  "effectcraft-aep",
  "effectcraft-color",
  "effectcraft-effects",
@@ -1700,6 +1613,7 @@ dependencies = [
  "same-file",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "web-time",
@@ -1917,10 +1831,11 @@ dependencies = [
 name = "effectcraft-plugin"
 version = "0.25.1"
 dependencies = [
- "craft-ext-core 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
- "craft-ext-market 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
- "craft-ext-store 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
- "craft-plugin-host 0.1.0 (git+https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta?rev=df49f495554a86c01a30c9ea0795a7ae7884383b)",
+ "craft-ext-core",
+ "craft-ext-market",
+ "craft-ext-store",
+ "craft-plugin",
+ "craft-plugin-host",
  "effectcraft-automation",
  "effectcraft-engine",
  "log",
@@ -4320,8 +4235,8 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 name = "retro-check"
 version = "0.1.0"
 dependencies = [
- "craft-plugin 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
- "craft-plugin-host 0.1.0 (git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=8420bd85060d5149c5706c2ddc694860d6f226f6)",
+ "craft-plugin",
+ "craft-plugin-host",
  "effectcraft-engine",
  "effectcraft-gpu",
  "effectcraft-host",

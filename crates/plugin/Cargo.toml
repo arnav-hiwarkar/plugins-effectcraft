@@ -10,6 +10,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+craft-plugin = { workspace = true }
 craft-plugin-host = { workspace = true }
 craft-ext-core = { workspace = true }
 craft-ext-store = { workspace = true }

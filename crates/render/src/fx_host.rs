@@ -98,12 +98,21 @@ fn finite_time(seconds: f64) -> Option<Tick> {
 pub(crate) const MAX_FX_DEPTH: usize = 8;
 
 impl EffectHost for FxHost<'_, '_, '_> {
+    fn mask_outlines(&self) -> Vec<effectcraft_effects::MaskOutline> {
+        crate::masks::outlines(self.ctx, self.layer, self.origin)
+    }
+
+    fn mask_coverage(&self, only: Option<usize>, size: [u32; 2], scale: f64, offset: [f64; 2]) -> Option<Vec<f32>> {
+        let offset = [offset[0] - self.origin[0] * scale, offset[1] - self.origin[1] * scale];
+        crate::masks::cut(self.ctx, self.layer, only, size, scale, offset, self.r.mask_blur(self.ctx, self.layer))
+    }
+
     fn cancel(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
         self.r.footage.cancel()
     }
 
     fn layer_data(&self, plugin: &str, key: &str) -> Option<Vec<u8>> {
-        self.layer.plugin_data.get(plugin)?.get(key).cloned()
+        self.layer.plugin_data.get(plugin)?.get(key).map(|value| value.to_vec())
     }
 
     fn original(&self) -> Option<&Buf> {
@@ -188,6 +197,10 @@ impl EffectHost for FxHost<'_, '_, '_> {
         let g = self.layer.effects()?.groups().nth(self.index)?;
         let ctx = self.ctx.at(self.layer.comp_time(Tick::from_seconds_f64(layer_time)));
         Some(effectcraft_effects::flatten_params(g, &mut |pr| ctx.value(self.layer, pr)))
+    }
+
+    fn comp_time_of(&self, layer_time: f64) -> Option<f64> {
+        Some(self.layer.comp_time(finite_time(layer_time)?).seconds())
     }
 
     fn param_history(&self) -> Option<u64> {

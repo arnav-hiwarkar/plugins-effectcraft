@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
+use craft_plugin::{PixelAspect, Shutter, WorkingSpace};
 use craft_plugin_host::kernels::{self, Lowered, StepImage};
 use craft_plugin_host::{
     AuxPlanes, Blend, Call, Camera, Channel, Cull, Draw, EffectRegistry, EffectSpec, Focus, Gradient as WireGradient, Host, LayerPlacement, Layout, Light,
     LightKind, MaskPath, Memo, Param, ParamKind, ParamValues, ParamsAt, Pixels, Place, PlanData, PlanImage, Rect, RenderCx, Scene, Value as Wire,
 };
+use effectcraft_engine::color::ColorSpace;
 use effectcraft_engine::effects::dynamic::{
     self, DynamicEffect, DynamicParam, GpuBlend, GpuBytes, GpuCull, GpuDraw, GpuPass, GpuPicture, GpuProgram, GpuSlot, Grid, Planning,
 };
@@ -16,7 +18,7 @@ use effectcraft_engine::project::ParamUi;
 use effectcraft_engine::raster::AuxChannels;
 use effectcraft_engine::raster::channels3d::{self, AuxLookup};
 
-use crate::manage::Loaded;
+use crate::manage::{Loaded, Plugins, effect_owner};
 
 const PROBE_SIDE: u32 = 256;
 const STAMP_LIFETIME: std::time::Duration = std::time::Duration::from_millis(500);
@@ -131,9 +133,13 @@ fn revision_stamp(loaded: Arc<Loaded>) -> dynamic::StampDyn {
 
 fn declare(param: &Param) -> DynamicParam {
     let (default, ui) = match &param.kind {
-        ParamKind::Slider { default, min, max, soft, log, percent } => {
+        ParamKind::Slider { default, min, max, soft, log, percent, integer } => {
             let [slider_min, slider_max] = soft.map(|[low, high]| [low.max(*min), high.min(*max)]).filter(|[low, high]| low < high).unwrap_or([*min, *max]);
-            let decimals = if slider_max - slider_min <= 10.0 { 2 } else { 1 };
+            let decimals = match slider_max - slider_min {
+                _ if *integer => 0,
+                ..=10.0 => 2,
+                _ => 1,
+            };
             let log = *log && slider_min > 0.0;
             let ui = if log || *percent {
                 ParamUi::Scaled { min: *min, max: *max, slider_min, slider_max, decimals, log, percent: *percent }
@@ -327,6 +333,37 @@ fn render_cx(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid) ->
         instance: ctx.env.instance,
         float: ctx.env.float_depth,
         linear: ctx.env.working_linear,
+        seed: ctx.seed,
+        pixel_aspect: ctx.env.comp.map_or_else(PixelAspect::default, |comp| pixel_aspect(comp.pixel_aspect)),
+        working_space: ctx.env.working_space.and_then(|space| working_space(space, ctx.env.working_linear)),
+        shutter: ctx.env.shutter.map(|(angle, phase, samples)| Shutter { angle, phase, samples }),
+        span: ctx.env.comp.map(|comp| comp.layer_in_out),
+        comp_duration: ctx.env.comp.map_or(0.0, |comp| comp.duration),
+        adjustment: ctx.adjustment,
+    }
+}
+
+pub(crate) fn pixel_aspect(aspect: f64) -> PixelAspect {
+    if aspect.is_finite() && aspect > 0.0 { PixelAspect(aspect) } else { PixelAspect::default() }
+}
+
+fn working_space(space: ColorSpace, linear: bool) -> Option<WorkingSpace> {
+    Some(match space {
+        ColorSpace::Srgb if linear => WorkingSpace::SrgbLinear,
+        ColorSpace::Srgb => WorkingSpace::Srgb,
+        ColorSpace::Rec709 => WorkingSpace::Rec709,
+        ColorSpace::Rec2020 => WorkingSpace::Rec2020,
+        ColorSpace::DisplayP3 => WorkingSpace::DisplayP3,
+        ColorSpace::AcesCg => WorkingSpace::Acescg,
+        ColorSpace::Aces2065 => WorkingSpace::Aces2065,
+        ColorSpace::Rec2100Pq | ColorSpace::Rec2100Hlg => return None,
+    })
+}
+
+impl Plugins {
+    pub fn instance_error(&self, effect_id: &str, instance: u64) -> Option<String> {
+        let kept = effect_owner(effect_id).ok().and_then(|(_, loaded, local)| loaded.plugin.render_error(&local, instance));
+        kept.or_else(|| self.render_error(effect_id))
     }
 }
 
@@ -382,14 +419,51 @@ impl Host for RenderHost<'_, '_> {
 
     fn masks(&mut self) -> Vec<MaskPath> {
         let grid = self.grid;
-        let convert = |mask: &MaskShape| MaskPath {
-            name: mask.name.clone(),
-            points: mask.points.iter().map(|p| to_px(grid, *p)).collect(),
-            closed: mask.closed,
-            inverted: mask.inverted,
-            ..MaskPath::default()
+        let outlines = self.ctx.env.host.map(|host| host.mask_outlines()).unwrap_or_default();
+        let placed = |points: &[[f64; 2]]| points.iter().map(|point| to_px(grid, *point)).collect::<Vec<_>>();
+        let scaled = |tangents: &[[f64; 2]]| tangents.iter().map(|tangent| [tangent[0] * grid.scale, tangent[1] * grid.scale]).collect::<Vec<_>>();
+        let convert = |(place, mask): (usize, &MaskShape)| {
+            let flat = MaskPath { name: mask.name.clone(), points: placed(&mask.points), closed: mask.closed, inverted: mask.inverted, ..MaskPath::default() };
+            let Some(outline) = outlines.get(place) else { return flat };
+            MaskPath {
+                vertices: placed(&outline.path.vertices),
+                ins: scaled(&outline.path.in_tangents),
+                outs: scaled(&outline.path.out_tangents),
+                mode: match outline.mode {
+                    effectcraft_engine::project::MaskMode::None => craft_plugin::MaskMode::None,
+                    effectcraft_engine::project::MaskMode::Add => craft_plugin::MaskMode::Add,
+                    effectcraft_engine::project::MaskMode::Subtract => craft_plugin::MaskMode::Subtract,
+                    effectcraft_engine::project::MaskMode::Intersect => craft_plugin::MaskMode::Intersect,
+                    effectcraft_engine::project::MaskMode::Lighten => craft_plugin::MaskMode::Lighten,
+                    effectcraft_engine::project::MaskMode::Darken => craft_plugin::MaskMode::Darken,
+                    effectcraft_engine::project::MaskMode::Difference => craft_plugin::MaskMode::Difference,
+                },
+                feather: outline.feather.map(|side| side * grid.scale),
+                expansion: outline.expansion * grid.scale,
+                opacity: outline.opacity,
+                ..flat
+            }
         };
-        self.ctx.env.masks.iter().map(convert).collect()
+        self.ctx.env.masks.iter().enumerate().map(convert).collect()
+    }
+
+    fn mask_coverage(&mut self, mask: Option<u32>, rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<craft_plugin_host::Coverage>, String> {
+        let Some(host) = self.ctx.env.host else { return Ok(None) };
+        let Grid { width: frame_width, height: frame_height, offset, scale } = self.grid;
+        let [width, height] = size.unwrap_or([frame_width, frame_height]);
+        if width > frame_width || height > frame_height {
+            return Err(format!("mask coverage is given up to the frame's {frame_width}x{frame_height}, not at {width}x{height}"));
+        }
+        let fit = f64::from(width) / f64::from(frame_width.max(1));
+        if (f64::from(frame_height) * fit - f64::from(height)).abs() > 1.0 {
+            return Err(format!("mask coverage keeps the frame's proportions; {width}x{height} does not fit {frame_width}x{frame_height}"));
+        }
+        let [first, count] = rows.unwrap_or([0, height]);
+        let rows = first.min(height)..first.saturating_add(count).min(height);
+        let size = [width, rows.len() as u32];
+        let offset = [offset[0] * fit, offset[1] * fit - f64::from(rows.start)];
+        let values = host.mask_coverage(mask.map(|place| place as usize), size, scale * fit, offset);
+        Ok(values.map(|values| craft_plugin_host::Coverage { width, height: size[1], values }))
     }
 
     fn aux(&mut self, channels: &[Channel], rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<AuxPlanes>, String> {
@@ -427,7 +501,11 @@ impl Host for RenderHost<'_, '_> {
     fn params_at(&mut self, layer_time: f64) -> Option<ParamsAt> {
         let host = self.ctx.env.host?;
         let params = host.params_at(layer_time)?;
-        Some(ParamsAt { params: wire_params(self.spec, &params, self.ctx.layer_size, self.grid), history: host.param_history() })
+        Some(ParamsAt {
+            params: wire_params(self.spec, &params, self.ctx.layer_size, self.grid),
+            history: host.param_history(),
+            comp_time: host.comp_time_of(layer_time),
+        })
     }
 
     fn scene(&mut self) -> Option<Scene> {
@@ -719,5 +797,74 @@ mod tests {
         assert!(passes_through(&spec, &ctx_with(&with(&[("amount", Value::Scalar(0.4)), ("enabled", Value::Bool(false))]))));
         assert!(!passes_through(&spec, &ctx_with(&with(&[("amount", Value::Scalar(0.4))]))));
         assert!(!passes_through(&spec, &ctx_with(&with(&[]))));
+    }
+
+    #[test]
+    fn an_integer_slider_is_declared_with_no_decimals() {
+        let slider = Param::slider("copies", "Copies", 3.0, 0.0..=8.0);
+        let decimals = |param: &Param| match declare(param).ui {
+            ParamUi::Slider { decimals, .. } => Some(decimals),
+            _ => None,
+        };
+        assert_eq!((decimals(&slider), decimals(&slider.clone().integer())), (Some(2), Some(0)));
+    }
+
+    struct Masked(Vec<effectcraft_engine::effects::MaskOutline>);
+
+    impl effectcraft_engine::effects::EffectHost for Masked {
+        fn layer(&self, _id: u64, _masks_and_effects: bool) -> Option<LayerPixels> {
+            None
+        }
+
+        fn audio(&self, _id: u64, _start: f64, _frames: usize, _rate: u32) -> Option<Vec<f32>> {
+            None
+        }
+
+        fn mask_outlines(&self) -> Vec<effectcraft_engine::effects::MaskOutline> {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn a_curved_masks_tangents_and_how_it_cuts_reach_the_plugin_on_the_frame_grid() {
+        let corners = vec![[10.0, 10.0], [30.0, 10.0], [20.0, 30.0]];
+        let path = effectcraft_engine::keyframe::ShapePath {
+            vertices: corners.clone(),
+            in_tangents: vec![[-4.0, 0.0], [0.0, -4.0], [4.0, 0.0]],
+            out_tangents: vec![[4.0, 0.0], [0.0, 4.0], [-4.0, 0.0]],
+            closed: true,
+            feather: Vec::new(),
+        };
+        let outline = effectcraft_engine::effects::MaskOutline {
+            name: "Curve".into(),
+            path,
+            mode: effectcraft_engine::project::MaskMode::Subtract,
+            inverted: true,
+            feather: [6.0, 2.0],
+            expansion: -3.0,
+            opacity: 0.5,
+        };
+        let shapes = [MaskShape { name: "Curve".into(), points: corners, closed: true, inverted: true }];
+        let host = Masked(vec![outline]);
+        let params = Params { values: Default::default() };
+        let spec = EffectSpec::new("fx", "Fx", "Test");
+        let grid = Grid { width: 32, height: 18, offset: [1.0, 2.0], scale: 0.5 };
+        let read = |host: Option<&dyn effectcraft_engine::effects::EffectHost>| {
+            let env = effectcraft_engine::effects::EffectEnv { masks: &shapes, host, ..Default::default() };
+            let ctx = EffectCtx { env, ..ctx_with(&params) };
+            RenderHost { ctx: &ctx, grid, spec: &spec, aux: &SourceAux::new() }.masks()
+        };
+
+        let on_grid = vec![[6.0, 7.0], [16.0, 7.0], [11.0, 17.0]];
+        let masks = read(Some(&host));
+        let [mask] = masks.as_slice() else { panic!("one mask, got {masks:?}") };
+        assert_eq!((mask.name.as_str(), &mask.points, &mask.vertices), ("Curve", &on_grid, &on_grid));
+        assert_eq!(mask.ins, [[-2.0, 0.0], [0.0, -2.0], [2.0, 0.0]], "a tangent keeps its direction and takes the grid's scale, not its offset");
+        assert_eq!(mask.outs, [[2.0, 0.0], [0.0, 2.0], [-2.0, 0.0]]);
+        assert_eq!((mask.mode, mask.inverted, mask.closed), (craft_plugin::MaskMode::Subtract, true, true));
+        assert_eq!((mask.feather, mask.expansion, mask.opacity), ([3.0, 1.0], -1.5, 0.5));
+
+        let flat = read(None);
+        assert_eq!((&flat[0].points, flat[0].vertices.len(), flat[0].inverted), (&on_grid, 0, true), "without the renderer the polyline is all there is");
     }
 }

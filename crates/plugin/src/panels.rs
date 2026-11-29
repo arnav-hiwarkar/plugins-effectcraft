@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use craft_plugin_host::forward::{AppQueue, Lanes, Queued, Waker, merges};
-use craft_plugin_host::ui::{AppEvent, ControlsReply, PanelReply, UiEvent, UiInput, Widget};
+use craft_plugin_host::ui::{AppEvent, ControlsReply, PanelReply, Topic, UiEvent, UiInput, Widget};
 use craft_plugin_host::viewer::Overlay;
 use craft_plugin_host::{Access, AudioRequest, Call, Form, FrameRequest, Host, PickFile, Pixels, Place, Retained, Samples};
 use effectcraft_engine::project::{ItemId, Project};
@@ -479,6 +479,14 @@ pub struct Shown<'a> {
     pub plugin: &'a str,
     pub widgets: &'a [Widget],
     pub error: Option<&'a str>,
+    retained: &'a Retained,
+}
+
+impl Shown<'_> {
+    /// Whether the plugin has yet to answer an event of the widget `id`: one that waits, or rides the call in flight.
+    pub fn unanswered(&self, id: u64) -> bool {
+        self.retained.unanswered(id)
+    }
 }
 
 pub struct Panels {
@@ -665,7 +673,7 @@ impl Panels {
         self.schedule(key);
         let slot = self.slots.get_mut(key).ok_or("the panel closed")?;
         slot.forget_ended_gestures();
-        Ok(Shown { plugin: &slot.loaded.bundle.manifest.id, widgets: slot.retained.widgets(), error: slot.retained.error() })
+        Ok(Shown { plugin: &slot.loaded.bundle.manifest.id, widgets: slot.retained.widgets(), error: slot.retained.error(), retained: &slot.retained })
     }
 
     pub fn close(&mut self, session: &Session, surface: Surface) {
@@ -746,6 +754,12 @@ impl Panels {
             match (stale, reply) {
                 (None, Ok(Reply::Panel(reply, edited))) => {
                     slot.retained.finish(Ok(reply), self.now);
+                    for topic in slot.retained.take_new_topics() {
+                        let now = self.seen.as_ref().map_or_else(|| Seen::of(session).event(topic), |seen| seen.event(topic));
+                        if let Some(event) = now {
+                            slot.retained.notify(&event);
+                        }
+                    }
                     if let (false, Some(value), Some(edit)) = (slot.hidden, edited, &edit)
                         && let Err(error) = edit.set(session, value)
                     {
@@ -830,6 +844,16 @@ impl Seen {
             time: comp.map(|comp| session.time_of(comp).seconds()),
             selection,
             project: session.project.clone(),
+        }
+    }
+
+    fn event(&self, topic: Topic) -> Option<AppEvent> {
+        match topic {
+            Topic::Selection => Some(self.selection.clone()),
+            Topic::Time => self.comp.zip(self.time).map(|(comp, time)| AppEvent::Time { comp: comp.0, time }),
+            Topic::Comp => Some(AppEvent::Comp { comp: self.comp.map(|comp| comp.0) }),
+            Topic::Project => Some(AppEvent::Project { path: self.path.clone() }),
+            Topic::Edit | Topic::Unknown => None,
         }
     }
 

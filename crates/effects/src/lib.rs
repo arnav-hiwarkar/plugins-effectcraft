@@ -564,6 +564,19 @@ pub struct MaskShape {
     pub inverted: bool,
 }
 
+/// A layer mask as the renderer cuts with it: its path with tangents, in the coordinates of the
+/// effect's layer, and how it combines. `feather` and `expansion` are in layer pixels, `opacity` is 0 to 1.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MaskOutline {
+    pub name: String,
+    pub path: effectcraft_keyframe::ShapePath,
+    pub mode: effectcraft_project::MaskMode,
+    pub inverted: bool,
+    pub feather: [f64; 2],
+    pub expansion: f64,
+    pub opacity: f64,
+}
+
 /// Pixels of another layer referenced by a layer parameter: its buffer (layer space, see
 /// [`Buf`]) and its source size in layer pixels.
 #[derive(Clone, Debug, Default)]
@@ -615,6 +628,17 @@ pub trait EffectHost: Sync {
     fn layer_masks(&self, id: u64) -> Option<LayerPixels> {
         self.layer(id, false)
     }
+    /// The masks of the effect's layer, one for each of [`EffectEnv::masks`] in the same order, with their
+    /// curves and how each cuts.
+    fn mask_outlines(&self) -> Vec<MaskOutline> {
+        Vec::new()
+    }
+    /// The coverage the masks of the effect's layer cut it with, or with `only` the coverage of that one
+    /// mask, as rows of a `size` grid on which the layer point `p` lies at `p * scale + offset`. `None` when
+    /// no mask cuts the layer.
+    fn mask_coverage(&self, _only: Option<usize>, _size: [u32; 2], _scale: f64, _offset: [f64; 2]) -> Option<Vec<f32>> {
+        None
+    }
     /// The effect's own layer at another **layer time** `layer_time` (seconds): its source with
     /// masks applied, followed by the first `effects` effects of its stack (0 = none; the host
     /// never goes past the effect being rendered). `None` when unavailable (no host, recursion
@@ -653,6 +677,9 @@ pub trait EffectHost: Sync {
     fn param_history(&self) -> Option<u64> {
         None
     }
+    fn comp_time_of(&self, _layer_time: f64) -> Option<f64> {
+        None
+    }
     fn shown(&self) -> Option<Shown> {
         None
     }
@@ -673,6 +700,13 @@ pub trait EffectHost: Sync {
     fn particles(&self) -> Option<&dyn psim::ParticleSim> {
         None
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CompFrame {
+    pub pixel_aspect: f64,
+    pub duration: f64,
+    pub layer_in_out: [f64; 2],
 }
 
 /// Extra context the renderer may supply (all optional; `Default` is "nothing known").
@@ -703,6 +737,7 @@ pub struct EffectEnv<'a> {
     /// source has no duration (stills, solids, text, shapes) or the renderer does not know it.
     /// Retimers clamp their source requests to it.
     pub layer_span: Option<(f64, f64)>,
+    pub comp: Option<CompFrame>,
     pub instance: u64,
     pub quantize_output: Option<f32>,
     pub input_quantized: bool,
