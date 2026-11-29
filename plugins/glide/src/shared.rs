@@ -1,15 +1,38 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use craft_plugin::KeyTarget;
 
 use crate::curve::Curve;
 
-static PANEL_CURVE: Mutex<Curve> = Mutex::new(Curve::DEFAULT);
-
-pub fn publish(curve: Curve) {
-    if let Ok(mut shared) = PANEL_CURVE.lock() {
-        *shared = curve;
-    }
+#[derive(Default)]
+struct State {
+    curve: Curve,
+    selected: Vec<KeyTarget>,
 }
 
-pub fn current() -> Result<Curve, String> {
-    PANEL_CURVE.lock().map(|curve| *curve).map_err(|_| "The Glide curve is unavailable; reopen the Glide panel.".to_string())
+#[derive(Clone, Default)]
+pub struct Shared(Arc<Mutex<State>>);
+
+impl Shared {
+    fn state(&self) -> Result<MutexGuard<'_, State>, String> {
+        self.0.lock().map_err(|_| "The Glide state is unavailable; reload the plugin.".to_string())
+    }
+
+    pub fn publish(&self, curve: Curve) -> Result<(), String> {
+        self.state()?.curve = curve;
+        Ok(())
+    }
+
+    pub fn curve(&self) -> Result<Curve, String> {
+        Ok(self.state()?.curve)
+    }
+
+    pub fn select(&self, keys: &[KeyTarget]) -> Result<(), String> {
+        self.state()?.selected = keys.to_vec();
+        Ok(())
+    }
+
+    pub fn selected(&self) -> Result<Vec<KeyTarget>, String> {
+        Ok(self.state()?.selected.clone())
+    }
 }
