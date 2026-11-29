@@ -13,6 +13,8 @@ use craft_plugin_host::lifecycle::{AppAdapter, AppId, Changed, Lifecycle, Option
 use craft_plugin_host::ui::PanelPlace;
 use craft_plugin_host::{App, Bundle, Offer, RasterRegistry, TaskState};
 use effectcraft_engine::effects::dynamic::Registered;
+use effectcraft_engine::plugin_hooks::{PluginHook, PluginSide, PluginVeto};
+use effectcraft_engine::project::PluginUse;
 use effectcraft_engine::{EngineError, PluginContext, PluginItem, Session};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -126,6 +128,14 @@ pub struct Plugins {
 }
 
 impl Plugins {
+    pub(crate) fn access(&self) -> Result<&AccessTable, String> {
+        self.lifecycle.app().access()
+    }
+
+    pub(crate) fn running(&self) -> Vec<Arc<Loaded>> {
+        self.lifecycle.running()
+    }
+
     /// The table a form or other answer the window gives later is ticketed in.
     pub fn tickets(&self) -> &craft_plugin_host::Tickets {
         self.lifecycle.tickets()
@@ -269,10 +279,10 @@ impl Plugins {
     }
 }
 
-static PLUGINS: OnceLock<Plugins> = OnceLock::new();
+static PLUGINS: OnceLock<Arc<Plugins>> = OnceLock::new();
 
 pub fn plugins() -> Option<&'static Plugins> {
-    PLUGINS.get()
+    PLUGINS.get().map(|plugins| &**plugins)
 }
 
 const PLUGINS_DIR: &str = "Plugins";
@@ -326,10 +336,9 @@ fn install_store(session: &mut Session, store: Store, safe_mode: bool) -> &'stat
                 log::warn!("{DEVELOPMENT_PATH}: {}: {error}", dir.display());
             }
         }
-        plugins
+        Arc::new(plugins)
     });
-    session.plugin_commands = Some(command);
-    session.plugin_hooks = Some(crate::hooks::ask);
+    session.plugins = Some(plugins.clone());
     session.user_presets = Some(crate::presets::SuitePresets::open(&plugins.lifecycle.store_root()));
     session.set_plugin_items(plugins.items());
     plugins
@@ -361,7 +370,7 @@ pub(crate) fn effect_owner(effect_id: &str) -> Result<(String, Arc<Loaded>, Stri
 }
 
 pub(crate) fn access() -> Result<&'static AccessTable, String> {
-    plugins().ok_or("plugins are not available")?.lifecycle.app().access()
+    plugins().ok_or("plugins are not available")?.access()
 }
 
 pub(crate) fn queue() -> Result<Arc<AppQueue<Session>>, String> {
@@ -478,21 +487,33 @@ fn session_command(session: &mut Session, plugins: &Plugins, id: &str, params: &
     }
 }
 
-fn command(session: &mut Session, id: &str, params: &Value) -> effectcraft_engine::Result<Value> {
-    let plugins = plugins().ok_or_else(|| EngineError::Other("plugins are not available".into()))?;
-    let effects_before = effectcraft_engine::effects::dynamic::snapshot();
-    let result = match plugins.lifecycle.store_command(id, params) {
-        Some(answer) => answer.map(|(value, _)| value),
-        None => session_command(session, plugins, id, params),
-    };
-    if id == "plugin.report"
-        && let Ok(Value::Object(report)) = &result
-        && let Some(url) = report.get("url").and_then(Value::as_str)
-    {
-        session.events.push(effectcraft_engine::Event::OpenUrl(url.to_string()));
+impl PluginSide for Plugins {
+    fn command(&self, session: &mut Session, id: &str, params: &Value) -> effectcraft_engine::Result<Value> {
+        let effects_before = effectcraft_engine::effects::dynamic::snapshot();
+        let result = match self.lifecycle.store_command(id, params) {
+            Some(answer) => answer.map(|(value, _)| value),
+            None => session_command(session, self, id, params),
+        };
+        if id == "plugin.report"
+            && let Ok(Value::Object(report)) = &result
+            && let Some(url) = report.get("url").and_then(Value::as_str)
+        {
+            session.events.push(effectcraft_engine::Event::OpenUrl(url.to_string()));
+        }
+        self.refresh_session(session, &effects_before);
+        result.map_err(EngineError::Other)
     }
-    plugins.refresh_session(session, &effects_before);
-    result.map_err(EngineError::Other)
+
+    fn hook(&self, session: &Session, hook: PluginHook, path: &str, files: &[String]) -> Vec<PluginVeto> {
+        crate::hooks::ask(self, session, hook, path, files)
+    }
+
+    fn installed(&self, id: &str) -> Option<PluginUse> {
+        let loaded = self.lifecycle.get(id)?;
+        let manifest = &loaded.bundle.manifest;
+        let digest = loaded.bundle.folder_digest().or_else(|| loaded.bundle.digest().ok());
+        Some(PluginUse { id: manifest.id.clone(), version: manifest.version.clone(), digest, name: Some(manifest.name.clone()) })
+    }
 }
 
 #[cfg(test)]

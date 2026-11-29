@@ -29,8 +29,8 @@ pub(super) fn refuse_scripts(s: &Session, id: &str) -> Result<()> {
 
 fn forward(s: &mut Session, id: &str, params: &Value) -> Result<Value> {
     refuse_scripts(s, id)?;
-    let run = s.plugin_commands.ok_or_else(|| EngineError::Other("plug-ins are not available in this session".into()))?;
-    run(s, id, params)
+    let plugins = s.plugins.clone().ok_or_else(|| EngineError::Other("plug-ins are not available in this session".into()))?;
+    plugins.command(s, id, params)
 }
 
 macro_rules! plugin {

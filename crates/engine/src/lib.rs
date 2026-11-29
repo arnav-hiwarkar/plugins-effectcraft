@@ -216,10 +216,9 @@ pub struct Session {
     /// The JavaScript scripting engine (set by the host that links `effectcraft-script`):
     /// `script.run`, File ▸ Scripts ▸ Run Script File… (`.jsx`/`.js`) and the Script Console.
     pub script: Option<ScriptRunner>,
-    pub plugin_commands: Option<PluginCommands>,
+    /// The app's plugins: their commands, their hooks and what is installed (set by the host that loads plugins).
+    pub plugins: Option<Arc<dyn plugin_hooks::PluginSide>>,
     pub plugin_items: Vec<PluginItem>,
-    /// Asks plugins before a save or an export (set by the host that loads plugins).
-    pub plugin_hooks: Option<plugin_hooks::PluginHooks>,
     /// The user's plugin effect presets (set by the host that loads plugins).
     pub user_presets: Option<Arc<dyn plugin_presets::UserPresets>>,
     /// ScriptUI windows and panels opened by scripts (see [`scriptui`]).
@@ -314,8 +313,6 @@ pub struct ScriptRequest<'a> {
 /// column, file} | null}`.
 pub type ScriptRunner = fn(&mut Session, &ScriptRequest) -> Value;
 
-pub type PluginCommands = fn(&mut Session, &str, &Value) -> Result<Value>;
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PluginItem {
     pub plugin: String,
@@ -398,9 +395,8 @@ impl Default for Session {
             snapshot: None,
             script: None,
             script_ui: scriptui::ScriptUi::default(),
-            plugin_commands: None,
+            plugins: None,
             plugin_items: vec![],
-            plugin_hooks: None,
             user_presets: None,
             sys_memory: None,
             memory_low: false,

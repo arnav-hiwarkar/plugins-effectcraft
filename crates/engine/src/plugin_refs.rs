@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use craft_plugin::{PluginRef, Saved};
+use craft_plugin_adapter::{Missing, SavedRefs};
 use effectcraft_effects::dynamic;
 use effectcraft_project::{GroupKind, ItemId, Node, ParamUi, PluginFile, PluginUse, Project, PropGroup, Property};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+use crate::plugin_hooks::PluginSide;
 
 fn effect_ids(p: &Project) -> BTreeSet<&str> {
     let groups = p.comps().flat_map(|(_, c)| c.layers.iter()).filter_map(|l| l.effects()).flat_map(|fx| &fx.children);
@@ -19,89 +22,78 @@ fn effect_ids(p: &Project) -> BTreeSet<&str> {
         .collect()
 }
 
-fn recorded_owner<'a>(p: &'a Project, effect: &str) -> Option<&'a PluginUse> {
-    let owns = |u: &&PluginUse| effect.strip_prefix(u.id.as_str()).is_some_and(|rest| rest.starts_with('.'));
-    p.plugins.iter().filter(owns).max_by_key(|u| u.id.len())
+fn kit(used: &PluginUse) -> craft_plugin_adapter::PluginUse {
+    craft_plugin_adapter::PluginUse { id: used.id.clone(), version: used.version.clone(), digest: used.digest.clone(), name: used.name.clone() }
 }
 
-pub(crate) fn record(p: &Project) -> Vec<PluginUse> {
-    let mut uses = BTreeMap::new();
-    for effect in effect_ids(p) {
-        let used = match dynamic::get(effect) {
-            Some(r) => PluginUse { id: r.effect.owner.clone(), version: r.effect.version.clone(), digest: None, name: Some(r.effect.owner_name.clone()) },
-            None => match recorded_owner(p, effect) {
-                Some(kept) => kept.clone(),
-                None => continue,
-            },
-        };
-        uses.entry(used.id.clone()).or_insert(used);
-    }
-    uses.into_values().collect()
+fn ours(used: craft_plugin_adapter::PluginUse) -> PluginUse {
+    PluginUse { id: used.id, version: used.version, digest: used.digest, name: used.name }
 }
 
-pub(crate) fn on_open(p: &Project) -> Vec<Value> {
-    let mut found = Vec::new();
-    for used in &p.plugins {
-        let installed = dynamic::plugin_version(&used.id);
-        if installed.as_deref() == Some(used.version.as_str()) {
-            continue;
-        }
-        let status = if installed.is_some() { "differentVersion" } else { "missing" };
-        found.push(json!({"id": used.id, "version": used.version, "installed": installed, "status": status}));
+fn saved(p: &Project) -> SavedRefs {
+    SavedRefs { plugins: p.plugins.iter().map(kit).collect(), refs: p.plugin_refs.clone() }
+}
+
+/// Plugin `id` as it runs now: what the app's plugins say, else what its registered effects say.
+fn installed(plugins: Option<&dyn PluginSide>, id: &str) -> Option<craft_plugin_adapter::PluginUse> {
+    let registered =
+        || Some(craft_plugin_adapter::PluginUse { id: id.to_string(), version: dynamic::plugin_version(id)?, digest: None, name: dynamic::plugin_name(id) });
+    plugins.and_then(|plugins| plugins.installed(id)).as_ref().map(kit).or_else(registered)
+}
+
+/// What a save writes as [`Project::plugins`] and [`Project::plugin_refs`]: the plug-ins in use as they run now,
+/// or as they were saved while they are missing, one reference per plugin effect in use, and every saved
+/// reference this version could not read, unchanged.
+pub(crate) fn record(p: &Project, plugins: Option<&dyn PluginSide>) -> (Vec<PluginUse>, Vec<String>) {
+    let in_use = effect_ids(p).into_iter().filter_map(|effect| effect_ref(p, effect));
+    let recorded = saved(p).record(in_use, |id| installed(plugins, id));
+    (recorded.plugins.into_iter().map(ours).collect(), recorded.refs)
+}
+
+fn status(missing: &Missing) -> &'static str {
+    match &missing.installed {
+        None => "missing",
+        Some(installed) if installed.version != missing.saved.version => "differentVersion",
+        Some(_) => "differentBuild",
     }
-    found
+}
+
+pub(crate) fn on_open(p: &Project, plugins: Option<&dyn PluginSide>) -> Vec<Value> {
+    let found = saved(p).missing(|id| installed(plugins, id));
+    let told = |missing: &Missing| {
+        let installed = missing.installed.as_ref().map(|installed| installed.version.as_str());
+        json!({"id": missing.saved.id, "version": missing.saved.version, "installed": installed, "status": status(missing)})
+    };
+    found.iter().map(told).collect()
 }
 
 pub(crate) fn open_notice(found: &[Value]) -> Option<String> {
-    let line = |f: &Value| match f["installed"].as_str() {
-        Some(installed) => {
-            format!("{} (saved with {}, installed {installed})", f["id"].as_str().unwrap_or_default(), f["version"].as_str().unwrap_or_default())
-        }
-        None => format!("{} {} (not installed)", f["id"].as_str().unwrap_or_default(), f["version"].as_str().unwrap_or_default()),
+    let text = |f: &Value, key: &str| f[key].as_str().unwrap_or_default().to_string();
+    let line = |f: &Value| match (f["status"].as_str(), f["installed"].as_str()) {
+        (Some("differentBuild"), _) => format!("{} {} (saved with another build of this version)", text(f, "id"), text(f, "version")),
+        (_, Some(installed)) => format!("{} (saved with {}, installed {installed})", text(f, "id"), text(f, "version")),
+        (_, None) => format!("{} {} (not installed)", text(f, "id"), text(f, "version")),
     };
     (!found.is_empty())
         .then(|| format!("This project uses plug-ins that are missing or a different version: {}.", found.iter().map(line).collect::<Vec<_>>().join(", ")))
 }
 
-/// The plugin effect that effect id `effect` (`"{plugin}.{item}"`) names: the registered one, else
-/// the reference the project saved for it, else the id split at the longest plugin id that is
-/// registered or recorded in the project. `None` for a built-in effect or an id no plugin claims.
+/// The plugin effect that effect id `effect` (`"{plugin}.{item}"`) names: the reference the project saved for
+/// it, else the id split at the longest plugin id that is registered or recorded in the project. `None` for a
+/// built-in effect or an id no plugin claims.
 pub fn effect_ref(p: &Project, effect: &str) -> Option<PluginRef> {
-    if let Some(registered) = dynamic::get(effect) {
-        let owner = &registered.effect.owner;
-        let item = effect.strip_prefix(owner.as_str())?.strip_prefix('.')?;
-        return Some(PluginRef::new(owner, item, &registered.effect.version));
-    }
-    if effectcraft_effects::find(effect).is_some() {
+    let registered = dynamic::get(effect);
+    if registered.is_none() && effectcraft_effects::find(effect).is_some() {
         return None;
     }
-    let saved = p.plugin_refs.iter().find_map(|text| match PluginRef::parse_saved(text, []) {
-        Saved::Ref(found) if names(&found, effect) => Some(found),
-        _ => None,
-    });
-    saved.or_else(|| {
-        let mut installed = dynamic::owners();
-        installed.extend(p.plugins.iter().map(|used| used.id.clone()));
-        match PluginRef::parse_saved(effect, installed.iter().map(String::as_str)) {
-            Saved::Ref(found) => {
-                let version = p.plugins.iter().find(|used| used.id == found.plugin).map(|used| used.version.as_str()).unwrap_or_default();
-                Some(PluginRef::new(&found.plugin, &found.item, version))
-            }
-            Saved::Raw(_) => None,
-        }
-    })
-}
-
-fn names(found: &PluginRef, effect: &str) -> bool {
-    effect.strip_prefix(found.plugin.as_str()).and_then(|rest| rest.strip_prefix('.')) == Some(found.item.as_str())
-}
-
-/// What a save writes as [`Project::plugin_refs`]: one reference per plugin effect in use, plus
-/// every saved string this version could not read, unchanged.
-pub(crate) fn record_refs(p: &Project) -> Vec<String> {
-    let mut refs: BTreeSet<String> = effect_ids(p).into_iter().filter_map(|effect| effect_ref(p, effect)).map(|found| found.to_saved()).collect();
-    refs.extend(p.plugin_refs.iter().filter(|text| matches!(PluginRef::parse_saved(text, []), Saved::Raw(_))).cloned());
-    refs.into_iter().collect()
+    let owners = dynamic::owners();
+    match saved(p).item(effect, owners.iter().map(String::as_str)) {
+        Saved::Ref(found) => Some(match registered {
+            Some(registered) => PluginRef { version: registered.effect.version.clone(), ..found },
+            None => found,
+        }),
+        Saved::Raw(_) => None,
+    }
 }
 
 pub fn missing_owner(p: &Project, effect: &str) -> Option<String> {
@@ -113,7 +105,7 @@ pub fn missing_owner(p: &Project, effect: &str) -> Option<String> {
 
 /// The display name of plug-in `id`: the running plug-in's, else the one the project saved, else the id.
 pub fn plugin_name(p: &Project, id: &str) -> String {
-    dynamic::plugin_name(id).or_else(|| p.plugins.iter().find(|used| used.id == id).and_then(|used| used.name.clone())).unwrap_or_else(|| id.to_string())
+    dynamic::plugin_name(id).unwrap_or_else(|| saved(p).name(id).to_string())
 }
 
 fn missing_effects(p: &Project) -> BTreeMap<&str, Option<String>> {

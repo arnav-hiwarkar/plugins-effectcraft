@@ -10,8 +10,6 @@ use effectcraft_engine::Session;
 use effectcraft_engine::plugin_hooks::{PluginHook, PluginVeto};
 use serde_json::Value;
 
-use crate::manage::running_plugins;
-
 /// What a hook sees of the session about to write: it reads the project, renders frames and
 /// runs commands that only read; it changes nothing.
 pub(crate) struct ReadHost<'a> {
@@ -138,7 +136,7 @@ impl CoreCallHost for ReadHost<'_> {
     }
 }
 
-pub(crate) fn ask(session: &Session, hook: PluginHook, path: &str, files: &[String]) -> Vec<PluginVeto> {
+pub(crate) fn ask(plugins: &crate::manage::Plugins, session: &Session, hook: PluginHook, path: &str, files: &[String]) -> Vec<PluginVeto> {
     let kind = match hook {
         PluginHook::BeforeSave => HookKind::BeforeSave,
         PluginHook::BeforeExport => HookKind::BeforeExport,
@@ -146,14 +144,15 @@ pub(crate) fn ask(session: &Session, hook: PluginHook, path: &str, files: &[Stri
         PluginHook::BeforeClose => HookKind::BeforeClose,
         PluginHook::AfterRender => HookKind::AfterRender,
     };
-    let access = match crate::manage::access() {
+    let access = match plugins.access() {
         Ok(access) => access,
         Err(error) => {
             log::warn!("no plug-in was asked about {path}: {error}");
             return Vec::new();
         }
     };
-    running_plugins()
+    plugins
+        .running()
         .iter()
         .filter_map(|loaded| match loaded.plugin.hook_files(&mut ReadHost::new(session, access), kind, path, files) {
             Ok(HookReply::Continue) => None,

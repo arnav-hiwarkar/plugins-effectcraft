@@ -388,14 +388,14 @@ fn an_export_veto_refuses_every_writer() {
         f.comp("Main");
         f.s.execute("layer.newSolid", json!({"name": "Red", "color": "#ff0000"})).unwrap();
         setup(&mut f);
-        f.s.plugin_hooks = Some(refuse_exports);
+        f.s.plugins = crate::plugin_hooks::Asks::side(refuse_exports);
         let path = if ext.is_empty() { f.text("collected") } else { f.text(&format!("out.{ext}")) };
         let dir = f.dir.clone();
         vetoed(&mut f.s, command, params(&path), &dir);
         assert!(f.exported().is_empty(), "{command}: nothing was rendered");
     }
     let (mut s, lid, uid) = super::blender::fixture(false);
-    s.plugin_hooks = Some(refuse_exports);
+    s.plugins = crate::plugin_hooks::Asks::side(refuse_exports);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shot.py").to_string_lossy().into_owned();
     vetoed(&mut s, "camera.exportBlender", json!({"layer": lid.0, "effect": uid, "path": path}), dir.path());
@@ -409,7 +409,7 @@ fn save_a_copy_asks_the_save_hook() {
         if hook == crate::plugin_hooks::PluginHook::BeforeSave { vec![veto] } else { refuse_exports(s, hook, path, files) }
     }
     let mut f = Fixture::new("veto-save-copy");
-    f.s.plugin_hooks = Some(note_saves);
+    f.s.plugins = crate::plugin_hooks::Asks::side(note_saves);
     f.s.drain_events();
     f.s.execute("file.saveCopy", json!({"path": f.text("Copy.ecproj")})).unwrap();
     assert!(f.path("Copy.ecproj").is_file());
