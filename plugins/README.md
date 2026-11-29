@@ -8,6 +8,7 @@ from craft-libs at the `rev` the workspace `Cargo.toml` pins. They are the refer
 | [Lumen Glow](lumen-glow) | Effect | A wide, energy-conserving glow from a pyramid of blurs, with threshold, falloff, aspect, tint, chromatic aberration and views |
 | [Ember](ember) | Effect | A deterministic 3D particle system: point, box, sphere or mask emitters, gravity, wind, drag, curl-noise turbulence and spin, colour, size and opacity over life, discs, streaks and sparks, motion blur and the comp camera |
 | [Plasma Beam](plasma-beam) | Effect | A white-hot core with layered coloured glow between two points or along the layer's masks, with presets, taper, trim, flicker and distortion |
+| [Stroke](stroke) | Effect | A capped, tapered line along the layer's Bézier masks, trimmed by arc length, with a glow of the stroke alone |
 | [Halo Flares](halo) | Effect | A lens flare from a light point: core glow, star rays, anamorphic streak, chromatic ring, iris ghosts along the line through the centre, lens-dirt bloom and a hoop, with six looks, edge trigger, shimmer, occlusion by another layer and Add or Screen compositing |
 | [Forge 3D](forge-3d) | Effect | Lit, depth-correct 3D models over a layer, drawn by GPU draw passes: a cube, sphere, torus, extruded star or the bundled OBJ model, a grid or ring replicator with a colour ramp, a material, and the comp's camera and lights |
 | [Curves](curves) | Effect and panel | Tone curves for RGB, red, green, blue and alpha drawn as a graph in Effect Controls, and a Curve Presets panel of thumbnails |
@@ -55,6 +56,14 @@ Start and End Size for the taper and Start and End Offset to trim the beam. **Gl
 scales Glow Intensity, Spread and Bias. **Flicker** and **Distortion** (Amount, Scale, Speed, Core and Glow Amount) animate the beam.
 **Render** composites with Add, Screen, On Transparent or On Black and boosts alpha. Each group is one `params!` struct in `src/spec.rs`
 because the ids repeat across groups.
+
+## Stroke
+
+Pick a **Mask** (None strokes every mask of the layer). **Width** and **Colour** set the line; **Start** and **End** trim it by
+arc length, **Offset** slides the trimmed part along the path (round a closed mask) and **Taper** narrows it toward the end. **Glow**
+and **Glow Radius** add a soft halo blurred from the stroke alone. The Bézier tangents are followed, not the flattened outline;
+widths and the glow scale with the preview, and coverage is sampled on a grid that halves with the scale so a half-scale preview
+matches the full frame shrunk.
 
 ## Ember
 
