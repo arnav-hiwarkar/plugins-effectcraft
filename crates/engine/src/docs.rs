@@ -1,6 +1,6 @@
 //! The open project as the plugin kit's document protocol sees it: a tree of nodes (project, folders, footage,
-//! comps, layers, effects, masks, markers, expressions) whose numbers are the project's own ids, read from the
-//! project and edited through the engine's commands as one batch.
+//! comps, layers, effects, masks, markers, expressions, shape groups, paths, fills and strokes) whose numbers
+//! are the project's own ids, read from the project and edited through the engine's commands as one batch.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -108,6 +108,7 @@ pub(crate) enum Found<'a> {
     Mask(&'a Layer, &'a PropGroup),
     Expression(&'a Layer, &'a Property),
     Marker(Option<(ItemId, &'a Layer)>, &'a Marker),
+    Shape(&'a Layer, &'a PropGroup, &'static str),
 }
 
 impl Found<'_> {
@@ -122,8 +123,35 @@ impl Found<'_> {
             Found::Mask(..) => motion::MASK,
             Found::Expression(..) => motion::EXPRESSION,
             Found::Marker(..) => motion::MARKER,
+            Found::Shape(_, _, kind) => kind,
         }
     }
+}
+
+/// The kind of a shape layer's content item, for the four the motion family names.
+fn shape_kind(item: &PropGroup) -> Option<&'static str> {
+    Some(match item.match_id.as_str() {
+        "group" => motion::SHAPE_GROUP,
+        "path" => motion::SHAPE_PATH,
+        "fill" => motion::SHAPE_FILL,
+        "stroke" => motion::SHAPE_STROKE,
+        _ => return None,
+    })
+}
+
+fn shapes(contents: Option<&PropGroup>) -> impl Iterator<Item = NodeInfo> {
+    contents.into_iter().flat_map(|contents| contents.groups()).filter_map(|item| Some(info(NodeRef(item.uid), shape_kind(item)?)))
+}
+
+/// The shape group that holds the item `uid` under `contents`: `Some(None)` when the contents hold it themselves.
+fn holder(contents: &PropGroup, uid: u64) -> Option<Option<u64>> {
+    contents.groups().find_map(|item| {
+        if item.uid == uid {
+            return Some(None);
+        }
+        let inner = holder(item.sub("contents")?, uid)?;
+        Some(Some(inner.unwrap_or(item.uid)))
+    })
 }
 
 fn layers(project: &Project) -> impl Iterator<Item = (ItemId, &Layer)> {
@@ -168,6 +196,10 @@ pub(crate) fn find(project: &Project, node: NodeRef) -> Option<Found<'_>> {
         match group.kind {
             GroupKind::Effect { .. } => Some(Found::Effect(layer, group)),
             GroupKind::Mask { .. } => Some(Found::Mask(layer, group)),
+            GroupKind::Indexed => {
+                holder(layer.props.sub("contents")?, group.uid)?;
+                Some(Found::Shape(layer, group, shape_kind(group)?))
+            }
             _ => None,
         }
     })
@@ -212,6 +244,7 @@ fn children(project: &Project, node: NodeRef) -> Option<Vec<NodeInfo>> {
             let mut under: Vec<NodeInfo> = groups(layer, "effects").map(|effect| info(NodeRef(effect.uid), motion::EFFECT)).collect();
             under.extend(groups(layer, "masks").map(|mask| info(NodeRef(mask.uid), motion::MASK)));
             under.extend(markers(layer.id.0, &layer.markers));
+            under.extend(shapes(layer.props.sub("contents")));
             let effects = layer.props.sub("effects").map(|effects| effects.uid);
             for group in layer.props.groups().filter(|group| Some(group.uid) != effects) {
                 expressions(group, &mut under);
@@ -224,6 +257,7 @@ fn children(project: &Project, node: NodeRef) -> Option<Vec<NodeInfo>> {
             expressions(effect, &mut under);
             under
         }
+        Found::Shape(_, shape, _) => shapes(shape.sub("contents")).collect(),
         Found::Footage(_) | Found::Mask(..) | Found::Expression(..) | Found::Marker(..) => Vec::new(),
     })
 }
@@ -237,7 +271,7 @@ fn parent(project: &Project, node: NodeRef) -> Option<NodeInfo> {
     Some(match find(project, node)? {
         Found::Project => return None,
         Found::Folder(found) | Found::Footage(found) | Found::Comp(found) => of_item(found),
-        Found::Layer(comp, _) | Found::Marker(Some((comp, _)), _) if matches!(find(project, node)?, Found::Layer(..)) => info(NodeRef(comp.0), motion::COMP),
+        Found::Layer(comp, _) => info(NodeRef(comp.0), motion::COMP),
         Found::Marker(Some((_, owner)), _) => layer(owner),
         Found::Marker(None, _) => info(NodeRef((node.0 & !MARKER) >> PLACE_BITS), motion::COMP),
         Found::Effect(owner, _) | Found::Mask(owner, _) => layer(owner),
@@ -245,7 +279,10 @@ fn parent(project: &Project, node: NodeRef) -> Option<NodeInfo> {
             let effect = groups(owner, "effects").find(|effect| effect.find(driven.uid).is_some());
             effect.map_or_else(|| layer(owner), |effect| info(NodeRef(effect.uid), motion::EFFECT))
         }
-        Found::Layer(comp, _) => info(NodeRef(comp.0), motion::COMP),
+        Found::Shape(owner, shape, _) => match holder(owner.props.sub("contents")?, shape.uid)? {
+            Some(group) => info(NodeRef(group), motion::SHAPE_GROUP),
+            None => layer(owner),
+        },
     })
 }
 
@@ -347,6 +384,15 @@ fn layer_kind(layer: &Layer) -> &'static str {
     }
 }
 
+/// The colour and size of the solid a solid layer shows.
+fn solid(project: &Project, layer: &Layer) -> Option<([f32; 3], u32, u32)> {
+    let LayerSource::Solid { item } = layer.source else { return None };
+    match &project.items.get(&item)?.kind {
+        ItemKind::Solid(solid) => Some((solid.color, solid.width, solid.height)),
+        _ => None,
+    }
+}
+
 fn mask_value(session: &mut Session, layer: &Layer, mask: &PropGroup, name: &str) -> Option<DocValue> {
     let GroupKind::Mask { mode, inverted, .. } = mask.kind else { return None };
     let held = |id: &str| mask.get(id);
@@ -406,6 +452,14 @@ fn get(session: &mut Session, node: NodeRef, path: &PropPath, at: Option<f64>) -
             "parent" => DocValue::Node(layer.parent.map(|parent| NodeRef(parent.0).into())),
             "selected" => DocValue::Bool(session.state.selected_layers.contains(&layer.id)),
             "three_d" => DocValue::Bool(layer.switches.three_d),
+            "solid_colour" => {
+                let colour = solid(&project, layer)?.0;
+                DocValue::Color([colour[0], colour[1], colour[2], 1.0])
+            }
+            "solid_size" => {
+                let (_, width, height) = solid(&project, layer)?;
+                point(f64::from(width), f64::from(height))
+            }
             "source" => match layer.source {
                 LayerSource::Footage { item } | LayerSource::Comp { item } | LayerSource::Solid { item } => DocValue::Node(Some(NodeRef(item.0).into())),
                 _ => DocValue::Node(None),
@@ -429,6 +483,10 @@ fn get(session: &mut Session, node: NodeRef, path: &PropPath, at: Option<f64>) -
             "comment" => text(&marker.comment),
             _ => return None,
         }),
+        Found::Shape(layer, shape, _) => match name {
+            "name" => Some(text(&shape.name)),
+            _ => value_at(session, layer.id, shape.get(name)?, at),
+        },
     }
 }
 
@@ -487,6 +545,7 @@ pub(crate) fn property<'a>(project: &'a Project, node: NodeRef, path: &PropPath)
         Found::Layer(_, layer) => Some((layer, layer.props.prop(&full)?)),
         Found::Effect(layer, effect) => Some((layer, effect.prop(&full)?)),
         Found::Mask(layer, mask) => Some((layer, mask.prop(&full)?)),
+        Found::Shape(layer, shape, _) => Some((layer, shape.prop(&full)?)),
         _ => None,
     }
 }

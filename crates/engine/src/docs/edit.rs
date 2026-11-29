@@ -4,7 +4,7 @@
 use craft_plugin::doc_core::motion;
 use craft_plugin::doc_core::{DocEdit, DocMade, DocOp, DocValue, Key, NodeRef, PropPath, Ref, Time};
 use effectcraft_keyframe::{Ease, Interp, Keyframe, ShapePath, Value, set_key};
-use effectcraft_project::{GroupKind, ItemId, LayerId, MaskMode, Project, PropGroup, Property};
+use effectcraft_project::{GroupKind, ItemId, LayerId, MaskMode, Node, Project, PropGroup, Property};
 use effectcraft_time::Tick;
 use serde_json::{Value as Json, json};
 
@@ -23,6 +23,7 @@ enum Target {
     Mask(ItemId, LayerId, u64),
     Expression(LayerId, u64),
     Marker,
+    Shape(ItemId, LayerId, u64),
 }
 
 fn target(project: &Project, node: NodeRef) -> Result<Target, String> {
@@ -35,6 +36,7 @@ fn target(project: &Project, node: NodeRef) -> Result<Target, String> {
         Found::Mask(layer, mask) => Target::Mask(comp_of(layer.id)?, layer.id, mask.uid),
         Found::Expression(layer, driven) => Target::Expression(layer.id, driven.uid),
         Found::Marker(..) => Target::Marker,
+        Found::Shape(layer, shape, _) => Target::Shape(comp_of(layer.id)?, layer.id, shape.uid),
     })
 }
 
@@ -194,8 +196,92 @@ fn set_value(session: &mut Session, at: (ItemId, LayerId, u64), value: &DocValue
     run(session, "prop.set", json!({"comp": at.0.0, "layer": at.1.0, "prop": at.2, "value": json})).map(drop)
 }
 
-fn mask_mut(project: &mut Project, comp: ItemId, layer: LayerId, mask: u64) -> Result<&mut PropGroup, String> {
-    layer_mut(project, comp, layer)?.props.find_group_mut(mask).ok_or_else(|| "the mask left the layer".to_string())
+fn group_mut(project: &mut Project, comp: ItemId, layer: LayerId, group: u64) -> Result<&mut PropGroup, String> {
+    layer_mut(project, comp, layer)?.props.find_group_mut(group).ok_or_else(|| format!("layer {} has no group {group}", layer.0))
+}
+
+/// The layer, and the shape group in it if any, that a shape item under `parent` goes into.
+fn shape_holder(parent: &Target) -> Result<(ItemId, LayerId, Option<u64>), String> {
+    match *parent {
+        Target::Layer(comp, layer) => Ok((comp, layer, None)),
+        Target::Shape(comp, layer, group) => Ok((comp, layer, Some(group))),
+        _ => Err("shape content goes in a shape layer or a shape group".into()),
+    }
+}
+
+fn contents_mut(project: &mut Project, (comp, layer, group): (ItemId, LayerId, Option<u64>)) -> Result<&mut PropGroup, String> {
+    let contents = layer_mut(project, comp, layer)?.props.sub_mut("contents").ok_or_else(|| format!("layer {} is not a shape layer", layer.0))?;
+    match group {
+        None => Ok(contents),
+        Some(group) => {
+            contents.find_group_mut(group).and_then(|group| group.sub_mut("contents")).ok_or_else(|| format!("layer {} has no shape group {group}", layer.0))
+        }
+    }
+}
+
+fn take(group: &mut PropGroup, uid: u64) -> Option<Node> {
+    if let Some(at) = group.children.iter().position(|child| matches!(child, Node::Group(found) if found.uid == uid)) {
+        return Some(group.children.remove(at));
+    }
+    group.children.iter_mut().find_map(|child| match child {
+        Node::Group(inner) => take(inner, uid),
+        Node::Prop(_) => None,
+    })
+}
+
+fn made_item(result: &Json, key: &str, command: &str) -> Result<u64, String> {
+    result.get(key).and_then(Json::as_u64).ok_or_else(|| format!("`{command}` did not say what it made"))
+}
+
+fn comp_setting(params: &mut Json, name: &str, value: &DocValue) -> Result<(), String> {
+    match (name, value) {
+        ("name", DocValue::Text(name)) => params["name"] = json!(name),
+        ("size", DocValue::Point(size)) if size.len() == 2 => {
+            (params["width"], params["height"]) = (json!(size[0].round() as u32), json!(size[1].round() as u32))
+        }
+        ("frame_rate", DocValue::Number(rate)) => params["frameRate"] = json!(rate),
+        ("duration", DocValue::Number(seconds)) => params["duration"] = json!(seconds),
+        ("background", DocValue::Color(colour)) => params["background"] = json!(&colour[..3]),
+        (name, value) => return Err(format!("a composition's `{name}` cannot be set to {value:?}")),
+    }
+    Ok(())
+}
+
+fn move_items(session: &mut Session, item: ItemId, folder: Option<ItemId>) -> Result<(), String> {
+    run(session, "project.move", json!({"items": [item.0], "folder": folder.map(|folder| folder.0)})).map(drop)
+}
+
+fn folder_of(parent: &Target) -> Result<Option<ItemId>, String> {
+    match *parent {
+        Target::Project => Ok(None),
+        Target::Item(folder, motion::FOLDER) => Ok(Some(folder)),
+        _ => Err("project items sit in the project or in a folder".into()),
+    }
+}
+
+fn move_node(session: &mut Session, moved: Target, parent: Target, index: Option<u32>) -> Result<(), String> {
+    let place = move |len: usize| index.and_then(|index| usize::try_from(index).ok()).map_or(len, |index| index.min(len));
+    match (moved, parent) {
+        (Target::Item(item, _), parent @ (Target::Project | Target::Item(_, motion::FOLDER))) => move_items(session, item, folder_of(&parent)?),
+        (Target::Layer(comp, layer), Target::Item(into, motion::COMP)) if comp == into => change(session, "Move Layer", move |project| {
+            let layers = &mut project.comp_mut(comp).ok_or("the composition left the project")?.layers;
+            let from = layers.iter().position(|found| found.id == layer).ok_or("the layer left the composition")?;
+            let moved = layers.remove(from);
+            layers.insert(place(layers.len()), moved);
+            Ok(())
+        }),
+        (Target::Layer(..), _) => Err("EffectCraft moves a layer within its own composition".into()),
+        (Target::Shape(comp, layer, shape), parent) => {
+            let into = shape_holder(&parent)?;
+            change(session, "Move Shape", move |project| {
+                let item = take(&mut layer_mut(project, comp, layer)?.props, shape).ok_or("the shape item left the layer")?;
+                let contents = contents_mut(project, into).map_err(|_| "a shape group cannot move into itself".to_string())?;
+                contents.children.insert(place(contents.children.len()), item);
+                Ok(())
+            })
+        }
+        _ => Err("EffectCraft cannot move that node there through the document API".into()),
+    }
 }
 
 fn set_mask(session: &mut Session, (comp, layer, mask): (ItemId, LayerId, u64), name: &str, value: &DocValue, made: &[DocMade]) -> Result<(), String> {
@@ -207,14 +293,14 @@ fn set_mask(session: &mut Session, (comp, layer, mask): (ItemId, LayerId, u64), 
         ("name", DocValue::Text(name)) => {
             let name = name.clone();
             change(session, "Rename Mask", move |project| {
-                mask_mut(project, comp, layer, mask)?.name = name;
+                group_mut(project, comp, layer, mask)?.name = name;
                 Ok(())
             })
         }
         ("inverted" | "mode", value) => {
             let value = value.clone();
             change(session, "Mask Mode", move |project| {
-                let GroupKind::Mask { mode, inverted, .. } = &mut mask_mut(project, comp, layer, mask)?.kind else { return Err("not a mask".into()) };
+                let GroupKind::Mask { mode, inverted, .. } = &mut group_mut(project, comp, layer, mask)?.kind else { return Err("not a mask".into()) };
                 match &value {
                     DocValue::Bool(flag) => *inverted = *flag,
                     DocValue::Enum(name) => {
@@ -274,7 +360,7 @@ fn new_layer(session: &mut Session, comp: ItemId, props: &[(PropPath, DocValue)]
             if let Some(DocValue::Point(size)) = given(props, "solid_size")
                 && let [width, height] = size.as_slice()
             {
-                (params["width"], params["height"]) = (json!(width.round()), json!(height.round()));
+                (params["width"], params["height"]) = (json!(width.round() as u32), json!(height.round() as u32));
             }
             "layer.newSolid"
         }
@@ -307,7 +393,36 @@ fn create(session: &mut Session, kind: &str, parent: Target, props: &[(PropPath,
         let found = session.project.comp(comp).and_then(|comp| comp.layer(layer)).and_then(|layer| layer.props.sub(of)).and_then(|group| group.groups().last());
         found.map(|group| group.uid).ok_or_else(|| format!("the layer has no new {of}"))
     };
+    if let Some(item) = kind.strip_prefix("shape-") {
+        let (comp, layer, group) = shape_holder(&parent)?;
+        let mut params = json!({"comp": comp.0, "layer": layer.0, "kind": item});
+        if let Some(group) = group {
+            params["group"] = json!(group);
+        }
+        let uid = made_item(&run(session, "layer.addShapeItem", params)?, "uid", "layer.addShapeItem")?;
+        for (path, value) in props {
+            set(session, Target::Shape(comp, layer, uid), NodeRef(uid), path, value, made)?;
+        }
+        return Ok(DocMade::Node(NodeRef(uid)));
+    }
     match (kind, parent) {
+        (motion::COMP, parent @ (Target::Project | Target::Item(_, motion::FOLDER))) => {
+            let mut params = json!({"open": false});
+            props.iter().try_for_each(|(path, value)| comp_setting(&mut params, &motion::prop_text(path)?, value))?;
+            let comp = made_item(&run(session, "comp.new", params)?, "comp", "comp.new")?;
+            if let Some(folder) = folder_of(&parent)? {
+                move_items(session, ItemId(comp), Some(folder))?;
+            }
+            Ok(DocMade::Node(NodeRef(comp)))
+        }
+        (motion::FOLDER, parent @ (Target::Project | Target::Item(_, motion::FOLDER))) => {
+            let mut params = json!({"name": word(given(props, "name")).unwrap_or("Folder")});
+            if let Some(folder) = folder_of(&parent)? {
+                params["parent"] = json!(folder.0);
+            }
+            Ok(DocMade::Node(NodeRef(made_item(&run(session, "project.newFolder", params)?, "item", "project.newFolder")?)))
+        }
+        (motion::FOOTAGE, _) => Err("EffectCraft imports footage from its own Import commands, not through the document API".into()),
         (motion::LAYER, Target::Item(comp, motion::COMP)) => new_layer(session, comp, props, made),
         (motion::EFFECT, Target::Layer(comp, layer)) => {
             let effect = word(given(props, "effect")).ok_or("a new effect names its `effect`")?;
@@ -326,7 +441,7 @@ fn create(session: &mut Session, kind: &str, parent: Target, props: &[(PropPath,
                 && path.vertices.is_empty()
             {
                 change(session, "Mask Path", move |project| {
-                    if let Some(Value::Path(shape)) = mask_mut(project, comp, layer, uid)?.get_mut("path").map(|prop| &mut prop.value) {
+                    if let Some(Value::Path(shape)) = group_mut(project, comp, layer, uid)?.get_mut("path").map(|prop| &mut prop.value) {
                         (shape.vertices, shape.in_tangents, shape.out_tangents) = (Vec::new(), Vec::new(), Vec::new());
                     }
                     Ok(())
@@ -391,15 +506,31 @@ fn set(session: &mut Session, at: Target, node_ref: NodeRef, prop: &PropPath, va
             let parent = parent.as_ref().map(|parent| node(made, parent)).transpose()?;
             run(session, "layer.setParent", json!({"comp": comp.0, "layers": [layer.0], "parent": parent.map(|parent| parent.0)})).map(drop)
         }
+        (Target::Layer(comp, layer), "source", DocValue::Node(Some(source))) => {
+            let item = node(made, source)?;
+            run(session, "layer.replaceSource", json!({"comp": comp.0, "layer": layer.0, "item": item.0})).map(drop)
+        }
         (Target::Layer(..), fixed @ ("kind" | "solid_colour" | "solid_size" | "footage" | "source"), _) => {
             Err(format!("a layer's `{fixed}` is set when the layer is made"))
         }
-        (Target::Layer(..) | Target::Effect(..), _, value) => set_value(session, place(&session.project, node_ref, prop)?, value, made),
+        (Target::Shape(comp, layer, shape), "name", DocValue::Text(name)) => {
+            let name = name.clone();
+            change(session, "Rename Shape", move |project| {
+                group_mut(project, comp, layer, shape)?.name = name;
+                Ok(())
+            })
+        }
+        (Target::Layer(..) | Target::Effect(..) | Target::Shape(..), _, value) => set_value(session, place(&session.project, node_ref, prop)?, value, made),
         (Target::Mask(comp, layer, mask), name, value) => set_mask(session, (comp, layer, mask), name, value, made),
         (Target::Expression(layer, uid), "text", DocValue::Text(text)) => {
             run(session, "prop.setExpression", json!({"layer": layer.0, "prop": uid, "expression": text})).map(drop)
         }
         (Target::Item(item, _), "name", DocValue::Text(name)) => run(session, "project.rename", json!({"item": item.0, "name": name})).map(drop),
+        (Target::Item(comp, motion::COMP), name, value) => {
+            let mut params = json!({"comp": comp.0});
+            comp_setting(&mut params, name, value)?;
+            run(session, "comp.settings", params).map(drop)
+        }
         (_, name, _) => Err(format!("EffectCraft cannot set `{name}` of node {} through the document API", node_ref.0)),
     }
 }
@@ -432,7 +563,13 @@ fn apply(
                     Ok(())
                 })?;
             }
-            _ => return Err("EffectCraft deletes layers, effects and expressions through the document API".into()),
+            Target::Shape(comp, layer, shape) => change(session, "Delete Shape", move |project| {
+                take(&mut layer_mut(project, comp, layer)?.props, shape).map(drop).ok_or_else(|| "the shape item left the layer".to_string())
+            })?,
+            Target::Item(folder, motion::FOLDER) => {
+                run(session, "project.delete", json!({"items": [folder.0]}))?;
+            }
+            _ => return Err("EffectCraft deletes layers, effects, expressions, shape content and folders through the document API".into()),
         },
         DocOp::Duplicate { node: copied, .. } => match target(&session.project, node(made, copied)?)? {
             Target::Layer(comp, layer) => {
@@ -441,9 +578,18 @@ fn apply(
                 let copy = session.project.comp(comp).and_then(|comp| comp.layers.iter().map(|layer| layer.id).find(|id| !before.contains(id)));
                 return copy.map(|copy| DocMade::Node(NodeRef(copy.0))).ok_or_else(|| "the layer was not duplicated".into());
             }
-            _ => return Err("EffectCraft duplicates layers through the document API".into()),
+            Target::Item(comp, motion::COMP) => {
+                let copied = run(session, "project.duplicate", json!({"items": [comp.0]}))?;
+                let copy = copied.get("items").and_then(|items| items.get(0)).and_then(Json::as_u64);
+                return copy.map(|copy| DocMade::Node(NodeRef(copy))).ok_or_else(|| "the composition was not duplicated".into());
+            }
+            _ => return Err("EffectCraft duplicates layers and compositions through the document API".into()),
         },
-        DocOp::Move { .. } => return Err("EffectCraft does not move nodes through the document API yet".into()),
+        DocOp::Move { node: moved, parent, index } => {
+            let moved = target(&session.project, node(made, moved)?)?;
+            let parent = target(&session.project, node(made, parent)?)?;
+            move_node(session, moved, parent, *index)?;
+        }
         DocOp::Set { node: changed, prop, value } => {
             let changed = node(made, changed)?;
             let at = target(&session.project, changed)?;

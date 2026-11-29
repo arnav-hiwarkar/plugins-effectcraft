@@ -230,6 +230,41 @@ fn the_schema_covers_the_motion_family_and_names_a_layers_transform_and_effect_p
     assert!(kind(motion::EFFECT).prop(blurriness).is_some_and(|param| param.animatable), "{blurriness}");
 }
 
+#[test]
+fn shape_content_is_read_under_its_layer_and_its_group() {
+    let mut doc = doc();
+    let shape = doc.s.execute_checked("layer.newShape", json!({"name": "Mark"})).unwrap()["layer"].as_u64().unwrap();
+    let add = |doc: &mut Doc, kind: &str, group: Option<NodeRef>| {
+        let mut params = json!({"layer": shape, "kind": kind});
+        if let Some(group) = group {
+            params["group"] = json!(group.0);
+        }
+        NodeRef(doc.s.execute_checked("layer.addShapeItem", params).unwrap()["uid"].as_u64().unwrap())
+    };
+    let group = add(&mut doc, "group", None);
+    let (path, fill, stroke) = (add(&mut doc, "path", Some(group)), add(&mut doc, "fill", Some(group)), add(&mut doc, "stroke", Some(group)));
+    let trim = add(&mut doc, "trim", None);
+
+    let under_layer = nodes(&mut doc, DocRead::Children { node: NodeRef(shape) });
+    assert!(of_kind(&under_layer, motion::SHAPE_GROUP).contains(&group), "{under_layer:?}");
+    assert_eq!(docs::kind_of(&doc.s.project, trim), None, "the motion family names groups, paths, fills and strokes only");
+    let under_group = nodes(&mut doc, DocRead::Children { node: group });
+    let kinds: Vec<(NodeRef, &str)> = under_group.iter().map(|node| (node.node, node.kind.as_str())).collect();
+    assert_eq!(kinds, [(path, motion::SHAPE_PATH), (fill, motion::SHAPE_FILL), (stroke, motion::SHAPE_STROKE)]);
+    let parent = |doc: &mut Doc, node| match read(doc, DocRead::Parent { node }) {
+        DocInfo::Node(parent) => parent.map(|parent| (parent.node, parent.kind)),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(parent(&mut doc, fill), Some((group, motion::SHAPE_GROUP.to_string())));
+    assert_eq!(parent(&mut doc, group), Some((NodeRef(shape), motion::LAYER.to_string())));
+
+    assert!(matches!(values(&mut doc, fill, &["name", "color"], None).as_slice(), [Some(DocValue::Text(_)), Some(DocValue::Color(_))]));
+    assert!(matches!(values(&mut doc, stroke, &["width"], None).as_slice(), [Some(DocValue::Number(width))] if *width > 0.0));
+    assert!(matches!(values(&mut doc, path, &["path"], None).as_slice(), [Some(DocValue::Path(_))]));
+    let fills = nodes(&mut doc, DocRead::Find { kind: Some(motion::SHAPE_FILL.into()), under: Some(NodeRef(shape)), where_: None });
+    assert_eq!(of_kind(&fills, motion::SHAPE_FILL), [fill]);
+}
+
 mod edits {
     use std::collections::BTreeMap;
 
@@ -240,7 +275,7 @@ mod edits {
     use serde_json::json;
 
     use super::{Doc, doc, nodes, of_kind, values};
-    use crate::docs;
+    use crate::docs::{self, ROOT};
 
     fn apply(doc: &mut Doc, label: &str, ops: Vec<DocOp>) -> Result<Vec<DocMade>, String> {
         let mut no_data = |_: &mut crate::Session, _: Option<LayerId>, _: &str, _: Option<&[u8]>| Err("no plugin data in this test".to_string());
@@ -335,9 +370,9 @@ mod edits {
 
     #[test]
     fn schema_round_trips_get_after_set_for_every_writable_prop() {
-        const SET_WHEN_MADE: [&str; 5] = ["kind", "solid_colour", "solid_size", "footage", "source"];
+        const SET_WHEN_MADE: [&str; 4] = ["kind", "solid_colour", "solid_size", "footage"];
         let mut doc = doc();
-        let (solid, null) = (doc.solid, doc.null);
+        let (comp, solid, null) = (doc.comp, doc.solid, doc.null);
         let under = nodes(&mut doc, DocRead::Children { node: solid });
         let (effect, mask, expression) = (of_kind(&under, motion::EFFECT)[0], of_kind(&under, motion::MASK)[0], of_kind(&under, motion::EXPRESSION)[0]);
         let curve = BezierPath { vertices: vec![[4.0, 4.0], [40.0, 4.0], [22.0, 30.0]], ins: vec![[-3.0, 0.0]; 3], outs: vec![[3.0, 0.0]; 3], closed: true };
@@ -353,14 +388,19 @@ mod edits {
             (motion::MASK, "opacity") => DocValue::Number(0.5),
             (motion::EXPRESSION, "text") => text("time * 20"),
             (motion::EXPRESSION, "prop") => text("transform/rotation"),
+            (motion::COMP, "size") => DocValue::Point(vec![80.0, 40.0]),
+            (motion::COMP, "frame_rate") => DocValue::Number(24.0),
+            (motion::COMP, "duration") => DocValue::Number(3.0),
+            (motion::COMP, "background") => DocValue::Color([0.25, 0.5, 0.75, 1.0]),
             other => panic!("no sample for {other:?}"),
         };
         let schema = docs::schema();
         let mut checked = 0;
-        for (node, kind) in [(solid, motion::LAYER), (mask, motion::MASK), (expression, motion::EXPRESSION)] {
+        for (node, kind) in [(solid, motion::LAYER), (mask, motion::MASK), (expression, motion::EXPRESSION), (comp, motion::COMP)] {
             let props = schema.kind(kind).unwrap().props.clone();
             for prop in props.iter().filter(|prop| prop.writable && prop.name != "transform" && !SET_WHEN_MADE.contains(&prop.name.as_str())) {
-                if (kind, prop.name.as_str()) == (motion::EXPRESSION, "prop") || (kind, prop.name.as_str()) == (motion::MASK, "points") {
+                let made_with = [(motion::EXPRESSION, "prop"), (motion::MASK, "points"), (motion::LAYER, "source")];
+                if made_with.contains(&(kind, prop.name.as_str())) {
                     continue;
                 }
                 let value = sample(&prop.name, kind);
@@ -392,7 +432,16 @@ mod edits {
             assert_eq!(values(&mut doc, effect, &[name.as_str()], None), vec![Some(value)], "effect.{name}");
             checked += 1;
         }
-        assert!(checked > 12, "{checked} properties were set and read back");
+        assert!(checked > 16, "{checked} properties were set and read back");
+        let made_with = vec![
+            ("kind", DocValue::Enum("solid".into())),
+            ("solid_colour", DocValue::Color([0.25, 0.5, 0.75, 1.0])),
+            ("solid_size", DocValue::Point(vec![20.0, 10.0])),
+        ];
+        let plate = apply(&mut doc, "Plate", vec![create(motion::LAYER, comp, made_with.clone())]).unwrap();
+        let DocMade::Node(plate) = plate[0] else { panic!("{plate:?}") };
+        let names: Vec<&str> = made_with.iter().map(|(name, _)| *name).collect();
+        assert_eq!(values(&mut doc, plate, &names, None), made_with.into_iter().map(|(_, value)| Some(value)).collect::<Vec<_>>());
         for fixed in SET_WHEN_MADE {
             assert!(apply(&mut doc, "Set", vec![set(solid, fixed, text("x"))]).is_err(), "`{fixed}` is set when the layer is made, and says so");
         }
@@ -426,5 +475,98 @@ mod edits {
         apply(&mut doc, "Delete", vec![DocOp::Delete { node: copy.into() }, DocOp::Select { nodes: vec![null.into()] }]).unwrap();
         assert_eq!((layer_count(&doc), docs::kind_of(&doc.s.project, copy)), (layers, None));
         assert_eq!(of_kind(&nodes(&mut doc, DocRead::Selection), motion::LAYER), [doc.null]);
+    }
+
+    #[test]
+    fn shape_content_is_made_keyed_moved_and_deleted() {
+        let mut doc = doc();
+        let comp = doc.comp;
+        let curve = BezierPath { vertices: vec![[0.0, 0.0], [30.0, 0.0], [15.0, 20.0]], ins: vec![[0.0; 2]; 3], outs: vec![[0.0; 2]; 3], closed: true };
+        let blue = DocValue::Color([0.0, 0.5, 1.0, 1.0]);
+        let ops = vec![
+            create(motion::LAYER, comp, vec![("name", text("Mark")), ("kind", DocValue::Enum("shape".into()))]),
+            create(motion::SHAPE_GROUP, made(0), vec![("name", text("Badge"))]),
+            create(motion::SHAPE_PATH, made(1), vec![("path", DocValue::Path(curve.clone()))]),
+            create(motion::SHAPE_FILL, made(1), vec![("color", blue.clone())]),
+            create(motion::SHAPE_STROKE, made(0), vec![("width", DocValue::Number(6.0))]),
+            DocOp::SetKeys { node: made(4), prop: "width".into(), keys: vec![key(0.0, 2.0), key(1.0, 8.0)], replace: true },
+            DocOp::Move { node: made(4), parent: made(1), index: Some(0) },
+        ];
+        let results = apply(&mut doc, "Badge", ops).unwrap();
+        let [DocMade::Node(layer), DocMade::Node(group), DocMade::Node(path), DocMade::Node(fill), DocMade::Node(stroke), ..] = results[..] else {
+            panic!("{results:?}")
+        };
+        let inside: Vec<NodeRef> = nodes(&mut doc, DocRead::Children { node: group }).iter().map(|node| node.node).collect();
+        assert_eq!(inside, [stroke, path, fill], "the stroke moved to the front of the group");
+        assert_eq!(values(&mut doc, group, &["name"], None), vec![Some(text("Badge"))]);
+        assert_eq!(values(&mut doc, path, &["path"], None), vec![Some(DocValue::Path(curve))]);
+        assert_eq!(values(&mut doc, fill, &["color"], None), vec![Some(blue)]);
+        let DocInfo::Keys(keys) = super::read(&mut doc, DocRead::Keys { node: stroke, prop: "width".into() }) else { panic!("keys") };
+        assert_eq!(keys.len(), 2);
+
+        assert!(apply(&mut doc, "Loop", vec![DocOp::Move { node: group.into(), parent: group.into(), index: None }]).is_err());
+        assert_eq!(docs::kind_of(&doc.s.project, group), Some(motion::SHAPE_GROUP), "a refused move leaves the group where it was");
+        apply(&mut doc, "Clear", vec![DocOp::Delete { node: group.into() }]).unwrap();
+        assert_eq!((docs::kind_of(&doc.s.project, group), docs::kind_of(&doc.s.project, fill)), (None, None));
+        assert_eq!(docs::kind_of(&doc.s.project, layer), Some(motion::LAYER));
+    }
+
+    #[test]
+    fn folders_and_compositions_are_made_and_moved_and_a_layer_takes_another_source() {
+        let mut doc = doc();
+        let (comp, solid) = (doc.comp, doc.solid);
+        let inner = vec![
+            ("name", text("Inner")),
+            ("size", DocValue::Point(vec![32.0, 18.0])),
+            ("frame_rate", DocValue::Number(24.0)),
+            ("duration", DocValue::Number(2.0)),
+        ];
+        let ops = vec![
+            create(motion::FOLDER, ROOT, vec![("name", text("Shots"))]),
+            create(motion::COMP, made(0), inner.clone()),
+            DocOp::Move { node: comp.into(), parent: made(0), index: None },
+            set(solid, "source", DocValue::Node(Some(made(1)))),
+        ];
+        let results = apply(&mut doc, "Organise", ops).unwrap();
+        let (DocMade::Node(folder), DocMade::Node(nested)) = (&results[0], &results[1]) else { panic!("{results:?}") };
+        let (folder, nested) = (*folder, *nested);
+        let held = of_kind(&nodes(&mut doc, DocRead::Children { node: folder }), motion::COMP);
+        assert!(held.contains(&comp) && held.contains(&nested) && held.len() == 2, "{held:?}");
+        assert!(nodes(&mut doc, DocRead::Children { node: ROOT }).iter().all(|node| node.kind != motion::COMP));
+        let names: Vec<&str> = inner.iter().map(|(name, _)| *name).collect();
+        assert_eq!(values(&mut doc, nested, &names, None), inner.into_iter().map(|(_, value)| Some(value)).collect::<Vec<_>>());
+        assert_eq!(values(&mut doc, solid, &["source"], None), vec![Some(DocValue::Node(Some(nested.into())))]);
+        assert_eq!(of_kind(&nodes(&mut doc, DocRead::Find { kind: Some(motion::COMP.into()), under: None, where_: None }), motion::COMP).len(), 2);
+        let DocInfo::Node(Some(active)) = super::read(&mut doc, DocRead::Active) else { panic!("active") };
+        assert_eq!(active.node, comp, "making a composition does not open it");
+
+        let copied = apply(&mut doc, "Copy", vec![DocOp::Duplicate { node: nested.into(), deep: true }]).unwrap();
+        let DocMade::Node(copy) = copied[0] else { panic!("{copied:?}") };
+        assert_eq!(docs::kind_of(&doc.s.project, copy), Some(motion::COMP));
+        let ops = vec![DocOp::Move { node: comp.into(), parent: ROOT.into(), index: None }, DocOp::Delete { node: folder.into() }];
+        apply(&mut doc, "Tidy", ops).unwrap();
+        assert_eq!((docs::kind_of(&doc.s.project, folder), docs::kind_of(&doc.s.project, nested)), (None, None), "a folder goes with what it holds");
+        assert_eq!(docs::kind_of(&doc.s.project, comp), Some(motion::COMP));
+    }
+
+    #[test]
+    fn a_layer_moves_within_its_composition_and_not_into_another() {
+        let mut doc = doc();
+        let (solid, null) = (doc.solid, doc.null);
+        let comp = doc.comp;
+        let index = |doc: &mut Doc, node| match values(doc, node, &["index"], None).pop() {
+            Some(Some(DocValue::Int(index))) => index,
+            other => panic!("{other:?}"),
+        };
+        apply(&mut doc, "Front", vec![DocOp::Move { node: solid.into(), parent: comp.into(), index: Some(0) }]).unwrap();
+        assert!(index(&mut doc, solid) < index(&mut doc, null));
+        apply(&mut doc, "Back", vec![DocOp::Move { node: solid.into(), parent: comp.into(), index: None }]).unwrap();
+        assert!(index(&mut doc, solid) > index(&mut doc, null));
+        assert_eq!(index(&mut doc, solid), layer_count(&doc) as i64);
+
+        let made = apply(&mut doc, "Other", vec![create(motion::COMP, ROOT, vec![("name", text("Other"))])]).unwrap();
+        let DocMade::Node(other) = made[0] else { panic!("{made:?}") };
+        assert!(apply(&mut doc, "Across", vec![DocOp::Move { node: solid.into(), parent: other.into(), index: None }]).is_err());
+        assert_eq!(index(&mut doc, solid), layer_count(&doc) as i64);
     }
 }
