@@ -8,9 +8,17 @@ use crate::panel::HINT;
 use crate::{PANEL, run};
 
 const ID: &str = "org.craftkit.palette";
+/// What this test app calls the effect property that takes a preset's name. The palette knows no such name of
+/// its own: it has this one from the catalogue entry of the preset.
+const APPLY_PROP: &str = "take_preset";
 
 fn item(kind: CatalogueKind, id: &str, name: &str, category: &str, owner: Option<&str>) -> CatalogueItem {
-    CatalogueItem { id: id.into(), name: name.into(), category: category.into(), kind, owner: owner.map(str::to_string) }
+    CatalogueItem { id: id.into(), name: name.into(), category: category.into(), kind, owner: owner.map(str::to_string), apply_prop: None }
+}
+
+fn effect_preset(id: &str, name: &str, owner: Option<&str>, apply_prop: Option<&str>) -> CatalogueItem {
+    let effect = id.split_once('/').unwrap().0;
+    CatalogueItem { apply_prop: apply_prop.map(str::to_string), ..item(CatalogueKind::Preset, id, name, effect, owner) }
 }
 
 fn catalogue() -> Vec<CatalogueItem> {
@@ -24,7 +32,7 @@ fn catalogue() -> Vec<CatalogueItem> {
         item(Command, "file.save", "Save", "File", None),
         item(Command, "org.craftkit.pulse.analyse", "Analyse Audio", "Pulse", Some("org.craftkit.pulse")),
         item(Preset, "fade-in", "Fade In", "Transitions", None),
-        item(Preset, "ec.blur.gaussian/Soft", "Soft", "ec.blur.gaussian", Some("org.craftkit.looks")),
+        effect_preset("ec.blur.gaussian/Soft", "Soft", Some("org.craftkit.looks"), Some(APPLY_PROP)),
     ]
 }
 
@@ -102,7 +110,7 @@ fn a_preset_of_one_effect_is_applied_with_its_effect_in_one_undo_step() {
     let mut doc = plugin.doc();
     let plain = doc.schema.clone();
     let effect = doc.schema.kinds.iter_mut().find(|kind| kind.name == motion::EFFECT).unwrap();
-    effect.props.push(PropSpec::new(run::APPLY_PRESET, PropType::Text).writable());
+    effect.props.push(PropSpec::new(APPLY_PROP, PropType::Text).writable());
     plugin.set_doc(doc);
     let steps = plugin.doc().undo_steps().len();
     let mut panel = plugin.panel(PANEL).unwrap();
@@ -118,10 +126,47 @@ fn a_preset_of_one_effect_is_applied_with_its_effect_in_one_undo_step() {
     assert_eq!(doc.undo_steps().last().map(String::as_str), Some("Apply Soft"));
     assert!(panel.texts().contains(&"Applied Soft to 2 layers.".to_string()), "{:?}", panel.texts());
 
-    let sent = run::preset_edit("Apply Soft", "ec.blur.gaussian", "Soft", &layers);
+    let sent = run::preset_edit("Apply Soft", APPLY_PROP, "ec.blur.gaussian", "Soft", &layers);
     assert_eq!(sent.ops.len(), layers.len(), "one step a layer, so the app applies them all or none");
     assert!(check_edit(&doc.schema, ID, &sent, |node| doc.kind_of(node)).is_ok(), "the app's check takes the edit, as its schema names the preset property");
     assert!(check_edit(&plain, ID, &sent, |node| doc.kind_of(node)).is_err(), "an app without that property refuses it whole");
+}
+
+#[test]
+fn a_preset_is_applied_through_the_property_its_catalogue_entry_names() {
+    const REASON: &str = "no animation preset ec.stylize.glow/Bare";
+    let (plugin, layers) = opened(&[0]);
+    let mut doc = plugin.doc();
+    let effect = doc.schema.kinds.iter_mut().find(|kind| kind.name == motion::EFFECT).unwrap();
+    assert!(effect.prop("apply_preset").is_none(), "this app has no property of EffectCraft's name");
+    effect.props.push(PropSpec::new(APPLY_PROP, PropType::Text).writable());
+    doc.catalogue.push(effect_preset("ec.blur.box/Wide", "Wide", None, Some("not_in_the_schema")));
+    doc.catalogue.push(effect_preset("ec.stylize.glow/Bare", "Bare", None, None));
+    plugin.set_doc(doc);
+    plugin.run("open", Invoke { from: Trigger::Shortcut, selected: vec![layers[0]], ..Default::default() }).unwrap();
+    plugin.reply("anim.applyBuiltinPreset", |_| Err(REASON.to_string()));
+    let mut panel = plugin.panel(PANEL).unwrap();
+
+    panel.type_text(HINT, "soft").unwrap();
+    panel.press("Enter").unwrap();
+    assert!(panel.texts().contains(&"Applied Soft to 1 layer.".to_string()), "{:?}", panel.texts());
+    assert_eq!(effects_on(&plugin, layers[0]), ["ec.blur.gaussian"], "the app's check passes only an edit that writes the property the entry names");
+
+    let steps = plugin.doc().undo_steps().len();
+    panel.type_text(HINT, "wide").unwrap();
+    panel.press("Enter").unwrap();
+    assert!(
+        panel.texts().iter().any(|text| text.contains("not_in_the_schema")),
+        "the palette wrote the name its entry gave, and the app refused it: {:?}",
+        panel.texts()
+    );
+
+    panel.type_text(HINT, "bare").unwrap();
+    panel.press("Enter").unwrap();
+    assert!(panel.texts().iter().any(|text| text.contains(REASON)), "a preset whose entry names no property is left to the app: {:?}", panel.texts());
+    assert_eq!(plugin.commands().iter().filter(|(id, _)| id == "anim.applyBuiltinPreset").count(), 1);
+    assert_eq!(effects_on(&plugin, layers[0]), ["ec.blur.gaussian"], "neither put an effect on the layer");
+    assert_eq!(plugin.doc().undo_steps().len(), steps);
 }
 
 #[test]

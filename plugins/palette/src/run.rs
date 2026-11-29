@@ -3,23 +3,23 @@ use craft_plugin::doc_core::{self, CatalogueItem, CatalogueKind, DocEdit, DocOp,
 use craft_plugin::prelude::*;
 
 pub const NO_LAYERS: &str = "Select the layers to apply it to, then open the palette again.";
-/// The property of an effect that takes the name of one of its presets and sets the effect's parameters from it.
-pub const APPLY_PRESET: &str = "apply_preset";
 
-/// The edit that puts `effect` on every one of `targets` with its preset `preset` applied.
-pub fn preset_edit(label: &str, effect: &str, preset: &str, targets: &[NodeRef]) -> DocEdit {
+/// The edit that puts `effect` on every one of `targets` with its preset `preset` applied. `apply_prop` is the
+/// effect's property that takes a preset's name, as the app's catalogue entry for the preset names it.
+pub fn preset_edit(label: &str, apply_prop: &str, effect: &str, preset: &str, targets: &[NodeRef]) -> DocEdit {
     let text = |text: &str| DocValue::Text(text.into());
     let mut edit = DocEdit::new(label);
     for layer in targets {
-        let props = vec![("effect".into(), text(effect)), (APPLY_PRESET.into(), text(preset))];
+        let props = vec![("effect".into(), text(effect)), (apply_prop.into(), text(preset))];
         edit.step(DocOp::Create { kind: motion::EFFECT.into(), parent: (*layer).into(), index: None, props });
     }
     edit
 }
 
-/// Runs `item` and says what happened. An effect, or a preset of one effect (`<effect>/<name>`), goes onto every
-/// one of `targets` as one edit, so one undo takes it off them all. A command or an animation preset runs as
-/// the app allows; what the app refuses comes back as its own reason.
+/// Runs `item` and says what happened. An effect, or a preset of one effect (`<effect>/<name>`, with the property
+/// that applies it named by its entry), goes onto every one of `targets` as one edit, so one undo takes it off
+/// them all. A command or any other preset runs as the app allows; what the app refuses comes back as its own
+/// reason.
 pub fn run(item: &CatalogueItem, targets: &[NodeRef]) -> Result<String> {
     match item.kind {
         CatalogueKind::Effect => {
@@ -40,10 +40,10 @@ pub fn run(item: &CatalogueItem, targets: &[NodeRef]) -> Result<String> {
             };
             Ok(format!("Ran {}.", item.name))
         }
-        CatalogueKind::Preset => match item.id.split_once('/') {
+        CatalogueKind::Preset => match item.apply_prop.as_deref().zip(item.id.split_once('/')) {
             Some(_) if targets.is_empty() => Err(NO_LAYERS.into()),
-            Some((effect, preset)) => {
-                doc_core::edit(preset_edit(&format!("Apply {}", item.name), effect, preset, targets))?;
+            Some((apply_prop, (effect, preset))) => {
+                doc_core::edit(preset_edit(&format!("Apply {}", item.name), apply_prop, effect, preset, targets))?;
                 Ok(format!("Applied {} to {}.", item.name, layers(targets.len())))
             }
             None => {

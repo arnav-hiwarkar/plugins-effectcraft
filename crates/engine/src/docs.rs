@@ -35,7 +35,8 @@ fn number(unit: Unit) -> PropType {
 }
 
 /// Written on an effect, the name of one of its presets (the `<name>` of a catalogue preset `<effect>/<name>`):
-/// the effect's parameters take the preset's values. It is never read back.
+/// the effect's parameters take the preset's values. It is never read back. A plugin does not copy this name: the
+/// catalogue gives it as the `apply_prop` of every such preset.
 pub const APPLY_PRESET: &str = "apply_preset";
 const TRANSFORM: [(&str, u8); 3] = [("anchor", 3), ("position", 3), ("scale", 3)];
 const SEPARATED: [&str; 3] = ["positionX", "positionY", "positionZ"];
@@ -631,8 +632,8 @@ fn descendants(project: &Project, under: NodeRef, into: &mut Vec<NodeInfo>) {
 /// Everything of the asked kinds the app can run now, each once: effects and commands, the app's own and the
 /// running plugins', and presets (animation presets, the presets an effect comes with, the ones plugins bring
 /// and the user's own). A preset of an effect is `<effect>/<name>` in the effect's category, applied by writing
-/// its name to the effect's [`APPLY_PRESET`]; a plugin's command is `<plugin>.<command>`. EffectCraft has no
-/// transitions to list.
+/// its name to the effect's [`APPLY_PRESET`], which its entry names as `apply_prop`; a plugin's command is
+/// `<plugin>.<command>`. EffectCraft has no transitions to list.
 fn catalogue(session: &Session, kinds: &BTreeSet<CatalogueKind>) -> Vec<CatalogueItem> {
     let item = |id: String, name: &str, category: &str, kind: CatalogueKind, owner: Option<&str>| CatalogueItem {
         id,
@@ -640,6 +641,7 @@ fn catalogue(session: &Session, kinds: &BTreeSet<CatalogueKind>) -> Vec<Catalogu
         category: category.to_string(),
         kind,
         owner: owner.map(str::to_string),
+        apply_prop: None,
     };
     let brought = effectcraft_effects::dynamic::snapshot();
     let bringer = |effect: &str| brought.iter().find(|registered| registered.spec.id == effect).map(|registered| &registered.effect);
@@ -661,7 +663,10 @@ fn catalogue(session: &Session, kinds: &BTreeSet<CatalogueKind>) -> Vec<Catalogu
         }
     }
     if kinds.contains(&CatalogueKind::Preset) {
-        let preset = |effect: &str, name: &str, owner: Option<&str>| item(format!("{effect}/{name}"), name, effect, CatalogueKind::Preset, owner);
+        let preset = |effect: &str, name: &str, owner: Option<&str>| CatalogueItem {
+            apply_prop: Some(APPLY_PRESET.to_string()),
+            ..item(format!("{effect}/{name}"), name, effect, CatalogueKind::Preset, owner)
+        };
         for (id, name, category) in crate::commands::builtin_preset_list() {
             items.push(item(id, &name, &category, CatalogueKind::Preset, None));
         }
