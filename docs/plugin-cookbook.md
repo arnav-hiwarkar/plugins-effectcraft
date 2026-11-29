@@ -62,7 +62,8 @@ mod tests;
 `params!` declares each parameter once. It gives the list for the spec (`Settings::params()`) and a struct
 read in one call (`Settings::read(cx)`), so a misspelt id is a compile error instead of a silent default.
 The field name is the parameter id. `Layout::pointwise()` tells the app each pixel needs only itself, so
-it renders bands of the frame on every core.
+it renders bands of the frame on every core. A colour parameter arrives sRGB-encoded;
+`cx.space.of_srgb` converts it into the space the pixels are in.
 
 `plugins/cookbook/src/tint.rs`:
 
@@ -92,7 +93,7 @@ impl Effect for Tint {
     fn render(&self, cx: &Cx, frame: &mut Frame) -> Result<()> {
         let settings = Settings::read(cx);
         let mix = (settings.amount / 100.0) as f32;
-        let gain = settings.tint.map(|tint| 1.0 + (tint - 1.0) * mix);
+        let gain = cx.space.of_srgb(settings.tint).map(|tint| 1.0 + (tint - 1.0) * mix);
         frame.map(|[r, g, b, a]| [r * gain[0], g * gain[1], b * gain[2], a]);
         Ok(())
     }
@@ -425,23 +426,34 @@ impl Effect for Spotlight {
 
 ## 10. A panel button that edits the project
 
-A panel draws its widgets in `ui` and the app calls it again when a widget is used. Project edits go
-through the app's own commands; `engine.batch` makes several of them one undo step. The same function can
-be a menu command. Add `document.write` to `permissions` in `plugin.json`. `log!` writes a line with the
-file and line it came from to the plugin's log, which `craft-ext dev` prints. Show an error the
-user can act on with `ui.error`.
+A panel draws its widgets in `ui` and the app calls it again when a widget is used. A project edit is a
+`DocEdit`: add its steps and send it with `doc_core::edit`; the app applies them all as one undo step, or
+none of them. `motion` has the steps for comps and layers, and `DocRead::Active` names the open comp. The
+same function can be a menu command. Add `document.write`, which includes reading, to `permissions` in
+`plugin.json`. `log!` writes a line with the file and line it came from to the plugin's log, which
+`craft-ext dev` prints. Show an error the user can act on with `ui.error`.
 
 `plugins/cookbook/src/nulls.rs`:
 
 ```rust plugins/cookbook/src/nulls.rs
+use craft_plugin::doc::LayerKind;
+use craft_plugin::doc_core::{self, DocEdit, DocInfo, DocRead, NodeRef, motion};
 use craft_plugin::prelude::*;
 
+pub fn open_comp() -> Result<NodeRef> {
+    match doc_core::read(vec![DocRead::Active])?.pop() {
+        Some(DocInfo::Node(Some(comp))) => Ok(comp.node),
+        _ => Err("open a composition first".into()),
+    }
+}
+
 pub fn add_rig() -> Result<()> {
-    let steps = json!([
-        { "command": "layer.newNull", "params": { "name": "Rig Root" } },
-        { "command": "layer.newNull", "params": { "name": "Rig Aim" } },
-    ]);
-    host::command("engine.batch", json!({ "label": "Add Rig", "steps": steps }))?;
+    let comp = open_comp()?;
+    let mut edit = DocEdit::new("Add Rig");
+    for name in ["Rig Root", "Rig Aim"] {
+        edit.step(motion::new_layer(comp.into(), &LayerKind::Null, name));
+    }
+    doc_core::edit(edit)?;
     log!(info, "added a rig of two nulls");
     Ok(())
 }
@@ -466,16 +478,17 @@ impl Panel for Rig {
 ## 11. React to the selection and the time
 
 `ui.on(topic)` subscribes the panel to an app event and returns the event on the call it arrived in. Ask
-for it in every call.
+for it in every call. Events name layers and comps by their document node, a `NodeRef`.
 
 `plugins/cookbook/src/follow.rs`:
 
 ```rust plugins/cookbook/src/follow.rs
+use craft_plugin::doc_core::NodeRef;
 use craft_plugin::prelude::*;
 
 #[derive(Default)]
 pub struct Follow {
-    layers: Vec<u64>,
+    layers: Vec<NodeRef>,
     time: f64,
 }
 
@@ -496,21 +509,32 @@ impl Panel for Follow {
 
 Work longer than a panel call is a task. It runs on its own instance, reports progress (an error after the
 user cancels, so `?` ends it) and returns JSON. The panel starts it, polls it on a timer and shows an
-error when the start or a poll fails. The task asks `comp.info` for the frame rate, so each sample is one
-frame of the comp. Reading frames needs `document.read`.
+error when the start or a poll fails. The task reads the open comp's frame rate from the document
+(`open_comp` is in the rig recipe) and asks for frames of that comp by its `scope`, so each sample is one
+frame of it. Reading the document and frames needs `document.read`, which `document.write` includes.
 
 `plugins/cookbook/src/measure.rs`:
 
 ```rust plugins/cookbook/src/measure.rs
+use craft_plugin::doc_core::{self, NodeRef, motion};
 use craft_plugin::prelude::*;
+
+use crate::nulls::open_comp;
+
+fn frame_rate(comp: NodeRef) -> Result<f64> {
+    let answers = doc_core::read(vec![motion::comp_read(comp)])?;
+    let info = motion::comp_info(comp, answers.first().ok_or("the app did not describe the composition")?)?;
+    Ok(Some(info.frame_rate).filter(|fps| *fps > 0.0).ok_or("the composition has no frame rate")?)
+}
 
 pub fn measure(task: &Task) -> Result<serde_json::Value> {
     let frames = task.args()["frames"].as_u64().unwrap_or(10).max(1);
-    let fps = host::command("comp.info", json!({}))?["frameRate"].as_f64().filter(|fps| *fps > 0.0).ok_or("the composition has no frame rate")?;
+    let comp = open_comp()?;
+    let fps = frame_rate(comp)?;
     let mut total = 0.0;
     for n in 0..frames {
         task.progress(n as f64 / frames as f64, &format!("Frame {} of {frames}", n + 1))?;
-        let image = host::frame(FrameRequest { time: n as f64 / fps, scale: 0.25, ..Default::default() })?;
+        let image = host::frame(FrameRequest { scope: Some(comp), time: n as f64 / fps, scale: 0.25, ..Default::default() })?;
         let sum: f32 = image.pixels().iter().map(|p| (p[0] + p[1] + p[2]) / 3.0).sum();
         total += f64::from(sum) / image.pixels().len() as f64;
     }
@@ -595,8 +619,10 @@ A misspelt parameter or effect id fails with the ids the effect has.
 ## 14. Test a panel, a task and a tool
 
 `panel(id)` draws a panel; `click(label)` presses the widget with that label and draws again; `texts()`
-lists what it shows. Commands the plugin runs are recorded, not run: `commands()` lists them, and
-`answer(command, json)` sets what a command returns.
+lists what it shows. The test host keeps a `FakeDoc`, an in-memory document: `set_doc` seeds it, `doc()`
+reads it back and its `undo_steps()` lists the edits applied; `named` in `tests.rs` lists its layer names.
+Commands the plugin runs are recorded, not run: `commands()` lists them, and `answer(command, json)` sets
+what a command returns.
 
 `plugins/cookbook/src/tests.rs#the_rig_button_adds_two_nulls_in_one_undo_step_and_logs_where`:
 
@@ -605,11 +631,11 @@ lists what it shows. Commands the plugin runs are recorded, not run: `commands()
 fn the_rig_button_adds_two_nulls_in_one_undo_step_and_logs_where() {
     let plugin = TestPlugin::of(crate::plugin);
     plugin.panel("rig").unwrap().click("Add Rig").unwrap();
-    let (command, params) = &plugin.commands()[0];
-    assert_eq!((command.as_str(), &params["label"]), ("engine.batch", &json!("Add Rig")));
-    assert_eq!(plugin.logs(), ["src/nulls.rs:9: added a rig of two nulls"]);
+    assert_eq!(plugin.doc().undo_steps(), ["Add Rig"]);
+    assert_eq!(named(&plugin.doc()), ["Rig Root", "Rig Aim"]);
+    assert_eq!(plugin.logs(), ["src/nulls.rs:19: added a rig of two nulls"]);
     plugin.command("add-rig").unwrap();
-    assert_eq!(plugin.commands().len(), 2);
+    assert_eq!(plugin.doc().layers().len(), 4);
 }
 ```
 
@@ -620,7 +646,7 @@ fn the_rig_button_adds_two_nulls_in_one_undo_step_and_logs_where() {
 fn a_panic_reaches_the_test_and_the_log_with_its_file_and_line() {
     let plugin = TestPlugin::of(crate::plugin);
     let error = plugin.render("crash").size(4, 2).run().unwrap_err();
-    assert_eq!(error, "the plugin panicked at src/tests.rs:37:9: index out of bounds: the len is 8 but the index is 8");
+    assert_eq!(error, "the plugin panicked at src/tests.rs:39:9: index out of bounds: the len is 8 but the index is 8");
     assert!(plugin.logs().contains(&format!("render of effect `crash` failed: {error}")), "{:?}", plugin.logs());
 }
 ```
@@ -629,13 +655,19 @@ fn a_panic_reaches_the_test_and_the_log_with_its_file_and_line() {
 
 A tool has a toolbar button. While it is picked the plugin gets the pointer on the Composition viewer and
 draws its own overlay; `event.comp` is the pointer in comp pixels at any zoom, which is also the position
-of a layer in the comp. The null and its position go in one `engine.batch`, so one undo removes the pin. The
-tool records a pin only after the app made the null, so a failed click leaves nothing behind.
+of a layer in the comp. The null and its position go in one `DocEdit`, where the second step names the null
+through the reference the first returned, so one undo removes the pin. The tool records a pin only after the
+app applied the edit, so a failed click leaves nothing behind. The fake document types transform properties
+as numbers, so the test first declares position as a 3D point (`doc_taking_pins` in `tests.rs`).
 
 `plugins/cookbook/src/pin.rs`:
 
 ```rust plugins/cookbook/src/pin.rs
+use craft_plugin::doc::LayerKind;
+use craft_plugin::doc_core::{self, DocEdit, DocOp, DocValue, motion};
 use craft_plugin::prelude::*;
+
+use crate::nulls::open_comp;
 
 #[derive(Default)]
 pub struct Pin {
@@ -643,11 +675,12 @@ pub struct Pin {
 }
 
 fn add_null(name: &str, at: [f64; 2]) -> Result<()> {
-    let steps = json!([
-        { "command": "layer.newNull", "params": { "name": name } },
-        { "command": "prop.set", "params": { "layer": "$1.layer", "path": "transform/position", "value": [at[0], at[1], 0.0] } },
-    ]);
-    host::command("engine.batch", json!({ "label": "Add Pin", "steps": steps }))?;
+    let comp = open_comp()?;
+    let mut edit = DocEdit::new("Add Pin");
+    let null = edit.step(motion::new_layer(comp.into(), &LayerKind::Null, name));
+    let position = DocValue::Point(vec![at[0], at[1], 0.0]);
+    edit.step(DocOp::Set { node: null, prop: "transform/position".into(), value: position });
+    doc_core::edit(edit)?;
     Ok(())
 }
 
@@ -672,12 +705,13 @@ impl Tool for Pin {
 #[test]
 fn the_pin_tool_adds_a_null_where_it_is_clicked_in_one_undo_step_and_rings_the_pointer() {
     let plugin = TestPlugin::of(crate::plugin);
+    plugin.set_doc(doc_taking_pins());
     let overlay = plugin.tool("pin", pointer(ToolEventKind::Down, [10.0, 20.0])).unwrap();
-    let steps = json!([
-        { "command": "layer.newNull", "params": { "name": "Pin 1" } },
-        { "command": "prop.set", "params": { "layer": "$1.layer", "path": "transform/position", "value": [10.0, 20.0, 0.0] } },
-    ]);
-    assert_eq!(plugin.commands(), [("engine.batch".to_string(), json!({ "label": "Add Pin", "steps": steps }))]);
+    let doc = plugin.doc();
+    assert_eq!(doc.undo_steps(), ["Add Pin"]);
+    assert_eq!(named(&doc), ["Pin 1"]);
+    let position = doc.prop(doc.layers()[0].id, &PropPath::from("transform/position")).and_then(|prop| prop.value.clone());
+    assert_eq!(position, Some(MotionValue::List(vec![10.0, 20.0, 0.0])));
     let Shape::Circle { center, radius, .. } = &overlay.marks[1].shape else { panic!("{:?}", overlay.marks) };
     assert_eq!((*center, *radius), ([10.0, 20.0], 8.0));
 }

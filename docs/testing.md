@@ -167,6 +167,16 @@ successful latest runs, and at least one comparable resource metric per run. Fai
 missing coverage, empty results and wall-time-only measurements cannot pass the gate. Omit
 `--fail-over` for an exploratory partial comparison; failed latest runs remain visible.
 
+The repository's plug-ins have four timings of their own, each with `--help`. They run on this machine only when asked,
+need the kit's `craft-ext` ([quickstart](plugin-quickstart.md)) where they build a plug-in, and empty only an `--out`
+folder an earlier run made:
+
+- `cargo xtask bench app`: a 1080p solid, built-in effects and Lumen Glow, on the CPU, the GPU and from the cache.
+- `cargo xtask bench projects`: wall time, peak memory and per-effect times of three projects with Lumen Glow, Retro
+  and Halo.
+- `cargo xtask bench start`: `effectcraft-cli info` with 0, 20 and 100 plug-ins, sandboxed and native, cold and warm.
+- `cargo xtask bench retro`: Retro's two effects on a test card, sandboxed, native and on the GPU.
+
 ## Unexpected desktop exit diagnostics
 
 The desktop starts a separate, lightweight reporter before loading fonts, projects or the GPU.
