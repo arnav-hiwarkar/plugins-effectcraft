@@ -7,6 +7,7 @@ mod data_only;
 mod forge;
 mod gate;
 mod gpu;
+mod hooks;
 mod lumen;
 mod media;
 #[path = "../support/native_helper.rs"]
