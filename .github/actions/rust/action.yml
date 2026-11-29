@@ -7,6 +7,9 @@ inputs:
   cache-key:
     description: Extra key so parallel jobs keep separate caches
     default: ""
+  toolchain:
+    description: Rust toolchain to install and make the default
+    default: stable
   shared-key:
     description: Cache key shared by jobs on every branch, in place of the job id
     default: ""
@@ -30,9 +33,11 @@ runs:
         execute_install_scripts: true
     - name: Install Rust targets and components
       shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
       run: |
-        rustup toolchain install stable --profile minimal --component clippy,rustfmt
-        rustup default stable
+        rustup toolchain install "$TOOLCHAIN" --profile minimal --component clippy,rustfmt
+        rustup default "$TOOLCHAIN"
         rustup target add wasm32-unknown-unknown
     - uses: Swatinem/rust-cache@v2
       with:

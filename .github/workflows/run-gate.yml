@@ -1,8 +1,5 @@
 name: Run gate
 
-# Tier 1 (run/**): fmt, clippy and nextest on the unit's crates. Tier 2 (integ/**, plugins): the
-# whole workspace, with the UI crate's tests in their own job. Only plugins saves the build cache;
-# every other branch restores it.
 on:
   push:
     branches: [plugins, "run/**", "integ/**"]
@@ -51,6 +48,7 @@ jobs:
       - uses: rui314/setup-mold@v1
       - uses: ./.github/actions/rust
         with:
+          toolchain: 1.97.1
           shared-key: lint
           save-if: ${{ github.ref == 'refs/heads/plugins' }}
           cache-workspace-crates: true
@@ -100,6 +98,7 @@ jobs:
       - uses: rui314/setup-mold@v1
       - uses: ./.github/actions/rust
         with:
+          toolchain: 1.97.1
           shared-key: ${{ steps.scope.outputs.tier == '1' && contains(steps.scope.outputs.packages, 'effectcraft-ui-egui') && 'test-ui' || 'test' }}
           save-if: ${{ github.ref == 'refs/heads/plugins' }}
           cache-workspace-crates: true
@@ -113,6 +112,7 @@ jobs:
           ARGS: ${{ steps.crates.outputs.args }}
           TIER: ${{ steps.scope.outputs.tier }}
           FILTER: ${{ steps.scope.outputs.filter }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: |
           args=($ARGS)
           if [ "$TIER" = 2 ]; then args+=(--exclude effectcraft-ui-egui); fi
@@ -135,11 +135,15 @@ jobs:
       - uses: rui314/setup-mold@v1
       - uses: ./.github/actions/rust
         with:
+          toolchain: 1.97.1
           shared-key: test-ui
           save-if: ${{ github.ref == 'refs/heads/plugins' }}
           cache-workspace-crates: true
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.150
-      - run: cargo nextest run --profile ci -p effectcraft-ui-egui --locked --no-fail-fast
+      - name: UI tests
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: cargo nextest run --profile ci -p effectcraft-ui-egui --locked --no-fail-fast
       - *junit
