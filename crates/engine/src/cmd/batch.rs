@@ -97,15 +97,7 @@ fn batch(s: &mut Session, p: &Value) -> Result<Value> {
                     // this process-monotonic high-water mark, and rewinding it would reuse a
                     // stamp (letting a wide-selection composition look current). An unrelated
                     // failed batch did not advance it, so its value stays exactly as it was.
-                    let edited = crate::commands::text_edit::active_editor_snapshot(s);
-                    let interim_revision = s.ime_revision;
-                    s.project = project;
-                    s.history = history;
-                    s.state = state;
-                    s.events.truncate(event_mark);
-                    s.sanitize_after_replacement(edited.as_ref());
-                    s.ime_revision = s.ime_revision.max(interim_revision);
-                    s.bump();
+                    restore(s, project, history, state, event_mark);
                     "; the batch was rolled back (nothing changed)".to_string()
                 } else {
                     fold(s, &project, &history, &label);
@@ -117,6 +109,37 @@ fn batch(s: &mut Session, p: &Value) -> Result<Value> {
     }
     fold(s, &project, &history, &label);
     Ok(json!({"steps": results.len(), "results": results}))
+}
+
+/// Puts the project, history and editor state back as they were before steps that failed, and drops the events
+/// those steps published.
+fn restore(s: &mut Session, project: Arc<effectcraft_project::Project>, history: crate::History, state: crate::EditorState, event_mark: usize) {
+    let edited = crate::commands::text_edit::active_editor_snapshot(s);
+    let interim_revision = s.ime_revision;
+    s.project = project;
+    s.history = history;
+    s.state = state;
+    s.events.truncate(event_mark);
+    s.sanitize_after_replacement(edited.as_ref());
+    s.ime_revision = s.ime_revision.max(interim_revision);
+    s.bump();
+}
+
+/// Runs `steps` as an atomic [`batch`] runs its steps: one undo step named `label`, or, when they fail, the
+/// project, history and editor state as they were before.
+pub(crate) fn atomic<T>(s: &mut Session, label: &str, steps: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+    let (project, history, state) = (s.project.clone(), s.history.clone(), s.state.clone());
+    let event_mark = s.events.len();
+    match steps(s) {
+        Ok(done) => {
+            fold(s, &project, &history, label);
+            Ok(done)
+        }
+        Err(error) => {
+            restore(s, project, history, state, event_mark);
+            Err(error)
+        }
+    }
 }
 
 /// Fold the undo steps recorded since the project was `snap` into one step called `label`.
