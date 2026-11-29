@@ -40,9 +40,10 @@ const EFFECT_ENTRIES: &[&str] = &["box_h", "box_v", "directional", "glow_bright"
 /// can't unroll `classic3d`'s loops, #613) leaves its work to the CPU.
 const EXT_ENTRIES: &[&str] = &["classic3d"];
 
-/// What every kernel module starts with: the shared helpers and bindings, and `kernels.wgsl`
+/// What every kernel module starts with: the kit's shared helpers and bindings (`common.wgsl`, the first part of
+/// [`craft_plugin_wgpu::PRELUDE`]), and `kernels.wgsl`
 /// (the compositor's kernels, which declare `out` and helpers the effect files use).
-const BASE_WGSL: [&str; 2] = [include_str!("shaders/common.wgsl"), include_str!("shaders/kernels.wgsl")];
+const BASE_WGSL: [&str; 2] = [craft_plugin_wgpu::PRELUDE[0], include_str!("shaders/kernels.wgsl")];
 
 /// The family whose module also gets the adapter's median implementation
 /// ([`crate::fx_noise::MedianKernel::source`]), chosen when the context is created.
@@ -611,7 +612,7 @@ impl Pool {
     }
 }
 
-/// Uniform parameter block shared by every kernel (see `shaders/common.wgsl`).
+/// Uniform parameter block shared by every kernel (see the kit's `common.wgsl` in [`craft_plugin_wgpu::PRELUDE`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Params {
     pub u: [[u32; 4]; 4],
