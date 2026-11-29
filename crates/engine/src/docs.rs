@@ -34,6 +34,9 @@ fn number(unit: Unit) -> PropType {
     PropType::Number { unit }
 }
 
+/// Written on an effect, the name of one of its presets (the `<name>` of a catalogue preset `<effect>/<name>`):
+/// the effect's parameters take the preset's values. It is never read back.
+pub const APPLY_PRESET: &str = "apply_preset";
 const TRANSFORM: [(&str, u8); 3] = [("anchor", 3), ("position", 3), ("scale", 3)];
 const SEPARATED: [&str; 3] = ["positionX", "positionY", "positionZ"];
 const ANGLES: [&str; 5] = ["rotation", "rotationX", "rotationY", "skew", "skewAxis"];
@@ -115,7 +118,10 @@ fn build_schema() -> Schema {
     for kind in &mut schema.kinds {
         match kind.name.as_str() {
             motion::LAYER => kind.props.push(PropSpec::new("transform", PropType::Struct(transform.clone())).writable()),
-            motion::EFFECT => kind.props.extend(params.iter().filter(|param| !matches!(param.name.as_str(), "effect" | "uid")).cloned()),
+            motion::EFFECT => {
+                kind.props.push(PropSpec::new(APPLY_PRESET, PropType::Text).writable());
+                kind.props.extend(params.iter().filter(|param| !matches!(param.name.as_str(), "effect" | "uid" | APPLY_PRESET)).cloned());
+            }
             _ => {}
         }
     }
@@ -624,8 +630,9 @@ fn descendants(project: &Project, under: NodeRef, into: &mut Vec<NodeInfo>) {
 
 /// Everything of the asked kinds the app can run now, each once: effects and commands, the app's own and the
 /// running plugins', and presets (animation presets, the presets an effect comes with, the ones plugins bring
-/// and the user's own). A preset of an effect is `<effect>/<name>` in the effect's category; a plugin's command
-/// is `<plugin>.<command>`. EffectCraft has no transitions to list.
+/// and the user's own). A preset of an effect is `<effect>/<name>` in the effect's category, applied by writing
+/// its name to the effect's [`APPLY_PRESET`]; a plugin's command is `<plugin>.<command>`. EffectCraft has no
+/// transitions to list.
 fn catalogue(session: &Session, kinds: &BTreeSet<CatalogueKind>) -> Vec<CatalogueItem> {
     let item = |id: String, name: &str, category: &str, kind: CatalogueKind, owner: Option<&str>| CatalogueItem {
         id,

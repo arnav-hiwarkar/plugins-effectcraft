@@ -321,7 +321,10 @@ mod catalogue {
     use effectcraft_keyframe::Value;
     use effectcraft_project::ParamUi;
 
+    use craft_plugin::doc_core::motion;
+
     use super::{Doc, doc, read};
+    use crate::docs;
     use crate::plugin_hooks::{PluginHook, PluginPreset, PluginSide, PluginVeto};
     use crate::plugin_presets::{PresetValues, UserPresets};
     use crate::{PluginItem, Session};
@@ -463,6 +466,58 @@ mod catalogue {
             presets.iter().any(|item| item.owner.is_none() && !item.id.contains('/') && !item.category.is_empty()),
             "the app's own animation presets are listed"
         );
+        dynamic::unregister(PROBE);
+    }
+
+    #[test]
+    fn a_catalogue_preset_of_one_effect_is_applied_with_its_effect_in_one_undo_step() {
+        use craft_plugin::doc_core::{DocEdit, DocMade, DocOp, DocValue, NodeRef};
+
+        let mut doc = doc();
+        register_glow();
+        let (solid, null) = (doc.solid, doc.null);
+        let presets = listed(&mut doc, &[CatalogueKind::Preset]);
+        let calm = named(&presets, "test.cat.glow/Calm")[0].clone();
+        let (effect, preset) = calm.id.split_once('/').unwrap();
+        let text = |text: &str| DocValue::Text(text.into());
+        let with_preset = |layer: NodeRef, preset: &str| DocOp::Create {
+            kind: motion::EFFECT.into(),
+            parent: layer.into(),
+            index: None,
+            props: vec![("effect".into(), text(effect)), (docs::APPLY_PRESET.into(), text(preset))],
+        };
+        let mut no_data = |_: &mut Session, _: Option<effectcraft_project::LayerId>, _: &str, _: Option<&[u8]>| Err("no plugin data in this test".to_string());
+        let mut apply = |doc: &mut Doc, label: &str, ops: Vec<DocOp>| docs::edit(&mut doc.s, &DocEdit { label: label.into(), ops }, &mut no_data);
+        let amount = |doc: &mut Doc, effect: NodeRef| match read(doc, DocRead::Get { node: effect, props: vec!["amount".into()], at: None }) {
+            DocInfo::Values(values) => values,
+            other => panic!("{other:?}"),
+        };
+        let steps = doc.s.history.undo.len();
+
+        let made = apply(&mut doc, "Apply Calm", vec![with_preset(solid, preset), with_preset(null, preset)]).unwrap();
+        let [DocMade::Node(on_solid), DocMade::Node(on_null)] = made[..] else { panic!("{made:?}") };
+        for effect in [on_solid, on_null] {
+            assert_eq!(amount(&mut doc, effect), vec![Some(DocValue::Number(2.0))], "the effect starts with the preset's values");
+        }
+        assert_eq!(doc.s.history.undo.len(), steps + 1, "both effects and their preset are one undo step");
+        assert_eq!(doc.s.history.undo.last().map(|(label, _)| label.as_str()), Some("Apply Calm"));
+
+        let plain = DocOp::Create { kind: motion::EFFECT.into(), parent: null.into(), index: None, props: vec![("effect".into(), text(effect))] };
+        let again = DocOp::Set { node: craft_plugin::doc_core::Ref::Made { made: 0 }, prop: docs::APPLY_PRESET.into(), value: text(preset) };
+        let made = apply(&mut doc, "Calm Later", vec![plain, again]).unwrap();
+        let DocMade::Node(later) = made[0] else { panic!("{made:?}") };
+        assert_eq!(amount(&mut doc, later), vec![Some(DocValue::Number(2.0))], "an effect already there takes a preset too");
+
+        let before = (doc.s.project.clone(), doc.s.history.undo.len());
+        let refused = apply(&mut doc, "Apply Nothing", vec![with_preset(solid, "No Such Preset")]).unwrap_err();
+        assert!(refused.contains("No Such Preset"), "{refused}");
+        assert!(Arc::ptr_eq(&doc.s.project, &before.0) && doc.s.history.undo.len() == before.1, "an unknown preset leaves no effect behind");
+
+        doc.s.execute("edit.undo", serde_json::json!({})).unwrap();
+        doc.s.execute("edit.undo", serde_json::json!({})).unwrap();
+        assert_eq!(docs::kind_of(&doc.s.project, on_solid), None, "one undo takes the effects of that edit off both layers");
+        let schema = docs::SchemaCache::default().schema();
+        assert!(schema.kind(motion::EFFECT).unwrap().prop(docs::APPLY_PRESET).is_some_and(|prop| prop.writable && !prop.animatable));
         dynamic::unregister(PROBE);
     }
 
