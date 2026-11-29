@@ -30,7 +30,7 @@ fn a_before_export_hook_can_read_the_comp() {
 fn a_save_while_a_command_waits_on_a_form_does_not_block() {
     let mut app = app("test.hooks-save-form", &["document.read", "document.write"]);
     let mut panels = Panels::default();
-    panels.command(&app.session, &app.id, "ask").unwrap();
+    panels.command(&app.session, &app.id, "ask", Default::default()).unwrap();
     pump(&mut app, &mut panels, |app, _| effectcraft_plugin::asked_form(&app.session, |_| ()).is_some());
 
     let dir = tempfile::tempdir().unwrap();

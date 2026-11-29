@@ -958,7 +958,14 @@ fn phase_menu(app: &mut EffectcraftApp, ui: &mut egui::Ui, ectx: &EvalCtx, v: &m
             ui.close();
         }
         if let Some(params) =
-            crate::menus::plugin_context_section(ui, &app.session.plugin_items, effectcraft_engine::PluginContext::Viewer, &mut app.auto, "viewer.context")
+            crate::menus::plugin_context_section(
+                ui,
+                &app.session.plugin_items,
+                effectcraft_engine::PluginContext::Viewer,
+                hits.first().map(|(id, _)| *id),
+                &mut app.auto,
+                "viewer.context",
+            )
         {
             context_actions.push(("plugin.run".to_owned(), params));
         }
