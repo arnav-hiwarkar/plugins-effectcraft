@@ -15,6 +15,7 @@ const MAX_SAMPLES: f64 = 16.0;
 params! {
     struct Settings {
         mask: usize = mask("Mask"),
+        all_masks: bool = checkbox("All Masks", false),
         width: f64 = slider("Width", 6.0, 0.0..=400.0).soft(0.5..=60.0).log(),
         colour: [f32; 4] = color("Colour", [0.35, 0.8, 1.0, 1.0]),
         start: f64 = percent("Start", 0.0),
@@ -82,9 +83,10 @@ impl Effect for Stroke {
     fn render(&self, cx: &Cx, frame: &mut Frame) -> Result<()> {
         let settings = Settings::read(cx);
         let masks = cx.masks();
-        let chosen: Vec<&MaskPath> = match settings.mask {
-            0 => masks.iter().collect(),
-            n => masks.get(n - 1).into_iter().collect(),
+        let chosen: Vec<&MaskPath> = match (settings.all_masks, settings.mask) {
+            (true, _) => masks.iter().collect(),
+            (false, 0) => Vec::new(),
+            (false, n) => masks.get(n - 1).into_iter().collect(),
         };
         let scale = number(cx.scale).max(1e-3);
         let segments: Vec<Segment> = chosen.into_iter().flat_map(|mask| segments(&Path::of(mask), &settings, scale)).collect();
