@@ -849,7 +849,8 @@ pub fn inspect(app: &EffectcraftApp, ctx: &egui::Context) -> Value {
         let automation_id = automation.map(|e| e.id.as_str());
         json!({"id": format!("{:016x}", id.value()), "rect": rect, "automationId": automation_id, "registryCandidates": candidates})
     });
-    let mut ui = json!(app.ui);
+    // A plug-in panel leaves the app as its name, never as its slot of this run.
+    let mut ui = crate::dock::named(&app.ui, &app.ui.plugin_panels);
     // The viewer's Resolution is the active comp's (kept in the project).
     if let Some(v) = ui.get_mut("viewer").and_then(Value::as_object_mut) {
         v.insert("res".into(), json!(app.viewer_res()));
@@ -980,6 +981,26 @@ pub fn encode_png(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn inspect_names_a_plugin_panel_wherever_the_ui_state_holds_it() {
+        use crate::dock::PanelKind;
+        const NAME: &str = "plugin.test.probe.counter";
+        let mut app = crate::EffectcraftApp::new(effectcraft_engine::Session::default());
+        let counter = PanelKind::plugin(&mut app.ui.plugin_panels, "test.probe", "counter");
+        app.apply_dock(craft_behavior::dock::Action::open(counter, None)).unwrap();
+        app.ui.focused = counter;
+        app.ui.maximized = Some(counter);
+        app.ui.saved_workspaces.insert("Mine".into(), app.ui.dock.clone());
+        assert!(serde_json::json!(app.ui.dock).to_string().contains("plugin-slot:"), "inside the app the panel is its slot");
+
+        let inspected = super::inspect(&app, &egui::Context::default());
+        let ui = &inspected["ui"];
+        assert_eq!((&ui["focused"], &ui["maximized"]), (&serde_json::json!(NAME), &serde_json::json!(NAME)));
+        assert!(ui["dock"].to_string().contains(NAME), "{}", ui["dock"]);
+        assert!(ui["saved_workspaces"]["Mine"].to_string().contains(NAME), "{}", ui["saved_workspaces"]);
+        assert!(!inspected.to_string().contains("plugin-slot:"), "no slot number leaves the app");
+    }
+
     #[test]
     fn a_native_render_with_no_running_jobs_still_checks_its_own_completion() {
         let waiter = super::JobWaiter {

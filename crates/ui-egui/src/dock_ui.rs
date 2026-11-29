@@ -37,7 +37,7 @@ pub fn default_float_rect(screen: Rect) -> Rect {
 fn panel_param(value: &Value, slots: &mut dock::Slots) -> Result<PanelKind, String> {
     match value.as_str() {
         Some(name) => PanelKind::from_name(name, slots).ok_or(format!("unknown panel `{name}`")),
-        None => serde_json::from_value::<PanelKind>(value.clone()).map_err(|_| "unknown `panel`".to_string()),
+        None => dock::slotted::<PanelKind>(value.clone(), slots).map_err(|_| "unknown `panel`".to_string()),
     }
 }
 
@@ -65,7 +65,9 @@ pub(crate) fn route(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, par
             Some(Ok(json!({"docking": dock::named(&app.ui.dock, &app.ui.plugin_panels)})))
         }
         "ui.dock" => Some((|| {
-            let command = DockCommand::parse("ui.dock", params).map_err(|error| format!("invalid ui.dock params: {error}"))?;
+            let mut params = params.clone();
+            dock::slots_for_names(&mut params, &mut app.ui.plugin_panels);
+            let command = DockCommand::parse("ui.dock", &params).map_err(|error| format!("invalid ui.dock params: {error}"))?;
             app.run_dock_command(ctx, command)?;
             Ok(json!({"docking": dock::named(&app.ui.dock, &app.ui.plugin_panels)}))
         })()),
@@ -80,6 +82,8 @@ pub(crate) fn route(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, par
                     }
                 }
             }
+            // A plug-in panel named inside an `action` or a `placement`.
+            dock::slots_for_names(&mut params, &mut app.ui.plugin_panels);
             let command = DockCommand::parse(id, &params).map_err(|error| format!("invalid docking command: {error}"))?;
             app.run_dock_command(ctx, command)?;
             Ok(Value::Null)
@@ -974,6 +978,39 @@ fn handed_over_to_the_timeline(drops: impl Iterator<Item = (PanelKind, bool)>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_docking_commands_take_a_plugin_panel_by_its_name() {
+        use craft_behavior::dock::DockPlacement;
+        const NAME: &str = "plugin.test.probe.counter";
+        let mut app = EffectcraftApp::new(effectcraft_engine::Session::default());
+        let ctx = egui::Context::default();
+        let invoke = |app: &mut EffectcraftApp, id: &str, params: Value| crate::menus::invoke(app, &ctx, id, params);
+
+        let reply = invoke(&mut app, "ui.dock", json!({"operation": "open", "panel": NAME})).unwrap();
+        let counter = PanelKind::plugin(&mut app.ui.plugin_panels, "test.probe", "counter");
+        assert!(app.ui.dock.is_open(counter), "`ui.dock` opens the panel its name names");
+        let docking = reply["docking"].to_string();
+        assert!(docking.contains(NAME) && !docking.contains("plugin-slot:"), "{docking}");
+
+        invoke(&mut app, "ui.dock", json!({"action": {"Close": {"panel": NAME}}})).unwrap();
+        assert!(!app.ui.dock.is_open(counter), "a raw action of `ui.dock` reads the name too");
+        invoke(&mut app, "ui.dock", json!({"operation": "open", "panel": NAME})).unwrap();
+
+        invoke(&mut app, "window.panel.layout", json!({"action": {"Close": {"panel": NAME}}})).unwrap();
+        assert!(!app.ui.dock.is_open(counter), "`window.panel.layout` reads the name in its action");
+        invoke(&mut app, "ui.dock", json!({"operation": "open", "panel": NAME})).unwrap();
+
+        let placement = dock::named(&DockPlacement::tab(Some(counter)), &app.ui.plugin_panels);
+        assert!(placement.to_string().contains(NAME), "{placement}");
+        invoke(&mut app, "window.panel.move", json!({"panel": "Project", "anchor": NAME, "placement": placement})).unwrap();
+        let group = app.ui.dock.group_of(PanelKind::Project);
+        let place = |panel: PanelKind| group.iter().position(|other| *other == panel);
+        assert!(
+            place(PanelKind::Project).zip(place(counter)).is_some_and(|(project, counter)| project + 1 == counter),
+            "Project is the tab before the plug-in panel: {group:?}"
+        );
+    }
 
     /// A drop handed over by a floating window says which panel it landed on; only the Timeline
     /// turns it into a layer instead of a project item. A drop without files must not count, or
