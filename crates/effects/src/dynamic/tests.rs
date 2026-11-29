@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use effectcraft_keyframe::Value;
 use effectcraft_project::ParamUi;
 
-use super::{DynamicEffect, DynamicParam, register};
+use super::{DynamicEffect, DynamicParam, Effects, register};
+use crate::contributed::{PresetValues, lut_reference};
 use crate::{Buf, EffectCtx, Image, Params};
 
 const WHITE: [f32; 4] = [1.0; 4];
@@ -64,4 +65,37 @@ fn an_identity_effect_passes_its_input_through_without_rendering() {
     assert_eq!(renders.load(Ordering::SeqCst), 1);
     assert!(pixels.iter().all(|px| *px == WHITE));
     assert_eq!(margin, Some(12.0));
+}
+
+#[test]
+fn two_effect_registries_keep_their_own_plugins_and_generation() {
+    let (one, other) = (Effects::default(), Effects::default());
+    let id = "test.registry.tint";
+    one.register(tint(id, Arc::default()));
+    assert!(one.get(id).is_some() && other.get(id).is_none());
+    assert_eq!((one.owners(), other.owners()), (vec!["test.identity".to_string()], Vec::new()));
+    assert!(one.generation() > other.generation());
+
+    let before = one.snapshot();
+    other.register(tint(id, Arc::default()));
+    assert!(one.changed_since(&before).is_empty(), "another registry's plug-in changes nothing here");
+    one.unregister("test.identity");
+    assert_eq!(one.changed_since(&before), [id.to_string()].into());
+    assert!(one.get(id).is_none() && other.get(id).is_some());
+}
+
+#[test]
+fn contributed_presets_and_luts_belong_to_their_registry() {
+    let (one, other) = (Effects::default(), Effects::default());
+    let values: PresetValues = vec![("amount".into(), Value::Scalar(1.0))];
+    let preset = ("ec.blur.gaussian".to_string(), "Soft".to_string(), values.clone());
+    let lut = ("Warm".to_string(), "warm.cube".to_string(), "/looks/warm.cube".to_string());
+    one.replace("acme.looks", vec![preset], vec![lut]);
+    let warm = lut_reference("acme.looks", "warm.cube");
+    assert_eq!(one.presets("ec.blur.gaussian"), [("Soft".to_string(), values)]);
+    assert_eq!(one.resolve_lut(&warm).as_deref(), Some("/looks/warm.cube"));
+    assert!(other.presets("ec.blur.gaussian").is_empty() && other.luts().is_empty());
+    assert_eq!(other.resolve_lut(&warm), None);
+    one.remove("acme.looks");
+    assert!(one.presets("ec.blur.gaussian").is_empty() && one.luts().is_empty());
 }
