@@ -4,9 +4,6 @@ use std::process::Command;
 pub(crate) fn stage_helper() {
     static STAGED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     STAGED.get_or_init(|| {
-        if std::env::var_os("CRAFT_PLUGIN_HELPER").is_some() {
-            return;
-        }
         let built = build_helper();
         let test = std::env::current_exe().expect("the test executable has a path");
         let beside_test = test.with_file_name("craft-plugin-helper");
