@@ -3,6 +3,8 @@ use craft_plugin::doc_core::{self, CatalogueItem, CatalogueKind, DocEdit, DocOp,
 use craft_plugin::prelude::*;
 
 pub const NO_LAYERS: &str = "Select the layers to apply it to, then open the palette again.";
+/// How the app's id of a text animator preset starts; the rest is the preset its own command takes.
+const TEXT_PRESET: &str = "text:";
 
 /// The edit that puts `effect` on every one of `targets` with its preset `preset` applied. `apply_prop` is the
 /// effect's property that takes a preset's name, as the app's catalogue entry for the preset names it.
@@ -18,8 +20,8 @@ pub fn preset_edit(label: &str, apply_prop: &str, effect: &str, preset: &str, ta
 
 /// Runs `item` and says what happened. An effect, or a preset of one effect (`<effect>/<name>`, with the property
 /// that applies it named by its entry), goes onto every one of `targets` as one edit, so one undo takes it off
-/// them all. A command or any other preset runs as the app allows; what the app refuses comes back as its own
-/// reason.
+/// them all. A command, a text preset or an animation preset runs as the app allows, each through its own
+/// command; what the app refuses comes back as its own reason.
 pub fn run(item: &CatalogueItem, targets: &[NodeRef]) -> Result<String> {
     match item.kind {
         CatalogueKind::Effect => {
@@ -47,7 +49,10 @@ pub fn run(item: &CatalogueItem, targets: &[NodeRef]) -> Result<String> {
                 Ok(format!("Applied {} to {}.", item.name, layers(targets.len())))
             }
             None => {
-                host::command("anim.applyBuiltinPreset", json!({"preset": item.id}))?;
+                match item.id.strip_prefix(TEXT_PRESET) {
+                    Some(preset) => host::command("layer.applyTextPreset", json!({"preset": preset}))?,
+                    None => host::command("anim.applyBuiltinPreset", json!({"preset": item.id}))?,
+                };
                 Ok(format!("Applied {}.", item.name))
             }
         },

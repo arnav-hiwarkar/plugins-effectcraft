@@ -7,6 +7,8 @@ use crate::{items, run};
 
 pub const HINT: &str = "Type a name";
 const NOTHING: &str = "Nothing matches.";
+/// How the note starts that says a run was done but could not be put among the recent ones.
+pub const RECENT_NOT_KEPT: &str = "It will not be listed first next time:";
 
 #[derive(Default)]
 pub struct PalettePanel {
@@ -19,6 +21,8 @@ pub struct PalettePanel {
     picked: Option<usize>,
     done: String,
     refused: Option<String>,
+    /// Why the last run, though done, is not among the recent ones.
+    not_kept: Option<String>,
 }
 
 impl PalettePanel {
@@ -32,7 +36,7 @@ impl PalettePanel {
             return Ok(());
         }
         (self.items, self.recent) = (items::load()?, items::recent());
-        (self.opened, self.refused) = (Some(opened), None);
+        (self.opened, self.refused, self.not_kept) = (Some(opened), None, None);
         self.done.clear();
         self.query.clear();
         self.rank();
@@ -51,11 +55,15 @@ impl PalettePanel {
 
     fn run(&mut self, row: usize) {
         let Some(item) = self.shown.get(row).and_then(|at| self.items.get(*at)).cloned() else { return };
-        let ran = self.shared.targets().and_then(|targets| run::run(&item, &targets));
-        let kept = ran.and_then(|done| items::remember(&mut self.recent, &item).map(|()| done));
-        match kept {
-            Ok(done) => (self.done, self.refused) = (done, None),
-            Err(refused) => (self.done, self.refused) = (String::new(), Some(refused.0)),
+        // A run that went through stays done whatever becomes of the recent list: shown as refused, it would be
+        // run a second time.
+        match self.shared.targets().and_then(|targets| run::run(&item, &targets)) {
+            Ok(done) => {
+                let kept = items::remember(&mut self.recent, &item);
+                (self.done, self.refused) = (done, None);
+                self.not_kept = kept.err().map(|error| format!("{RECENT_NOT_KEPT} {}", error.0));
+            }
+            Err(refused) => (self.done, self.refused, self.not_kept) = (String::new(), Some(refused.0), None),
         }
         self.rank();
     }
@@ -95,7 +103,12 @@ impl Panel for PalettePanel {
         }
         match &self.refused {
             Some(refused) => ui.error(refused),
-            None if !self.done.is_empty() => ui.label(&self.done),
+            None if !self.done.is_empty() => {
+                ui.label(&self.done);
+                if let Some(not_kept) = &self.not_kept {
+                    ui.weak(not_kept);
+                }
+            }
             None if self.shown.is_empty() => ui.weak(NOTHING),
             None => {}
         }

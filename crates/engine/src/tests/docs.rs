@@ -543,6 +543,28 @@ mod catalogue {
     }
 
     #[test]
+    fn a_text_preset_in_the_catalogue_says_it_is_one_and_its_command_takes_the_rest_of_its_id() {
+        let mut doc = doc();
+        let presets = listed(&mut doc, &[CatalogueKind::Preset]);
+        let text: Vec<&CatalogueItem> = presets.iter().filter(|item| item.category == "Text").collect();
+        assert_eq!(text.len(), crate::commands::text_preset_list().len(), "every text animator preset is listed");
+        assert!(text.iter().all(|item| item.id.starts_with(docs::TEXT_PRESET)), "{text:?}");
+        assert!(presets.iter().all(|item| item.id.starts_with(docs::TEXT_PRESET) == (item.category == "Text")), "no other preset is marked as one");
+        let typewriter = named(&presets, "text:typewriter")[0];
+        let preset = typewriter.id.strip_prefix(docs::TEXT_PRESET).unwrap();
+
+        let refused = doc.s.execute("anim.applyBuiltinPreset", serde_json::json!({"preset": preset})).unwrap_err().to_string();
+        assert!(refused.contains("no animation preset"), "a text preset is not an animation preset: {refused}");
+        let title = doc.s.execute("layer.newText", serde_json::json!({"text": "Title"})).unwrap()["layer"].as_u64().unwrap();
+        doc.s.execute("layer.select", serde_json::json!({"layers": [title]})).unwrap();
+        let animators =
+            |doc: &Doc| doc.s.active_comp().unwrap().layer(effectcraft_project::LayerId(title)).unwrap().props.group("text/animators").unwrap().children.len();
+        let before = animators(&doc);
+        doc.s.execute("layer.applyTextPreset", serde_json::json!({"preset": preset})).unwrap();
+        assert!(animators(&doc) > before, "the selected text layer has the preset's animators");
+    }
+
+    #[test]
     fn transitions_are_an_empty_list() {
         let mut doc = doc();
         assert_eq!(listed(&mut doc, &[CatalogueKind::Transition]), []);

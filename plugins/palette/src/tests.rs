@@ -170,6 +170,52 @@ fn a_preset_is_applied_through_the_property_its_catalogue_entry_names() {
 }
 
 #[test]
+fn a_text_preset_runs_through_the_text_preset_command_and_an_animation_preset_through_its_own() {
+    let (plugin, layers) = opened(&[0]);
+    let mut doc = plugin.doc();
+    doc.catalogue.push(item(CatalogueKind::Preset, "text:typewriter", "Typewriter", "Text", None));
+    plugin.set_doc(doc);
+    plugin.run("open", Invoke { from: Trigger::Shortcut, selected: vec![layers[0]], ..Default::default() }).unwrap();
+    plugin.answer("layer.applyTextPreset", serde_json::Value::Null);
+    plugin.answer("anim.applyBuiltinPreset", serde_json::Value::Null);
+    let mut panel = plugin.panel(PANEL).unwrap();
+
+    panel.type_text(HINT, "typewriter").unwrap();
+    panel.press("Enter").unwrap();
+    assert!(panel.texts().contains(&"Applied Typewriter.".to_string()), "{:?}", panel.texts());
+    let ran = plugin.commands();
+    assert_eq!(ran.last(), Some(&("layer.applyTextPreset".to_string(), serde_json::json!({"preset": "typewriter"}))), "{ran:?}");
+    assert!(!ran.iter().any(|(id, _)| id == "anim.applyBuiltinPreset"), "{ran:?}");
+
+    panel.type_text(HINT, "fade in").unwrap();
+    panel.press("Enter").unwrap();
+    assert_eq!(plugin.commands().last(), Some(&("anim.applyBuiltinPreset".to_string(), serde_json::json!({"preset": "fade-in"}))));
+}
+
+#[test]
+fn a_run_stays_done_when_the_recent_list_cannot_be_kept() {
+    let (plugin, layers) = opened(&[0]);
+    std::fs::create_dir_all(plugin.data_dir().join("recent.json")).unwrap();
+    let steps = plugin.doc().undo_steps().len();
+    let mut panel = plugin.panel(PANEL).unwrap();
+
+    panel.type_text(HINT, "glow").unwrap();
+    panel.press("Enter").unwrap();
+    let texts = panel.texts();
+    assert!(texts.contains(&"Applied Glow to 1 layer.".to_string()), "the effect went on, and the panel says so: {texts:?}");
+    assert!(texts.iter().any(|text| text.starts_with(crate::panel::RECENT_NOT_KEPT)), "what went wrong with the list is said apart: {texts:?}");
+    assert_eq!(effects_on(&plugin, layers[0]), ["ec.stylize.glow"]);
+    assert_eq!(plugin.doc().undo_steps().len(), steps + 1, "it ran once");
+    assert_eq!(names(&panel).first().map(String::as_str), Some("Glow"), "this opening still ranks what just ran first");
+
+    panel.type_text(HINT, "save").unwrap();
+    plugin.reply("file.save", |_| Err("file.save is not offered to plugins".to_string()));
+    panel.press("Enter").unwrap();
+    let texts = panel.texts();
+    assert!(texts.iter().any(|text| text.contains("not offered")) && !texts.iter().any(|text| text.starts_with(crate::panel::RECENT_NOT_KEPT)), "{texts:?}");
+}
+
+#[test]
 fn an_effect_with_no_layer_selected_asks_for_one_and_changes_nothing() {
     let (plugin, layers) = opened(&[]);
     let steps = plugin.doc().undo_steps().len();
