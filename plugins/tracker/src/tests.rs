@@ -1,15 +1,21 @@
-use craft_plugin::{FrameRequest, Place};
-use craft_plugin_host::testing::{Picture, TestPlugin, json};
+use craft_plugin::doc::{DocValue as MotionValue, Key, LayerId, LayerInfo, LayerKind, PropPath};
+use craft_plugin::doc_core::{DocEdit, DocOp, DocRead, DocValue, NodeRef, OpKind, PropSpec, PropType, Time, Unit, motion};
+use craft_plugin::{AppEvent, FrameRequest, Place};
+use craft_plugin_host::testing::{FakeDoc, FakeProp, Picture, TestPlugin, json};
 use serde_json::Value;
 
+use crate::document::{Placed, box_read, require_flat};
+use crate::panel::APPLY_LABEL;
 use crate::track::{KEY, Track};
 
 const FPS: f64 = 10.0;
 const FRAMES: usize = 12;
 const SIDE: f64 = 16.0;
-const COMP: u64 = 5;
-const LAYER: u64 = 7;
-const TARGET: u64 = 9;
+const COMP: u64 = 2;
+const LAYER: u64 = 3;
+const TARGET: u64 = 4;
+const NOT_FLAT: &str = "the target layer must be a 2D layer with no parent and one Position property";
+const NOT_MAPPABLE: &str = "the tracked layer must not be scaled, rotated, skewed or animated, so its pixels map to the composition by one offset";
 
 fn truth(frame: f64) -> [f64; 2] {
     [60.0 + 2.3 * frame, 50.0 + 1.7 * frame]
@@ -34,7 +40,7 @@ fn square_at(time: f64) -> Picture {
 }
 
 fn square(request: &FrameRequest) -> Result<Picture, String> {
-    let pinned = request.ids && request.source && request.comp == Some(COMP.to_string()) && request.layer == Some(LAYER.to_string());
+    let pinned = request.ids && request.source && request.scope == Some(NodeRef(COMP)) && request.layer == Some(LAYER.to_string());
     if !pinned {
         return Err(format!("the tracker must read layer {LAYER} of comp {COMP} by id before its effects, not {request:?}"));
     }
@@ -116,77 +122,157 @@ fn the_stabilised_sequence_holds_the_square_within_half_a_pixel() {
     }
 }
 
-fn tree(parent: Value, three_d: bool, transform: Value) -> Value {
-    json!({"parent": parent, "switches": {"three_d": three_d}, "properties": {"children": [{"match": "transform", "children": transform}]}})
+fn transform_value(doc: &mut FakeDoc, layer: u64, prop: &str, value: MotionValue) {
+    let prop_value = FakeProp { value: Some(value), ..FakeProp::default() };
+    doc.set_prop(LayerId(layer), PropPath::from(format!("transform/{prop}").as_str()), prop_value).unwrap();
 }
 
-fn flat() -> Value {
-    json!([{"match": "anchor", "value": [80.0, 60.0, 0.0]}, {"match": "position", "value": [90.0, 55.0, 0.0]}, {"match": "scale", "value": [100.0, 100.0, 100.0]}, {"match": "rotation", "value": 0.0}])
+fn scene() -> FakeDoc {
+    let mut doc = FakeDoc::new();
+    doc.comp.frame_rate = FPS;
+    let number = PropType::Number { unit: Unit::Plain };
+    for kind in &mut doc.schema.kinds {
+        if kind.name == motion::LAYER {
+            let transform = kind.props.iter_mut().find(|prop| prop.name == "transform").unwrap();
+            let point = |name: &str| PropSpec::new(name, PropType::Point(3)).animatable();
+            let one = |name: &str| PropSpec::new(name, number.clone()).animatable();
+            transform.ty = PropType::Struct(vec![point("anchor"), point("position"), point("scale"), one("rotation")]);
+        }
+        if kind.name == motion::EFFECT {
+            let corner = |name: &str| PropSpec::new(name, PropType::Point(2)).animatable();
+            kind.props.extend([corner("min"), corner("max"), PropSpec::new("search", number.clone()).animatable()]);
+        }
+    }
+    for (layer, name) in [(LAYER, "Tracked"), (TARGET, "Target")] {
+        assert_eq!(doc.add_layer(name, LayerKind::Null), LayerId(layer));
+        transform_value(&mut doc, layer, "anchor", [80.0, 60.0, 0.0].into());
+        transform_value(&mut doc, layer, "position", [90.0, 55.0, 0.0].into());
+        transform_value(&mut doc, layer, "scale", [100.0, 100.0, 100.0].into());
+        transform_value(&mut doc, layer, "rotation", 0.0.into());
+    }
+    doc
 }
 
-fn apply_with(target: Value) -> (TestPlugin, Track, Vec<String>) {
+fn apply_with(doc: FakeDoc) -> (TestPlugin, Track, Vec<String>) {
     let (plugin, track) = tracked();
-    plugin.answer("comp.info", json!({"id": COMP}));
-    plugin.reply("layer.tree", move |params| Ok(if params["layer"] == TARGET { target.clone() } else { tree(Value::Null, false, flat()) }));
+    plugin.set_doc(doc);
     let mut panel = plugin.panel("tracker").unwrap();
-    panel.app_event(craft_plugin::AppEvent::Selection { layers: vec![LAYER, TARGET], properties: vec![], keyframes: 0 }).unwrap();
+    panel.app_event(AppEvent::Selection { layers: vec![NodeRef(LAYER), NodeRef(TARGET)], properties: vec![], keyframes: 0 }).unwrap();
     panel.click("Apply to Layer").unwrap();
     let texts = panel.texts();
     drop(panel);
     (plugin, track, texts)
 }
 
+fn edited(mut doc: FakeDoc, op: DocOp) -> FakeDoc {
+    let edit = DocEdit { label: "Setup".into(), ops: vec![op] };
+    doc.apply_edit(&edit, |_, _| Ok(Value::Null)).unwrap();
+    doc
+}
+
+fn position(doc: &FakeDoc) -> Vec<Key> {
+    doc.prop(LayerId(TARGET), &PropPath::from("transform/position")).map(|prop| prop.keys.clone()).unwrap_or_default()
+}
+
 #[test]
-fn apply_writes_one_comp_space_position_keyframe_per_tracked_frame_in_one_batch() {
-    let (plugin, track, texts) = apply_with(tree(Value::Null, false, flat()));
-    let (command, batch) = plugin.commands().pop().unwrap();
-    assert_eq!((command.as_str(), &batch["label"]), ("engine.batch", &json!("Tracker: Apply Track")));
-    let steps = batch["steps"].as_array().unwrap();
-    assert_eq!(steps.len(), FRAMES);
-    for (frame, (step, point)) in steps.iter().zip(&track.points).enumerate() {
-        let value = [point[0] + 10.0, point[1] - 5.0];
-        let expected = json!({"comp": COMP, "layer": TARGET, "path": "transform/position", "time": frame as f64 / FPS, "timeBase": "comp", "value": value});
-        assert_eq!((&step["command"], &step["params"]), (&json!("prop.addKey"), &expected));
+fn tracker_apply_track_is_one_undo_step() {
+    let (plugin, track, texts) = apply_with(scene());
+    let doc = plugin.doc();
+    assert_eq!(doc.undo_steps(), [APPLY_LABEL]);
+    assert!(plugin.commands().is_empty(), "{:?}", plugin.commands());
+    let keys = position(&doc);
+    assert_eq!(keys.len(), FRAMES);
+    for (frame, (key, point)) in keys.iter().zip(&track.points).enumerate() {
+        assert_eq!(key.time, frame as f64 / FPS);
+        assert_eq!(key.value, MotionValue::List(vec![point[0] + 10.0, point[1] - 5.0, 0.0]));
     }
     assert!(texts.contains(&format!("Wrote {FRAMES} position keyframes. One undo removes them.")), "{texts:?}");
+
+    let mut refusing = scene();
+    refusing.schema.kinds.iter_mut().find(|kind| kind.name == motion::LAYER).unwrap().ops.remove(&OpKind::SetKeys);
+    let (plugin, _, texts) = apply_with(refusing.clone());
+    assert_eq!(plugin.doc(), refusing);
+    assert!(texts.iter().any(|text| text.contains("SetKeys")), "{texts:?}");
 }
 
 #[test]
-fn apply_refuses_separated_3d_or_parented_targets_before_writing() {
-    let mut separated = flat();
-    separated.as_array_mut().unwrap().push(json!({"match": "positionX", "value": 0.0}));
-    for target in [tree(Value::Null, false, separated), tree(Value::Null, true, flat()), tree(json!(3), false, flat())] {
-        let (plugin, _, texts) = apply_with(target);
-        assert!(plugin.commands().iter().all(|(command, _)| command != "engine.batch"));
-        assert!(texts.iter().any(|text| text.contains("the target layer must be a 2D layer with no parent and one Position property")), "{texts:?}");
+fn apply_refuses_separated_or_parented_targets_before_writing() {
+    let mut separated = scene();
+    transform_value(&mut separated, TARGET, "positionX", 0.0.into());
+    let parent = DocValue::Node(Some(NodeRef(LAYER).into()));
+    let parented = edited(scene(), DocOp::Set { node: NodeRef(TARGET).into(), prop: "parent".into(), value: parent });
+    for target in [separated, parented] {
+        let (plugin, _, texts) = apply_with(target.clone());
+        assert_eq!(plugin.doc(), target);
+        assert!(texts.iter().any(|text| text == NOT_FLAT), "{texts:?}");
     }
 }
 
 #[test]
-fn track_samples_the_comp_frame_grid_and_reads_the_box_of_its_own_effect_by_id_at_its_first_frame() {
+fn a_3d_layer_is_not_flat() {
+    let info = |three_d| LayerInfo {
+        id: LayerId(TARGET),
+        name: "Target".into(),
+        index: 1,
+        kind: "null".into(),
+        span: [0.0, 1.0],
+        parent: None,
+        selected: false,
+        three_d,
+    };
+    let placed = |three_d| Placed { layer: info(three_d), transform: Default::default() };
+    let flat = |three_d| require_flat(&placed(three_d), "target").map_err(|error| error.0);
+    assert_eq!(flat(false), Ok(()));
+    assert_eq!(flat(true), Err(NOT_FLAT.to_string()));
+}
+
+#[test]
+fn apply_refuses_a_tracked_layer_that_does_not_map_to_the_comp_by_one_offset() {
+    let mut scaled = scene();
+    transform_value(&mut scaled, LAYER, "scale", [50.0, 50.0, 100.0].into());
+    let mut animated = scene();
+    let keyed = FakeProp { value: Some([90.0, 55.0, 0.0].into()), keys: vec![Key::default()], ..FakeProp::default() };
+    animated.set_prop(LayerId(LAYER), PropPath::from("transform/position"), keyed).unwrap();
+    let driven = [("prop", "transform/position"), ("text", "time")].map(|(name, text)| (name.into(), DocValue::Text(text.into())));
+    let expression = DocOp::Create { kind: motion::EXPRESSION.into(), parent: NodeRef(LAYER).into(), index: None, props: driven.to_vec() };
+    for source in [scaled, animated, edited(scene(), expression)] {
+        let (plugin, _, texts) = apply_with(source.clone());
+        assert_eq!(plugin.doc(), source);
+        assert!(texts.iter().any(|text| text == NOT_MAPPABLE), "{texts:?}");
+    }
+}
+
+#[test]
+fn track_samples_the_comp_frame_grid_and_reads_the_box_of_its_own_effect_by_id() {
     let plugin = TestPlugin::of(super::plugin);
-    let own = format!("effects/{}.{}/", plugin.plugin().manifest().id, plugin.plugin().contributions().effects[0].id);
-    plugin.frames(square);
-    plugin.answer("comp.info", json!({"id": COMP, "frameRate": FPS, "workArea": [0.06, 0.24]}));
-    plugin.reply("prop.get", move |params| {
-        let path = params["path"].as_str().unwrap_or_default();
-        match path.strip_prefix(&own) {
-            Some("min") => Ok(json!({"value": [50.3, 39.7]})),
-            Some("max") => Ok(json!({"value": [74.3, 63.7]})),
-            Some("search") => Ok(json!({"value": 6.0})),
-            _ => Err(format!("no property `{path}`")),
+    let own = format!("{}.{}", plugin.plugin().manifest().id, plugin.plugin().contributions().effects[0].id);
+    let mut doc = scene();
+    doc.comp.work_area = [0.06, 0.24];
+    for (effect, min, max) in [("other.blur", [1.0, 1.0], [5.0, 5.0]), (own.as_str(), [50.3, 39.7], [74.3, 63.7])] {
+        let (_, path) = doc.add_effect(LayerId(LAYER), effect).unwrap();
+        for (param, value) in [("min", MotionValue::from(min)), ("max", max.into()), ("search", 6.0.into())] {
+            let value = FakeProp { value: Some(value), ..FakeProp::default() };
+            doc.set_prop(LayerId(LAYER), path.join(&PropPath::from(param)), value).unwrap();
         }
-    });
+    }
+    plugin.set_doc(doc);
+    plugin.frames(square);
     let mut panel = plugin.panel("tracker").unwrap();
-    panel.app_event(craft_plugin::AppEvent::Selection { layers: vec![LAYER], properties: vec![], keyframes: 0 }).unwrap();
+    panel.app_event(AppEvent::Selection { layers: vec![NodeRef(LAYER)], properties: vec![], keyframes: 0 }).unwrap();
     panel.click("Track").unwrap();
     let track: Track = serde_json::from_value(plugin.wait(1).unwrap()).unwrap();
     assert_eq!((track.start, track.points.len()), (0.1, 2));
-    let reads: Vec<_> = plugin
-        .commands()
-        .into_iter()
-        .filter(|(command, _)| command == "prop.get")
-        .map(|(_, params)| (params["comp"].clone(), params["time"].clone()))
-        .collect();
-    assert!(reads.iter().all(|read| *read == (json!(COMP), json!(0.1))), "{reads:?}");
+    assert_eq!(track.points[0], [62.0, 52.0]);
+    assert!(matches!(box_read(NodeRef(1), track.start), DocRead::Get { at: Some(Time::Seconds(at)), .. } if at == track.start));
+    assert!(plugin.commands().is_empty(), "{:?}", plugin.commands());
+}
+
+#[test]
+fn tracking_a_layer_without_the_effect_asks_for_it() {
+    let plugin = TestPlugin::of(super::plugin);
+    plugin.set_doc(scene());
+    let mut panel = plugin.panel("tracker").unwrap();
+    panel.app_event(AppEvent::Selection { layers: vec![NodeRef(LAYER)], properties: vec![], keyframes: 0 }).unwrap();
+    panel.click("Track").unwrap();
+    assert!(panel.texts().contains(&"add Track and Stabilise to the layer first".to_string()), "{:?}", panel.texts());
 }
