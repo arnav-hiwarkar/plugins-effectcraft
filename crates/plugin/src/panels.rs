@@ -27,32 +27,48 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub(crate) fn run_command(session: &mut Session, loaded: Arc<Loaded>, command: &str, deadline: Instant) -> Result<(), String> {
+pub fn invoke_of(session: &Session, from: Trigger, clicked: Option<NodeRef>, args: Value) -> Invoke {
+    let comp = session.active_comp_id();
+    let selected: Vec<NodeRef> = session.state.selected_layers.iter().map(|layer| NodeRef(layer.0)).collect();
+    let selected = match clicked {
+        Some(clicked) if !selected.contains(&clicked) => vec![clicked],
+        _ => selected,
+    };
+    Invoke {
+        from,
+        scope: comp.map(|comp| NodeRef(comp.0)),
+        selected,
+        keys: effectcraft_engine::docs::selected_keys(session),
+        time: comp.map_or(0.0, |comp| session.time_of(comp).seconds()),
+        args,
+    }
+}
+
+pub(crate) fn run_command(session: &mut Session, loaded: Arc<Loaded>, command: &str, invoke: Invoke, deadline: Instant) -> Result<Value, String> {
     loaded.runnable(command)?;
     let asking = Arc::new(());
     let plugin = loaded.bundle.manifest.id.clone();
     let gesture = Some(Gesture::command(&loaded, command));
-    let invoke = Invoke { keys: effectcraft_engine::docs::selected_keys(session), ..Default::default() };
     let bound = bound(loaded, session, Arc::downgrade(&asking));
-    run_now(
-        session,
-        Request { key: Key::Command(plugin), bound, call: Call::Core(CoreCall::Command { command: command.to_string(), invoke }), edit: None, gesture },
-        deadline,
-    )
+    let call = Call::Core(CoreCall::Command { command: command.to_string(), invoke });
+    match run_now(session, Request { key: Key::Command(plugin), bound, call, edit: None, gesture }, deadline)? {
+        Reply::Answer(value) => Ok(value),
+        _ => Ok(Value::Null),
+    }
 }
 
 pub(crate) fn press_now(session: &mut Session, layer: u64, prop: u64, deadline: Instant) -> Result<(), String> {
     let asking = Arc::new(());
     let request = press_request(session, layer, prop, Arc::downgrade(&asking))?;
-    run_now(session, request, deadline)
+    run_now(session, request, deadline).map(drop)
 }
 
-fn run_now(session: &mut Session, request: Request, deadline: Instant) -> Result<(), String> {
+fn run_now(session: &mut Session, request: Request, deadline: Instant) -> Result<Reply, String> {
     let plugins = plugins(session).ok_or("plugins are not available")?;
     let asked = request.bound.clone();
     let wake: Waker = Arc::new(|| {});
     let queue = plugins.queue().clone();
-    queue.run_blocking(session, &asked, deadline, move || run(&request, &wake, false, &plugins).map(drop))?
+    queue.run_blocking(session, &asked, deadline, move || run(&request, &wake, false, &plugins))?
 }
 
 pub trait Clipboard: Send + Sync {
@@ -442,6 +458,7 @@ enum Reply {
     Panel(PanelReply, Option<String>),
     Overlay(Overlay),
     Value(Option<String>),
+    Answer(Value),
 }
 
 struct Posted {
@@ -523,9 +540,13 @@ fn run(request: &Request, wake: &Waker, forms: bool, plugins: &Plugins) -> Resul
             .call_on_lane(call, None, CallHost::Core(&mut host), &tickets)
             .map(|ControlsReply { widgets, value, topics, timers }| Reply::Panel(PanelReply { widgets, topics, timers, ..Default::default() }, value)),
         Call::Raster(RasterCall::Drag { .. }) => plugin.call_on_lane(call, None, CallHost::Raster(&mut host), &tickets).map(Reply::Value),
-        Call::Core(CoreCall::Command { .. }) => plugin.call_on_lane::<Value>(call, None, CallHost::Core(&mut host), &tickets).map(|_| Reply::Value(None)),
+        Call::Core(CoreCall::Command { .. }) => plugin.call_on_lane::<Value>(call, None, CallHost::Core(&mut host), &tickets).map(Reply::Answer),
         Call::Raster(RasterCall::Button { .. }) => plugin.call_on_lane(call, None, CallHost::Raster(&mut host), &tickets).map(|()| Reply::Value(None)),
         Call::Core(CoreCall::Event { .. }) => plugin.call_on_lane(call, None, CallHost::Core(&mut host), &tickets).map(|()| Reply::Value(None)),
+        Call::Core(CoreCall::Timer { invoke }) => match &invoke.from {
+            Trigger::Timer(name) => plugin.timer(&mut host, name, invoke.clone()).map(|_| Reply::Value(None)),
+            _ => plugin.call_on_lane(call, None, CallHost::Core(&mut host), &tickets).map(|()| Reply::Value(None)),
+        },
         Call::Core(_) => plugin.call_on_lane(call, None, CallHost::Core(&mut host), &tickets).map(Reply::Overlay),
         Call::Raster(_) => plugin.call_on_lane(call, None, CallHost::Raster(&mut host), &tickets).map(Reply::Overlay),
     }
@@ -736,26 +757,34 @@ impl Panels {
         }
         let seen = Seen::of(session);
         for event in self.seen.as_ref().map(|before| before.changes(&seen)).unwrap_or_default() {
-            if matches!(event, AppEvent::Selection { .. }) {
-                self.tell_listeners(session, &event);
-            }
+            self.tell_listeners(session, &event);
             self.slots.values_mut().for_each(|slot| slot.retained.notify(&event));
         }
         self.seen = Some(seen);
-        self.scheduled = self.slots.values().filter_map(|slot| slot.retained.next_due()).min();
+        self.run_timers(session, now);
+        let timers = running_plugins(session).iter().filter_map(|loaded| loaded.plugin.next_timer()).min();
+        self.scheduled = self.slots.values().filter_map(|slot| slot.retained.next_due()).chain(timers).min();
         self.scheduled.map(|due| due.saturating_sub(now))
     }
 
-    /// Tells each running plugin that listens to the topic of `event` about it, on the plugin's lane and ahead
-    /// of the panel calls of this frame. The call carries the selected keys and nothing else of the app's state.
+    fn run_timers(&mut self, session: &Session, now: Duration) {
+        for loaded in running_plugins(session) {
+            for name in loaded.plugin.due_timers(now) {
+                let plugin = loaded.bundle.manifest.id.clone();
+                let invoke = invoke_of(session, Trigger::Timer(name), None, Value::Null);
+                let bound = bound(loaded.clone(), session, Arc::downgrade(&self.open));
+                self.post(Request { key: Key::Listener(plugin), bound, call: Call::Core(CoreCall::Timer { invoke }), edit: None, gesture: None });
+            }
+        }
+    }
+
     fn tell_listeners(&mut self, session: &Session, event: &AppEvent) {
-        let keys = effectcraft_engine::docs::selected_keys(session);
         for loaded in running_plugins(session) {
             if !loaded.plugin.contributions().listens.contains(&event.topic()) {
                 continue;
             }
             let plugin = loaded.bundle.manifest.id.clone();
-            let invoke = Invoke { from: Trigger::Event(event.clone()), keys: keys.clone(), ..Default::default() };
+            let invoke = invoke_of(session, Trigger::Event(event.clone()), None, Value::Null);
             let bound = bound(loaded, session, Arc::downgrade(&self.open));
             self.post(Request { key: Key::Listener(plugin), bound, call: Call::Core(CoreCall::Event { invoke }), edit: None, gesture: None });
         }
@@ -799,7 +828,7 @@ impl Panels {
         self.notice.take()
     }
 
-    pub fn command(&mut self, session: &Session, plugin: &str, command: &str) -> Result<(), String> {
+    pub fn command(&mut self, session: &Session, plugin: &str, command: &str, invoke: Invoke) -> Result<(), String> {
         let loaded = running(session, plugin)?;
         loaded.runnable(command)?;
         let gesture = Some(Gesture::command(&loaded, command));
@@ -807,7 +836,7 @@ impl Panels {
         self.post(Request {
             key: Key::Command(plugin.to_string()),
             bound,
-            call: Call::Core(CoreCall::Command { command: command.to_string(), invoke: Default::default() }),
+            call: Call::Core(CoreCall::Command { command: command.to_string(), invoke }),
             edit: None,
             gesture,
         });

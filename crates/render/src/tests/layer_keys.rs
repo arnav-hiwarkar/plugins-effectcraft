@@ -184,3 +184,33 @@ fn a_frame_reader_above_an_effect_that_reads_another_layer_is_not_cached() {
     assert_eq!(cache::input_key(&ctx, &comp.layers[0], 1.0, false, false, 2), None);
     assert!(cache::input_key(&ctx, &comp.layers[0], 1.0, false, false, 1).is_some(), "the prefix before the reader keeps its key");
 }
+
+#[test]
+fn an_effect_outside_a_render_is_handed_its_own_params_the_layers_masks_and_a_host() {
+    let (p, cid) = scene();
+    let r = Renderer::new(&p, &NoFootage, RenderOpts::default());
+    let comp = p.comp(cid).unwrap();
+    let ctx = r.ctx(cid, comp, Tick::from_seconds_f64(0.5));
+    let layer = &comp.layers[0];
+    let (blur, masks, index, host) =
+        r.with_effect_ctx(&ctx, layer, 0, |fx| (fx.params.f("blurriness"), fx.env.masks.len(), fx.env.effect_index, fx.env.host.is_some())).unwrap();
+    assert!(blur > 2.0 && blur < 8.0, "the blurriness keyed from 2 to 8 is between them at 0.5 s: {blur}");
+    assert_eq!((masks, index, host), (1, 0, true));
+    assert_eq!(r.with_effect_ctx(&ctx, layer, 1, |fx| fx.env.effect_index), Some(1));
+    assert!(r.with_effect_ctx(&ctx, layer, 2, |_| ()).is_none(), "the layer has two effects");
+}
+
+#[test]
+fn a_layers_cache_key_is_known_without_a_cache_and_changes_with_its_effects() {
+    let renderer_key = |p: &Project, cid: ItemId| {
+        let r = Renderer::new(p, &NoFootage, RenderOpts::default());
+        let comp = p.comp(cid).unwrap();
+        r.layer_cache_key(&r.ctx(cid, comp, Tick::from_seconds_f64(0.5)), &comp.layers[0])
+    };
+    let (mut p, cid) = scene();
+    let base = renderer_key(&p, cid);
+    assert!(base.is_some());
+    assert_eq!(renderer_key(&p, cid), base, "the same layer keys the same");
+    layer(&mut p, cid).props.prop_mut("effects/#2/rgb").unwrap().value = Value::Str("0,0 0.5,0.7 1,1".into());
+    assert_ne!(renderer_key(&p, cid), base, "an effect edit changes it");
+}

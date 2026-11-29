@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use craft_ext_core::catalogue::Revocation;
 use craft_ext_core::version::Version;
 use craft_ext_store::location;
-use craft_plugin::Read;
+use craft_plugin::{Read, Trigger};
 use craft_plugin_adapter::AccessTable;
 use craft_plugin_host::PluginImage;
 use craft_plugin_host::forward::AppQueue;
@@ -147,6 +147,10 @@ pub struct Plugins {
 impl Plugins {
     pub(crate) fn access(&self) -> Result<&AccessTable, String> {
         self.lifecycle.app().access()
+    }
+
+    pub fn adapter(&self) -> &dyn AppAdapter {
+        self.lifecycle.app()
     }
 
     pub(crate) fn clipboard(&self) -> Result<&dyn Clipboard, String> {
@@ -484,7 +488,8 @@ fn deadline(seconds: f64) -> Instant {
 }
 
 pub fn run_command(session: &mut Session, plugin: &str, command: &str) -> Result<(), String> {
-    crate::panels::run_command(session, running(session, plugin)?, command, deadline(DEFAULT_WAIT))
+    let invoke = crate::panels::invoke_of(session, Trigger::Automation, None, Value::Null);
+    crate::panels::run_command(session, running(session, plugin)?, command, invoke, deadline(DEFAULT_WAIT)).map(drop)
 }
 
 pub fn pump(session: &mut Session) -> bool {
@@ -532,7 +537,11 @@ fn session_command(session: &mut Session, plugins: &Plugins, id: &str, params: &
         }
         "plugin.run" => {
             let until = deadline(params.get("timeout").and_then(Value::as_f64).unwrap_or(DEFAULT_WAIT));
-            crate::panels::run_command(session, plugins.running_plugin(text("plugin")?)?, text("command")?, until).map(|()| Value::Null)
+            let invoke = match params.get("invoke") {
+                Some(invoke) => serde_json::from_value(invoke.clone()).map_err(|error| format!("`plugin.run`: `invoke` is not an invocation: {error}"))?,
+                None => crate::panels::invoke_of(session, Trigger::Automation, None, params.get("args").cloned().unwrap_or(Value::Null)),
+            };
+            crate::panels::run_command(session, plugins.running_plugin(text("plugin")?)?, text("command")?, invoke, until)
         }
         "plugin.startTask" => {
             let args = params.get("args").cloned().unwrap_or(Value::Null);
