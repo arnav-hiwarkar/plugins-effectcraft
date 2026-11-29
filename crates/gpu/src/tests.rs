@@ -923,7 +923,7 @@ fn effect_chains_and_mixed_stacks() {
 #[test]
 fn registry_badges_match_the_gpu_implementation() {
     for s in effectcraft_effects::registry() {
-        let implemented = crate::effects::supports(s.id);
+        let implemented = crate::effects::supports(effectcraft_effects::dynamic::shared(), s.id);
         assert_eq!(s.gpu, implemented, "{}: registry gpu = {}, GPU implementation = {implemented}", s.id, s.gpu);
     }
 }

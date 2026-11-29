@@ -3,21 +3,23 @@
 //! cyclic/over-budget graphs or expressions sampled at unknown times.
 use super::{KeyHasher, hash_value, hash_values};
 use crate::EvalCtx;
+use effectcraft_effects::Effects;
 use effectcraft_project::{ItemId, ItemKind, Layer, LayerId, LayerSource, LightKind, Node, PropGroup};
 use std::hash::Hash;
 
-pub(super) fn hash(h: &mut KeyHasher, ctx: &EvalCtx, layer: &Layer, effects: super::EffectScope) -> Option<()> {
+pub(super) fn hash(registry: &Effects, h: &mut KeyHasher, ctx: &EvalCtx, layer: &Layer, effects: super::EffectScope) -> Option<()> {
     // A footprint runs no effects: nothing they read is in its pixels or its key.
     let limit = effects.count();
     if limit == 0 {
         return Some(());
     }
-    let mut deps =
-        Dependencies { h, path: vec![(ctx.comp_id, layer.id)], remaining: 1024, other_times: super::reads_other_times(layer, Some(limit)), resampled: false };
+    let other_times = super::reads_other_times(registry, layer, Some(limit));
+    let mut deps = Dependencies { registry, h, path: vec![(ctx.comp_id, layer.id)], remaining: 1024, other_times, resampled: false };
     deps.effects(ctx, layer, limit)
 }
 
 struct Dependencies<'a> {
+    registry: &'a Effects,
     h: &'a mut KeyHasher,
     path: Vec<(ItemId, LayerId)>,
     remaining: usize,
@@ -28,21 +30,21 @@ struct Dependencies<'a> {
 impl Dependencies<'_> {
     fn effects(&mut self, ctx: &EvalCtx, layer: &Layer, limit: usize) -> Option<()> {
         let previous = self.other_times;
-        self.other_times |= super::reads_other_times(layer, Some(limit));
+        self.other_times |= super::reads_other_times(self.registry, layer, Some(limit));
         if layer.switches.effects
             && let Some(fx) = layer.effects()
         {
             let groups: Vec<&PropGroup> = fx.groups().take(limit).collect();
-            let last_reader = groups.iter().rposition(|g| g.enabled && super::resamples_input(g));
+            let last_reader = groups.iter().rposition(|g| g.enabled && super::resamples_input(self.registry, g));
             let outer = self.resampled;
             for (index, g) in groups.into_iter().enumerate().filter(|(_, g)| g.enabled) {
                 self.resampled = last_reader.is_some_and(|last| index < last);
                 self.group(ctx, layer, g, 0)?;
                 // A LUT file edited on disk changes the pixels without an edit (#3493).
-                crate::reads::lut_files(ctx, layer, g).hash(self.h);
+                crate::reads::lut_files(self.registry, ctx, layer, g).hash(self.h);
             }
             self.resampled = outer;
-            super::effect_revisions(layer, limit).for_each(|revision| revision.hash(self.h));
+            super::effect_revisions(self.registry, layer, limit).for_each(|revision| revision.hash(self.h));
         }
         self.other_times = previous;
         Some(())
@@ -91,7 +93,7 @@ impl Dependencies<'_> {
     fn soloed_model(&mut self, ctx: &EvalCtx, layer: &Layer) -> Option<()> {
         self.remaining = self.remaining.checked_sub(1)?;
         // Expressions sampled at other times: not cacheable, as in the ordinary path.
-        if (self.other_times || super::reads_other_times(layer, None)) && super::has_expression(&layer.props) {
+        if (self.other_times || super::reads_other_times(self.registry, layer, None)) && super::has_expression(&layer.props) {
             return None;
         }
         hash_value(self.h, layer);
@@ -149,7 +151,7 @@ impl Dependencies<'_> {
             return Some(());
         }
         self.remaining = self.remaining.checked_sub(1)?;
-        if (self.other_times || super::reads_other_times(layer, None)) && super::has_expression(&layer.props) {
+        if (self.other_times || super::reads_other_times(self.registry, layer, None)) && super::has_expression(&layer.props) {
             return None;
         }
         self.path.push(id);
@@ -163,10 +165,10 @@ impl Dependencies<'_> {
         hash_value(self.h, &ctx.world_matrix(layer));
         // A cached owner never runs this layer's effects, so the comp camera and lights its
         // scene-reading effects see belong in the owner's key too (#1252).
-        if super::reads_comp_scene(layer, usize::MAX) {
-            super::hash_scene(self.h, ctx, layer)?;
+        if super::reads_comp_scene(self.registry, layer, usize::MAX) {
+            super::hash_scene(self.registry, self.h, ctx, layer)?;
         }
-        if super::time_dependent(layer, usize::MAX) {
+        if super::time_dependent(self.registry, layer, usize::MAX) {
             layer.layer_time(ctx.time).0.hash(self.h);
         }
         match layer.source {
@@ -191,7 +193,7 @@ impl Dependencies<'_> {
                             // them names is read too (#3493).
                             for o in crate::fx_host::essential_overrides(ctx, layer) {
                                 if let effectcraft_keyframe::Value::Str(src) = &o.value {
-                                    crate::reads::source_files(src).hash(self.h);
+                                    crate::reads::source_files(self.registry, src).hash(self.h);
                                 }
                             }
                             let nested = EvalCtx::new(ctx.project, item, comp, time);

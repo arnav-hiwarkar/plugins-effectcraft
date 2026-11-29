@@ -21,7 +21,8 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
-use effectcraft_effects::Buf;
+use effectcraft_effects::dynamic::shared;
+use effectcraft_effects::{Buf, Effects};
 use effectcraft_keyframe::Value;
 use effectcraft_project::{FootageKind, ItemKind, Layer, LayerSource, Node, PropGroup};
 
@@ -696,14 +697,14 @@ impl Hasher for KeyHasher {
 /// Time-based layer content: does any part of the source/effects read the clock directly
 /// (rather than through property values)?
 /// Only the first `effects` effects count (0: a key of the source and masks only).
-fn time_dependent(layer: &Layer, effects: usize) -> bool {
+fn time_dependent(registry: &Effects, layer: &Layer, effects: usize) -> bool {
     if layer.switches.effects
         && let Some(fx) = layer.effects()
     {
         for g in fx.groups().take(effects) {
             if let effectcraft_project::GroupKind::Effect { effect } = &g.kind
                 && g.enabled
-                && effectcraft_effects::is_time_dependent(effect)
+                && registry.is_time_dependent(effect)
             {
                 return true;
             }
@@ -790,24 +791,33 @@ fn hash_values(h: &mut KeyHasher, ctx: &EvalCtx, layer: &Layer, g: &PropGroup) {
 /// time, or `None` when the layer must not be cached (movie footage, precomps, cameras, adjustment
 /// layers…).
 pub fn layer_key(ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool) -> Option<u64> {
+    layer_key_in(shared(), ctx, layer, scale, draft, blur)
+}
+
+pub(crate) fn layer_key_in(registry: &Effects, ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool) -> Option<u64> {
     // Time effects (and stepped particle systems' Birth Rate and producer history) see property
     // values at other times. Keyframes are part of the hashed structure (and the layer time is folded in), but
     // expressions may read other layers at those times, which the key cannot see: such layers
     // are not cached.
-    if history_unkeyable(layer, None) {
+    if history_unkeyable(registry, layer, None) {
         return None;
     }
-    key_with(ctx, layer, scale, draft, blur, false)
+    key_with(registry, ctx, layer, scale, draft, blur, false)
 }
 
 /// Cache key for a layer's *input* at the context time: source → masks → its first `effects`
 /// effects (see `Renderer::layer_input`). Unlike [`layer_key`], footage layers are cached here
 /// (keyed by item and source time), since Time effects read many neighbouring frames.
 pub fn input_key(ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool, effects: usize) -> Option<u64> {
-    if layer.switches.adjustment || history_unkeyable(layer, Some(effects)) {
+    input_key_in(shared(), ctx, layer, scale, draft, blur, effects)
+}
+
+pub(crate) fn input_key_in(registry: &Effects, ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool, effects: usize) -> Option<u64> {
+    if layer.switches.adjustment || history_unkeyable(registry, layer, Some(effects)) {
         return None;
     }
-    let base = key_any(ctx, layer, scale, draft, blur, true, EffectScope::First(effects))?;
+    let stack = Stack { registry, scope: EffectScope::First(effects) };
+    let base = key_any(ctx, layer, scale, draft, blur, true, stack)?;
     let mut h = KeyHasher(base ^ 0x5bd1_e995_7a3c_11d3);
     effects.hash(&mut h);
     Some(h.finish())
@@ -816,27 +826,28 @@ pub fn input_key(ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bo
 /// Does the layer run (among its first `effects` effects, all when `None`) an effect that reads
 /// the layer at other times (Echo, Timewarp…) or its own parameters' history (stepped particle
 /// systems' Birth Rate and producer position, #1373)?
-fn reads_other_times(layer: &Layer, effects: Option<usize>) -> bool {
+fn reads_other_times(registry: &Effects, layer: &Layer, effects: Option<usize>) -> bool {
     layer.switches.effects
         && layer.effects().is_some_and(|fx| {
             fx.groups().take(effects.unwrap_or(usize::MAX)).any(|g| {
                 g.enabled
                     && matches!(&g.kind, effectcraft_project::GroupKind::Effect { effect }
                         if effect.starts_with("ec.time.")
-                            || effectcraft_effects::reads_param_history(effect)
-                            || effectcraft_effects::reads_other_frames(effect))
+                            || registry.reads_param_history(effect)
+                            || registry.reads_other_frames(effect))
             })
         })
 }
 
-fn resamples_input(g: &effectcraft_project::PropGroup) -> bool {
-    matches!(&g.kind, effectcraft_project::GroupKind::Effect { effect } if effect.starts_with("ec.time.") || effectcraft_effects::reads_other_frames(effect))
+fn resamples_input(registry: &Effects, g: &effectcraft_project::PropGroup) -> bool {
+    matches!(&g.kind, effectcraft_project::GroupKind::Effect { effect } if effect.starts_with("ec.time.") || registry.reads_other_frames(effect))
 }
 
 /// The layer reads values at other times (see [`reads_other_times`]) and has expressions
 /// (outside Transform), whose results at those times the key can't see.
-fn history_unkeyable(layer: &Layer, effects: Option<usize>) -> bool {
-    reads_other_times(layer, effects) && layer.props.children.iter().any(|c| matches!(c, Node::Group(g) if g.match_id != "transform" && has_expression(g)))
+fn history_unkeyable(registry: &Effects, layer: &Layer, effects: Option<usize>) -> bool {
+    reads_other_times(registry, layer, effects)
+        && layer.props.children.iter().any(|c| matches!(c, Node::Group(g) if g.match_id != "transform" && has_expression(g)))
 }
 
 /// Footage whose processed layer is cached (keyed by item and source time for all but stills):
@@ -879,8 +890,8 @@ fn animated(g: &PropGroup) -> bool {
     })
 }
 
-pub(crate) fn timeless(layer: &Layer) -> bool {
-    !animated(&layer.props) && !time_dependent(layer, usize::MAX)
+pub(crate) fn timeless(registry: &Effects, layer: &Layer) -> bool {
+    !animated(&layer.props) && !time_dependent(registry, layer, usize::MAX)
 }
 
 pub(crate) fn frame_key(ctx: &EvalCtx, contents: &[u64], visible: &[effectcraft_project::LayerId], opts: &crate::RenderOpts) -> u64 {
@@ -914,6 +925,12 @@ pub(super) enum EffectScope {
     Footprint,
 }
 
+/// The effect stack a key reads: the registry its effects come from and how far into it the key reaches.
+struct Stack<'a> {
+    registry: &'a Effects,
+    scope: EffectScope,
+}
+
 impl EffectScope {
     fn count(self) -> usize {
         match self {
@@ -927,28 +944,34 @@ impl EffectScope {
 /// Cache key for an adjustment layer's footprint (its source through its masks, see
 /// `Renderer::adjustment_footprint`): the GPU compositor then uploads it once, not every frame.
 pub fn footprint_key(ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool) -> Option<u64> {
+    footprint_key_in(shared(), ctx, layer, scale, draft, blur)
+}
+
+pub(crate) fn footprint_key_in(registry: &Effects, ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool) -> Option<u64> {
     // The footprint is the source through the masks, without the effects: a time-dependent
     // effect (Noise on a finishing adjustment layer) must not re-key it every frame (on the GPU,
     // a full-frame re-upload per frame). Shutter, paint, the comp scene and effect dependencies
     // stay out of this key too; a mask still does.
-    Some(derive(key_any(ctx, layer, scale, draft, blur, false, EffectScope::Footprint)?, 0xf007_9417))
+    let stack = Stack { registry, scope: EffectScope::Footprint };
+    Some(derive(key_any(ctx, layer, scale, draft, blur, false, stack)?, 0xf007_9417))
 }
 
-fn key_with(ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool, footage: bool) -> Option<u64> {
+fn key_with(registry: &Effects, ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool, footage: bool) -> Option<u64> {
     if layer.switches.adjustment {
         return None;
     }
-    key_any(ctx, layer, scale, draft, blur, footage, EffectScope::All)
+    key_any(ctx, layer, scale, draft, blur, footage, Stack { registry, scope: EffectScope::All })
 }
 
-/// `blur`: the layer is motion blurred in this render (`Renderer::mb_on`). `effects`: how far
-/// the effect stack reaches into the key (see [`EffectScope`]).
-fn key_any(ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool, footage: bool, effects: EffectScope) -> Option<u64> {
+/// `blur`: the layer is motion blurred in this render (`Renderer::mb_on`). `stack`: which effects
+/// reach the key (see [`EffectScope`]).
+fn key_any(ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool, footage: bool, stack: Stack) -> Option<u64> {
+    let Stack { registry, scope: effects } = stack;
     let executed = effects.count();
     let mut h = KeyHasher(0xcbf2_9ce4_8422_2325);
     ctx.comp.frame_rate.as_f64().to_bits().hash(&mut h);
     ctx.comp.enable_frame_blending.hash(&mut h);
-    dependencies::hash(&mut h, ctx, layer, effects)?;
+    dependencies::hash(registry, &mut h, ctx, layer, effects)?;
     match &layer.source {
         LayerSource::Solid { item } => {
             let it = ctx.project.item(*item)?;
@@ -1066,17 +1089,17 @@ fn key_any(ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool, fo
     if mask_motion_blur(ctx, layer, blur) {
         layer.layer_time(ctx.time).0.hash(&mut h);
     }
-    if time_dependent(layer, executed) {
+    if time_dependent(registry, layer, executed) {
         layer.layer_time(ctx.time).0.hash(&mut h);
         // Effects also see the layer's time mapping.
         layer.start_time.0.hash(&mut h);
         layer.stretch.to_bits().hash(&mut h);
     }
     // Effects that see the comp camera or lights (#397) change when they or the layer move.
-    if reads_comp_scene(layer, executed) {
-        hash_scene(&mut h, ctx, layer)?;
+    if reads_comp_scene(registry, layer, executed) {
+        hash_scene(registry, &mut h, ctx, layer)?;
     }
-    effect_revisions(layer, executed).for_each(|revision| revision.hash(&mut h));
+    effect_revisions(registry, layer, executed).for_each(|revision| revision.hash(&mut h));
     Some(h.finish())
 }
 
@@ -1095,16 +1118,16 @@ pub(crate) fn reads_layers(ctx: &EvalCtx, layer: &Layer) -> bool {
     layer.switches.effects && layer.effects().is_some_and(|fx| fx.groups().any(|g| g.enabled && reads(ctx, layer, g, 0)))
 }
 
-pub(crate) fn effect_revisions(layer: &Layer, effects: usize) -> impl Iterator<Item = u64> {
-    layer.effects().into_iter().flat_map(move |fx| fx.groups().take(effects)).filter_map(|g| match &g.kind {
-        effectcraft_project::GroupKind::Effect { effect } => Some(effectcraft_effects::revision(effect)).filter(|r| *r != 0),
+pub(crate) fn effect_revisions<'a>(registry: &'a Effects, layer: &'a Layer, effects: usize) -> impl Iterator<Item = u64> + 'a {
+    layer.effects().into_iter().flat_map(move |fx| fx.groups().take(effects)).filter_map(move |g| match &g.kind {
+        effectcraft_project::GroupKind::Effect { effect } => Some(registry.revision(effect)).filter(|r| *r != 0),
         _ => None,
     })
 }
 
-fn hash_scene(h: &mut KeyHasher, ctx: &EvalCtx, layer: &Layer) -> Option<()> {
+fn hash_scene(registry: &Effects, h: &mut KeyHasher, ctx: &EvalCtx, layer: &Layer) -> Option<()> {
     hash_value(h, &crate::comp_scene(ctx, layer));
-    if reads_other_times(layer, None) {
+    if reads_other_times(registry, layer, None) {
         if ctx.comp.layers.iter().any(|l| has_expression(&l.props)) {
             return None;
         }
@@ -1115,12 +1138,12 @@ fn hash_scene(h: &mut KeyHasher, ctx: &EvalCtx, layer: &Layer) -> Option<()> {
 
 /// Does the layer run an effect that reads the comp camera or lights (Card Dance, CC Particle
 /// World…)?
-fn reads_comp_scene(layer: &Layer, effects: usize) -> bool {
+fn reads_comp_scene(registry: &Effects, layer: &Layer, effects: usize) -> bool {
     layer.switches.effects
         && layer.effects().is_some_and(|fx| {
             fx.groups()
                 .take(effects)
-                .any(|g| g.enabled && matches!(&g.kind, effectcraft_project::GroupKind::Effect { effect } if effectcraft_effects::reads_comp_scene(effect)))
+                .any(|g| g.enabled && matches!(&g.kind, effectcraft_project::GroupKind::Effect { effect } if registry.reads_comp_scene(effect)))
         })
 }
 

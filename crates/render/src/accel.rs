@@ -3,7 +3,8 @@ use super::fx_host::MAX_FX_DEPTH;
 use super::layers::StyledLayer;
 use super::opts::LayerTiming;
 use super::{
-    Arc, AutoPick, Buf, EffectCtx, EvalCtx, Image, ItemId, ItemKind, Layer, LayerSource, Mat3, MatteKind, Renderer, Tick, cache, color, masks, three_d, vec2,
+    Arc, AutoPick, Buf, EffectCtx, Effects, EvalCtx, Image, ItemId, ItemKind, Layer, LayerSource, Mat3, MatteKind, Renderer, Tick, cache, color, masks,
+    three_d, vec2,
 };
 
 /// Which compositor renders a frame (Project Settings ▸ Video Rendering and Effects).
@@ -73,8 +74,8 @@ pub trait Accelerator: Send + Sync {
     fn comp_frame_yuv420(&self, _r: &Renderer, _comp: ItemId, _t: Tick, _bg: [f32; 3]) -> Option<Vec<u8>> {
         None
     }
-    /// The accelerator implements effect `id` with the CPU effect's semantics.
-    fn supports_effect(&self, id: &str) -> bool;
+    /// The accelerator implements effect `id` of `effects` with the CPU effect's semantics.
+    fn supports_effect(&self, effects: &Effects, id: &str) -> bool;
     /// Run a chain of supported effects on `buf`, clamping and quantising to `levels` after
     /// every effect when set (8/16 bpc). `None` = not handled.
     fn effects(&self, chain: &[FxStep], buf: &Buf, levels: Option<f32>) -> Option<Buf>;
@@ -285,11 +286,11 @@ impl<'a> Renderer<'a> {
         let mut need: Option<AuxNeed> = None;
         for g in layer.effects().into_iter().flat_map(|fx| fx.groups()).filter(|g| g.enabled) {
             let effectcraft_project::GroupKind::Effect { effect } = &g.kind else { continue };
-            if !effectcraft_effects::reads_aux(effect) {
+            if !self.effects.reads_aux(effect) {
                 continue;
             }
             let params = effectcraft_effects::flatten_params(g, &mut |pr| ctx.value(layer, pr));
-            let one = effectcraft_effects::aux_need(effect, &params);
+            let one = self.effects.aux_need(effect, &params);
             need = Some(match need {
                 Some(n) => n.union(one),
                 None => one,
@@ -401,7 +402,8 @@ impl<'a> Renderer<'a> {
     /// its effects show. `None` = the layer changes nothing.
     pub fn adjustment_footprint(&self, ctx: &EvalCtx, layer: &Layer) -> Option<Arc<Buf>> {
         // Cached, so an accelerator sees the same buffer (and uploads it once) every frame.
-        let key = self.cache.and_then(|_| cache::footprint_key(ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer)));
+        let key =
+            self.cache.and_then(|_| cache::footprint_key_in(self.effects, ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer)));
         // (a footage layer read in part is never kept under a whole layer's key, #3271)
         let key = key.filter(|_| !self.reads_footage_rows(ctx, layer));
         let key = self.mask_gate_key(ctx, layer, self.clipped_key(ctx, layer, key));

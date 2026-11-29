@@ -225,7 +225,7 @@ fn lumen_glow_renders_on_the_gpu_as_its_cpu_render_does() {
     let lumen = loaded();
     let spec = lumen.spec;
     let Some(gpu) = gpu() else { return };
-    assert!(spec.gpu && gpu.supports_effect(spec.id), "Lumen Glow is offered to the GPU");
+    assert!(spec.gpu && gpu.supports_effect(effects::dynamic::shared(), spec.id), "Lumen Glow is offered to the GPU");
     for (name, values) in cases() {
         let params = params(spec, &values);
         let cpu = effects::apply(spec, &ctx(&params), picture());

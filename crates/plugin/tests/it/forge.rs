@@ -52,7 +52,7 @@ fn render_over(background: Image, values: &[(&str, Value)]) -> Option<Image> {
     let mut session = effectcraft_host::session();
     let spec = loaded(&mut session);
     let gpu = gpu()?;
-    assert!(spec.gpu && gpu.supports_effect(spec.id), "Forge 3D is offered to the GPU");
+    assert!(spec.gpu && gpu.supports_effect(effects::dynamic::shared(), spec.id), "Forge 3D is offered to the GPU");
     let size = [background.width, background.height];
     let params = params(spec, size, values);
     let ctx = EffectCtx { params: &params, time: 0.0, layer_size: size.map(f64::from), seed: 5, adjustment: false, env: Default::default() };

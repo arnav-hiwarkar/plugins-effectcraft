@@ -1,6 +1,6 @@
 use craft_plugin_wgpu::{Counted, EffectKey};
 use effectcraft_effects::dynamic::{self, DynamicEffect, GpuPass, GpuProgram, GpuSlot};
-use effectcraft_effects::{Buf, EffectCtx, Params};
+use effectcraft_effects::{Buf, EffectCtx, EffectEnv, Effects, Params};
 use effectcraft_keyframe::Value;
 use effectcraft_render::{Accelerator, FxStep};
 
@@ -93,7 +93,7 @@ fn run(id: &str) -> Option<(Buf, Buf)> {
 
 fn renders_on_the_gpu_like_the_cpu(id: &str) {
     let Some(g) = gpu() else { return };
-    assert!(g.supports_effect(id), "{id}: a registered effect with a shader is offered to the GPU");
+    assert!(g.supports_effect(dynamic::shared(), id), "{id}: a registered effect with a shader is offered to the GPU");
     let (cpu, out) = run(id).unwrap_or_else(|| panic!("{id}: the GPU runs the plugin kernel"));
     assert_eq!((out.offset, out.img.width, out.img.height), (cpu.offset, cpu.img.width, cpu.img.height), "{id}: padded geometry");
     let d = diff(&cpu.img, &out.img, 1e-4);
@@ -459,11 +459,11 @@ fn a_plugin_effect_the_project_uses_is_built_before_its_first_frame_and_an_unuse
     scene.push(layer);
     let modules = || g.ctx.counters().shader_modules;
     let before = modules();
-    g.warm_plugins(&scene.p).expect("a newly used plugin effect starts a warm-up").join().expect("the warm-up finishes");
+    g.warm_plugins(dynamic::shared(), &scene.p).expect("a newly used plugin effect starts a warm-up").join().expect("the warm-up finishes");
     assert_eq!(modules() - before, 1, "the warm-up built the one shader the project uses, off the frame path");
     assert_eq!(shader_modules_built(&g, "test.gpu.warm", FLIP_WGSL, &flip()), 0, "its first frame builds no shader");
     assert_eq!(shader_modules_built(&g, "test.gpu.unused", FLIP_WGSL, &flip()), 1, "an effect the project does not use was not built");
-    assert!(g.warm_plugins(&scene.p).is_none(), "an unchanged project warms again");
+    assert!(g.warm_plugins(dynamic::shared(), &scene.p).is_none(), "an unchanged project warms again");
 }
 
 const TRIANGLE_WGSL: &str = r#"
@@ -500,4 +500,36 @@ fn warming_up_leaves_the_buffers_of_a_live_render_alone() {
     let warmed = mesh_uploads();
     assert!(small("test.gpu.warm-draw").is_some(), "the live frame draws again");
     assert_eq!(mesh_uploads() - warmed, 0, "the kept triangle is still the live one: the warm-up's two triangles did not replace it");
+}
+
+fn run_in(effects: &Effects, id: &str) -> Option<Buf> {
+    let g = gpu()?;
+    let spec = effects.find(id).expect("registered");
+    let params = Params::default();
+    let env = EffectEnv { effects: Some(effects), ..Default::default() };
+    let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [53.0, 37.0], seed: 1, adjustment: false, env };
+    g.effects(&[FxStep { spec, ctx }], &input(), None)
+}
+
+#[test]
+fn the_gpu_program_cache_follows_its_own_registrys_generation() {
+    let Some(g) = gpu() else { return };
+    let (one, other) = (Effects::default(), Effects::default());
+    let kept = "test.gpu.own-registry";
+    let owned = |owner: &str, id: &str| DynamicEffect { owner: owner.into(), ..effect(id, TINT_WGSL, tint_program()) };
+    let built = |id: &str| shader_modules_built(g, id, TINT_WGSL, &tint_program());
+    one.register(owned("test.own", kept));
+    assert!(run_in(&one, kept).is_some());
+
+    other.register(owned("test.other", "test.gpu.other-registry"));
+    assert!(run_in(&other, "test.gpu.other-registry").is_some());
+    other.unregister("test.other");
+    other.register(owned("test.other-later", "test.gpu.other-later"));
+    assert!(run_in(&other, "test.gpu.other-later").is_some());
+    assert_eq!(built(kept), 0, "another registry's plug-ins coming and going keep this one's shader");
+
+    one.unregister("test.own");
+    one.register(owned("test.own-later", "test.gpu.own-later"));
+    assert!(run_in(&one, "test.gpu.own-later").is_some());
+    assert_eq!(built(kept), 1, "its own registry unloaded it, so its shader was dropped");
 }

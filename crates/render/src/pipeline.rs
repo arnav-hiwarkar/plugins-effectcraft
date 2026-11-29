@@ -5,9 +5,9 @@ use super::fx_host::{FxHost, essential_overrides};
 use super::opts::{Collapse3d, LayerTiming, MAX_THROUGH, RenderOpts, Through};
 use super::reads::{ReadFiles, ReadLog};
 use super::{
-    Arc, AutoKey, AutoPick, AutoTicket, BlendMode, Buf, Comp, EffectCtx, EffectEnv, EvalCtx, Footage, FootageKind, FrameBlend, FrameRate, GroupKind, Image,
-    ItemId, ItemKind, Layer, LayerCache, LayerSource, Params, Project, Quality, Region, Renderer, Tick, cache, color, masks, shapes, styles, text, three_d,
-    vec2,
+    Arc, AutoKey, AutoPick, AutoTicket, BlendMode, Buf, Comp, EffectCtx, EffectEnv, Effects, EvalCtx, Footage, FootageKind, FrameBlend, FrameRate, GroupKind,
+    Image, ItemId, ItemKind, Layer, LayerCache, LayerSource, Params, Project, Quality, Region, Renderer, Tick, cache, color, masks, shapes, styles, text,
+    three_d, vec2,
 };
 use effectcraft_effects::Shown;
 use effectcraft_keyframe::{Keyframe, Value};
@@ -182,6 +182,7 @@ impl<'a> Renderer<'a> {
     pub fn new(project: &'a Project, footage: &'a dyn FootageSource, opts: RenderOpts) -> Renderer<'a> {
         Renderer {
             project,
+            effects: effectcraft_effects::dynamic::shared(),
             footage,
             expr: None,
             opts,
@@ -478,8 +479,8 @@ impl<'a> Renderer<'a> {
         let (scale, draft, blur) = (self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer));
         let prev = ctx.time - ctx.comp.frame_rate.frame_duration();
         let before = ctx.at(prev);
-        let now = self.clipped_key(ctx, layer, cache::layer_key(ctx, layer, scale, draft, blur));
-        now.is_some() && now == self.clipped_key(&before, layer, cache::layer_key(&before, layer, scale, draft, blur))
+        let now = self.clipped_key(ctx, layer, cache::layer_key_in(self.effects, ctx, layer, scale, draft, blur));
+        now.is_some() && now == self.clipped_key(&before, layer, cache::layer_key_in(self.effects, &before, layer, scale, draft, blur))
     }
 
     /// Rasterisation scale of a layer's source: the output scale, or — for text and shape layers,
@@ -757,7 +758,7 @@ impl<'a> Renderer<'a> {
     }
 
     fn timeless_layer(&self, ctx: &EvalCtx<'a>, layer: &Layer) -> bool {
-        if layer.is_3d() || layer.track_matte.is_some() || !cache::timeless(layer) || self.reads_footage_rows(ctx, layer) {
+        if layer.is_3d() || layer.track_matte.is_some() || !cache::timeless(self.effects, layer) || self.reads_footage_rows(ctx, layer) {
             return false;
         }
         let LayerSource::Footage { item } = &layer.source else { return true };
@@ -770,8 +771,9 @@ impl<'a> Renderer<'a> {
         let mut contents = Vec::new();
         let mut ids = Vec::new();
         for layer in visible {
-            let still_parents =
-                std::iter::successors(layer.parent.and_then(|p| ctx.layer(p)), |l| l.parent.and_then(|p| ctx.layer(p))).take(64).all(cache::timeless);
+            let still_parents = std::iter::successors(layer.parent.and_then(|p| ctx.layer(p)), |l| l.parent.and_then(|p| ctx.layer(p)))
+                .take(64)
+                .all(|l| cache::timeless(self.effects, l));
             let base = still_parents && !layer.switches.adjustment && !layer.switches.collapse && self.timeless_layer(ctx, layer);
             let Some(key) = base.then(|| self.content_cache_key(ctx, layer)).flatten() else { break };
             contents.push(key);
@@ -908,7 +910,7 @@ impl<'a> Renderer<'a> {
         // that changed since is not used (#3493).
         if let Some(log) = self.reads {
             for g in fx.groups().take(limit).filter(|g| g.enabled) {
-                for f in super::reads::lut_files(ctx, layer, g) {
+                for f in super::reads::lut_files(self.effects, ctx, layer, g) {
                     log.note(f);
                 }
             }
@@ -925,9 +927,7 @@ impl<'a> Renderer<'a> {
         // get the cover: they move content past the painted bounds without growing the buffer.
         let video = || {
             fx.groups().take(limit).filter(|g| g.enabled).filter_map(|g| match &g.kind {
-                GroupKind::Effect { effect } => {
-                    effectcraft_effects::find(effect).filter(|s| !effectcraft_effects::audio_fx::is_audio_effect(s.id)).map(|s| (s, g))
-                }
+                GroupKind::Effect { effect } => self.effects.find(effect).filter(|s| !effectcraft_effects::audio_fx::is_audio_effect(s.id)).map(|s| (s, g)),
                 _ => None,
             })
         };
@@ -975,6 +975,7 @@ impl<'a> Renderer<'a> {
             instance: 0,
             quantize_output: None,
             input_quantized: false,
+            effects: Some(self.effects),
         };
         // Video effects in stack order (index, group, spec); disabled and audio effects skipped.
         let stack: Vec<(usize, &effectcraft_project::PropGroup, &'static effectcraft_effects::EffectSpec)> = fx
@@ -983,7 +984,7 @@ impl<'a> Renderer<'a> {
             .take_while(|(i, _)| *i < limit)
             .filter(|(_, g)| g.enabled)
             .filter_map(|(i, g)| match &g.kind {
-                GroupKind::Effect { effect } => effectcraft_effects::find(effect).map(|s| (i, g, s)),
+                GroupKind::Effect { effect } => self.effects.find(effect).map(|s| (i, g, s)),
                 _ => None,
             })
             .filter(|(_, _, s)| !effectcraft_effects::audio_fx::is_audio_effect(s.id))
@@ -997,9 +998,9 @@ impl<'a> Renderer<'a> {
             // A run of GPU effects goes to the accelerator in one go.
             if let Some(a) = accel
                 && spec.gpu
-                && a.supports_effect(spec.id)
+                && a.supports_effect(self.effects, spec.id)
             {
-                let run: Vec<_> = stack[k..].iter().take_while(|(_, _, s)| s.gpu && a.supports_effect(s.id)).collect();
+                let run: Vec<_> = stack[k..].iter().take_while(|(_, _, s)| s.gpu && a.supports_effect(self.effects, s.id)).collect();
                 let params: Vec<Params> = run.iter().map(|(_, g, _)| self.effect_params(ctx, layer, g)).collect();
                 let hosts: Vec<_> = run.iter().map(|(i, _, _)| FxHost { index: *i, ..host }).collect();
                 let steps: Vec<FxStep> = run
@@ -1032,7 +1033,7 @@ impl<'a> Renderer<'a> {
             k += 1;
             let params = self.effect_params(ctx, layer, g);
             let host = FxHost { index: i, shown: shown_after[k - 1], ..host };
-            let quantize_output = self.pipe.levels.filter(|_| spec.quantizes_output());
+            let quantize_output = self.pipe.levels.filter(|_| self.effects.quantizes_output(spec));
             let env = EffectEnv { host: Some(&host), effect_index: i, instance: effect_instance(layer, g), quantize_output, input_quantized, ..env };
             let ectx = EffectCtx { params: &params, time: lt.seconds(), layer_size, seed: g.uid as u32, adjustment, env };
             let t0 = web_time::Instant::now();
@@ -1309,8 +1310,8 @@ impl<'a> Renderer<'a> {
         }
         if let Some(cache) = self.cache {
             let (scale, draft, blur) = (self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer));
-            let content = self.content_key(ctx, layer, cache::layer_key(ctx, layer, scale, draft, blur));
-            let input = self.content_key(ctx, layer, cache::input_key(ctx, layer, scale, draft, blur, 0));
+            let content = self.content_key(ctx, layer, cache::layer_key_in(self.effects, ctx, layer, scale, draft, blur));
+            let input = self.content_key(ctx, layer, cache::input_key_in(self.effects, ctx, layer, scale, draft, blur, 0));
             if [content, input].into_iter().flatten().any(|k| cache.holds(k)) {
                 return None;
             }
@@ -1375,7 +1376,7 @@ impl<'a> Renderer<'a> {
         {
             return None;
         }
-        let fx_margin = effects_margin(ctx, layer, self.raster_scale(ctx, layer))?;
+        let fx_margin = effects_margin(self.effects, ctx, layer, self.raster_scale(ctx, layer))?;
         // (a source that reads whole frames anyway: the whole frame, which the layer cache keeps)
         if comp_reads_pixels(ctx) || !self.footage.reads_rows(f, ctx.source_time(layer)) {
             return None;
@@ -1545,7 +1546,7 @@ impl<'a> Renderer<'a> {
         // A solid is filled with a quantised colour, and plain footage comes quantised: only
         // masks can take them off the grid.
         let solid = matches!(layer.source, LayerSource::Solid { .. });
-        let masked = !effects_mask_themselves(layer) && masks::apply(ctx, layer, &mut buf, self.mask_blur(ctx, layer));
+        let masked = !effects_mask_themselves(self.effects, layer) && masks::apply(ctx, layer, &mut buf, self.mask_blur(ctx, layer));
         if masked || !(solid || quantized) {
             self.pipe.quantize(&mut buf.img);
         }
@@ -1635,7 +1636,8 @@ impl<'a> Renderer<'a> {
     }
 
     fn content_cache_key(&self, ctx: &EvalCtx, layer: &Layer) -> Option<u64> {
-        let key = self.cache.and_then(|_| cache::layer_key(ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer)));
+        let key =
+            self.cache.and_then(|_| cache::layer_key_in(self.effects, ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer)));
         self.content_key(ctx, layer, self.clipped_key(ctx, layer, key))
     }
 
@@ -1689,7 +1691,9 @@ impl<'a> Renderer<'a> {
     }
 
     fn whole_layer_input(&self, ctx: &EvalCtx, layer: &Layer, effects: usize) -> Option<Arc<Buf>> {
-        let key = self.cache.and_then(|_| cache::input_key(ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer), effects));
+        let key = self
+            .cache
+            .and_then(|_| cache::input_key_in(self.effects, ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer), effects));
         // (a footage layer read in part is never kept under a whole layer's key, #3271)
         let key = key.filter(|_| !self.reads_footage_rows(ctx, layer));
         let key = self.content_key(ctx, layer, self.clipped_key(ctx, layer, key));
@@ -1718,7 +1722,7 @@ impl Renderer<'_> {
             .effects()
             .into_iter()
             .flat_map(|fx| fx.groups())
-            .any(|g| g.enabled && matches!(&g.kind, GroupKind::Effect { effect } if effectcraft_effects::dynamic::get(effect).is_some()));
+            .any(|g| g.enabled && matches!(&g.kind, GroupKind::Effect { effect } if self.effects.get(effect).is_some()));
         let whole = !plugin_effect
             || !layer.switches.effects
             || !self.top
@@ -1770,7 +1774,7 @@ impl Renderer<'_> {
         let scale = self.raster_scale(ctx, layer);
         for (slot, (_, g, spec)) in parts.iter_mut().zip(stack).rev() {
             *slot = part;
-            let margin = part.and_then(|_| effect_margin(ctx, layer, g, spec.id, scale));
+            let margin = part.and_then(|_| effect_margin(self.effects, ctx, layer, g, spec.id, scale));
             part = part.zip(margin).map(|(Shown { part: p, grid }, m)| Shown { part: [p[0] - m, p[1] - m, p[2] + m, p[3] + m], grid });
         }
         parts
@@ -1779,23 +1783,23 @@ impl Renderer<'_> {
 
 /// How far the enabled effects of `layer` reach together around a pixel (layer pixels) on a grid of
 /// `scale`, `None` when one doesn't declare it (`effectcraft_effects::pixel_margin`).
-fn effects_margin(ctx: &EvalCtx, layer: &Layer, scale: f64) -> Option<f64> {
+fn effects_margin(registry: &Effects, ctx: &EvalCtx, layer: &Layer, scale: f64) -> Option<f64> {
     if !layer.switches.effects {
         return Some(0.0);
     }
     let mut reach = 0.0;
     for g in layer.effects().into_iter().flat_map(|fx| fx.groups()).filter(|g| g.enabled) {
         let effectcraft_project::GroupKind::Effect { effect } = &g.kind else { return None };
-        reach += effect_margin(ctx, layer, g, effect, scale)?;
+        reach += effect_margin(registry, ctx, layer, g, effect, scale)?;
     }
     Some(reach)
 }
 
-fn effect_margin(ctx: &EvalCtx, layer: &Layer, g: &effectcraft_project::PropGroup, effect: &str, scale: f64) -> Option<f64> {
+fn effect_margin(registry: &Effects, ctx: &EvalCtx, layer: &Layer, g: &effectcraft_project::PropGroup, effect: &str, scale: f64) -> Option<f64> {
     let params = effectcraft_effects::flatten_params(g, &mut |p| ctx.value(layer, p));
     let time = layer.layer_time(ctx.time).seconds();
-    let effect_ctx =
-        EffectCtx { params: &params, time, layer_size: ctx.effect_bounds(layer).0, seed: g.uid as u32, adjustment: false, env: EffectEnv::default() };
+    let env = EffectEnv { effects: Some(registry), ..Default::default() };
+    let effect_ctx = EffectCtx { params: &params, time, layer_size: ctx.effect_bounds(layer).0, seed: g.uid as u32, adjustment: false, env };
     effectcraft_effects::pixel_margin(effect, &effect_ctx, scale)
 }
 
@@ -1819,9 +1823,9 @@ pub(crate) fn raster_clip_key(key: u64, clip: kurbo::Rect) -> u64 {
 
 /// Whether an effect the layer runs reads its masks and applies them itself, so the layer's own masking is skipped and
 /// the masks are not applied twice.
-fn effects_mask_themselves(layer: &Layer) -> bool {
+fn effects_mask_themselves(registry: &Effects, layer: &Layer) -> bool {
     layer.switches.effects
         && layer.effects().is_some_and(|fx| {
-            fx.groups().any(|g| g.enabled && matches!(&g.kind, effectcraft_project::GroupKind::Effect { effect } if effectcraft_effects::reads_masks(effect)))
+            fx.groups().any(|g| g.enabled && matches!(&g.kind, effectcraft_project::GroupKind::Effect { effect } if registry.reads_masks(effect)))
         })
 }

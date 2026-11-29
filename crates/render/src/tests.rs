@@ -307,6 +307,56 @@ fn effects_run_in_pipeline() {
     assert!(c[1] > 0.99 && c[0] < 0.01, "{c:?}");
 }
 
+#[test]
+fn a_plugin_effect_is_seen_only_through_the_frames_registry() {
+    use effectcraft_effects::dynamic::DynamicEffect;
+    let id = "test.render.own-registry";
+    let (one, other) = (crate::Effects::default(), crate::Effects::default());
+    one.register(DynamicEffect {
+        owner: "test.render".into(),
+        owner_name: "Test Plug-in".into(),
+        version: "1.0.0".into(),
+        id: id.into(),
+        name: id.into(),
+        category: "Test".into(),
+        params: Vec::new(),
+        render: Box::new(|_, mut buf| {
+            buf.img.data.iter_mut().for_each(|px| *px = [0.0, 1.0, 0.0, 1.0]);
+            buf
+        }),
+        shader: None,
+        gpu: None,
+        time_dependent: false,
+        reads_other_frames: false,
+        reads_comp_scene: false,
+        reads_masks: false,
+        reads_param_history: false,
+        presets: Vec::new(),
+        revision: 1,
+        files: None,
+        margin: None,
+        state_version: 0,
+        migrate: None,
+        param_state: None,
+        aux: Vec::new(),
+        identity: None,
+    });
+    let (mut p, cid, comp) = setup();
+    let mut l = solid(&mut p, &comp, [1.0, 0.0, 0.0], 200, 100);
+    let mut next = p.next_id;
+    let effect = one.instantiate(one.find(id).unwrap(), &mut Ids(&mut next), "Green", [200.0, 100.0]);
+    p.next_id = next;
+    l.props.sub_mut("effects").unwrap().children.push(effect.into());
+    p.comp_mut(cid).unwrap().layers.push(l);
+    let cache = crate::LayerCache::default();
+    let seen = |effects: &crate::Effects| {
+        let new = crate::Renderer::new(&p, &crate::NoFootage, crate::RenderOpts::default());
+        crate::Renderer { effects, cache: Some(&cache), ..new }.comp_frame(cid, Tick::ZERO).get(100, 50)
+    };
+    assert_eq!(seen(&one), [0.0, 1.0, 0.0, 1.0]);
+    assert_eq!(seen(&other), [1.0, 0.0, 0.0, 1.0], "a renderer without the plug-in draws the solid, not the other renderer's cached buffer");
+}
+
 /// After Effects 2026, sRGB working space (not linearised), Tint at its defaults on full-frame
 /// solids: the effect sees the encoded solid colour and weights it Rec. 601.
 #[test]
@@ -1064,7 +1114,7 @@ impl crate::Accelerator for ProbeAccel {
         self.0.store(true, std::sync::atomic::Ordering::SeqCst);
         None // fall back to the CPU result
     }
-    fn supports_effect(&self, _id: &str) -> bool {
+    fn supports_effect(&self, _: &crate::Effects, _id: &str) -> bool {
         false
     }
     fn effects(&self, _chain: &[crate::FxStep], _buf: &crate::Buf, _levels: Option<f32>) -> Option<crate::Buf> {
@@ -1087,7 +1137,7 @@ impl crate::Accelerator for EndAccel {
         }
         Some(crate::Image::new(1, 1))
     }
-    fn supports_effect(&self, _id: &str) -> bool {
+    fn supports_effect(&self, _: &crate::Effects, _id: &str) -> bool {
         false
     }
     fn effects(&self, _chain: &[crate::FxStep], _buf: &crate::Buf, _levels: Option<f32>) -> Option<crate::Buf> {

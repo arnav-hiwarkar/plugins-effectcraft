@@ -18,7 +18,7 @@ pub(crate) fn apply(e: &mut Enc, registered: &Registered, ctx: &EffectCtx, mut b
         registered.decline_gpu(ctx);
         None
     };
-    let Ok(gpu) = g.plugin_gpu() else { return declined() };
+    let Ok(gpu) = g.plugin_gpu_for(ctx.env.plugins()) else { return declined() };
     let program = plan(ctx, Grid { width: b.img.width, height: b.img.height, offset: b.offset, scale: b.scale }, Planning::Frame)?;
     let builds = gpu.warm(key, &program, &mut |event| g.counters.plugin(event)).is_ok();
     let inputs = if builds {

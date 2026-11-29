@@ -212,7 +212,7 @@ impl Accelerator for Deferred {
     fn comp_frame(&self, _: &Renderer, _: ItemId, _: Tick) -> Option<Image> {
         None
     }
-    fn supports_effect(&self, id: &str) -> bool {
+    fn supports_effect(&self, _: &effectcraft_effects::Effects, id: &str) -> bool {
         effectcraft_effects::GPU_EFFECTS.contains(&id)
     }
     fn effects(&self, chain: &[effectcraft_render::FxStep], buf: &effectcraft_effects::Buf, levels: Option<f32>) -> Option<effectcraft_effects::Buf> {

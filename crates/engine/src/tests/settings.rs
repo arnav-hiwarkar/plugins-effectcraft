@@ -1580,7 +1580,7 @@ fn gpu_summary_names_the_adapter_or_says_why_there_is_none() {
         fn comp_frame(&self, _: &Renderer, _: crate::project::ItemId, _: effectcraft_time::Tick) -> Option<effectcraft_raster::Image> {
             None
         }
-        fn supports_effect(&self, _: &str) -> bool {
+        fn supports_effect(&self, _: &effectcraft_effects::Effects, _: &str) -> bool {
             false
         }
         fn effects(&self, _: &[FxStep], _: &effectcraft_effects::Buf, _: Option<f32>) -> Option<effectcraft_effects::Buf> {

@@ -70,12 +70,17 @@ impl ReadFile {
 /// LUT and Look, OCIO File Transform, a custom OCIO config and its LUTs: see
 /// [`effectcraft_effects::lut_params`]), each with its identity now. A layer's cache key holds them and a render
 /// notes them, so what was made with a file that changed since is not used (#3493).
-pub(crate) fn lut_files(ctx: &crate::EvalCtx, layer: &effectcraft_project::Layer, g: &effectcraft_project::PropGroup) -> Vec<ReadFile> {
+pub(crate) fn lut_files(
+    registry: &effectcraft_effects::Effects,
+    ctx: &crate::EvalCtx,
+    layer: &effectcraft_project::Layer,
+    g: &effectcraft_project::PropGroup,
+) -> Vec<ReadFile> {
     let effectcraft_project::GroupKind::Effect { effect } = &g.kind else { return Vec::new() };
     effectcraft_effects::lut_params(effect)
         .iter()
         .filter_map(|param| match ctx.value(layer, g.prop(param)?) {
-            effectcraft_keyframe::Value::Str(src) => Some(source_files(&src)),
+            effectcraft_keyframe::Value::Str(src) => Some(source_files(registry, &src)),
             _ => None,
         })
         .flatten()
@@ -84,8 +89,9 @@ pub(crate) fn lut_files(ctx: &crate::EvalCtx, layer: &effectcraft_project::Layer
 
 /// The files a file parameter set to `src` reads (an OCIO config's also the LUTs it names, #3538),
 /// each with its identity now.
-pub(crate) fn source_files(src: &str) -> Vec<ReadFile> {
-    effectcraft_effects::lut_files(src)
+pub(crate) fn source_files(registry: &effectcraft_effects::Effects, src: &str) -> Vec<ReadFile> {
+    registry
+        .lut_files(src)
         .into_iter()
         .map(|path| {
             let stamp = FileStamp::native(&path).unwrap_or(FileStamp::Missing);
