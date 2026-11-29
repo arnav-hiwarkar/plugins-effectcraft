@@ -1320,6 +1320,7 @@ fn cpu_ms() -> f64 {
 fn render_timed(s: &Session, cid: ItemId, t: Tick, opts: RenderOpts, cache: Option<&LayerCache>) -> (f64, f64, Vec<LayerTiming>) {
     let prof = std::sync::Mutex::new(Vec::<LayerTiming>::new());
     let mut r = Renderer::new(&s.project, s.footage.as_ref(), opts);
+    r.effects = &s.effects;
     r.expr = s.expr.as_deref();
     r.cache = cache;
     r.profile = Some(&prof);
@@ -1456,9 +1457,9 @@ fn adjustment_bench_comp(p: &mut effectcraft_engine::project::Project) -> Option
         ("ec.color.vibrance", vec![("vibrance", Value::Scalar(40.0))]),
         ("ec.stylize.glow", vec![("threshold", Value::Scalar(55.0))]),
     ] {
-        let spec = effects::find(id)?;
+        let spec = effects::builtin(id)?;
         let mut next = p.next_id;
-        let mut g = effects::instantiate(spec, &mut Ids(&mut next), spec.name, [w as f64, h as f64]);
+        let mut g = effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [w as f64, h as f64]);
         p.next_id = next;
         for (k, v) in vals {
             g.prop_mut(k)?.value = v;
@@ -1620,6 +1621,7 @@ fn bench_gpu(s: &Session, args: &Args) -> Result<(), Failure> {
         for (label, scale) in [("Full", 1.0), ("Half", 0.5)] {
             let mk = |backend: Backend, cache: Option<&LayerCache>| {
                 let mut r = Renderer::new(project, s.footage.as_ref(), RenderOpts { scale, backend, ..Default::default() });
+                r.effects = &s.effects;
                 r.expr = s.expr.as_deref();
                 r.cache = cache;
                 r.accel = Some(&gpu);
@@ -1654,6 +1656,7 @@ fn bench_gpu(s: &Session, args: &Args) -> Result<(), Failure> {
             });
             let view = time_ms(n, || {
                 let mut r = Renderer::new(project, s.footage.as_ref(), RenderOpts { scale, backend: Backend::Gpu, ..Default::default() });
+                r.effects = &s.effects;
                 r.expr = s.expr.as_deref();
                 r.cache = Some(&gcache);
                 r.accel = Some(&gpu);

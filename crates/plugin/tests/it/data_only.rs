@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use effectcraft_engine::effects::contributed;
+use effectcraft_engine::effects::{Effects, contributed};
 use effectcraft_engine::render::{RenderOpts, Renderer};
 use effectcraft_engine::time::Tick;
 use effectcraft_plugin::{PluginState, Plugins};
@@ -30,8 +31,8 @@ fn value(app: &mut super::App, path: &str) -> Value {
     app.session.execute_checked("prop.get", json!({"layer": "Solid", "path": path})).unwrap()["value"].clone()
 }
 
-fn lut_path(owner: &str) -> String {
-    contributed::luts().into_iter().find(|lut| lut.owner == owner).unwrap().path
+fn lut_path(effects: &Effects, owner: &str) -> String {
+    effects.luts().into_iter().find(|lut| lut.owner == owner).unwrap().path
 }
 
 #[test]
@@ -78,13 +79,14 @@ fn dir_of(dir: &Path, file: &str) -> String {
 fn stable_and_legacy_lut_values_resolve_against_the_approved_release_after_collection() {
     let _exclusive = super::exclusive();
     let root = tempfile::tempdir().unwrap();
-    let plugins = Plugins::open(&root.path().join("Plugins"), false);
+    let effects = Arc::<Effects>::default();
+    let plugins = Plugins::open(&root.path().join("Plugins"), false, effects.clone());
     let id = "test.data-lut-update";
     let (_source, dir) = pack(id, &[("look.cube", SWAP_RED_AND_BLUE)], json!([]));
     let old = plugins.install(&dir).unwrap();
     let legacy = dir_of(&old.path, "look.cube");
-    let stable = contributed::luts().into_iter().find(|lut| lut.owner == id).unwrap().reference();
-    let load = |src| effectcraft_engine::effects::load_lut(src).map(|lut| lut.apply([1.0, 0.0, 0.0]));
+    let stable = effects.luts().into_iter().find(|lut| lut.owner == id).unwrap().reference();
+    let load = |src| effects.load_lut(src).map(|lut| lut.apply([1.0, 0.0, 0.0]));
     assert_eq!(load(&stable), Some([0.0, 0.0, 1.0]));
 
     let manifest = dir.join("plugin.json");
@@ -111,10 +113,10 @@ fn a_data_only_bundle_survives_a_restart_without_asking_again() {
     let id = "test.data-restart";
     let root = tempfile::tempdir().unwrap();
     let (_source, dir) = pack(id, &[("swap.cube", SWAP_RED_AND_BLUE)], json!([]));
-    Plugins::open(root.path(), false).install(&dir).unwrap();
-    contributed::remove(id);
-    let restarted = Plugins::open(root.path(), false);
-    assert!(lut_path(id).ends_with("swap.cube"));
+    Plugins::open(root.path(), false, Default::default()).install(&dir).unwrap();
+    let effects = Arc::<Effects>::default();
+    let restarted = Plugins::open(root.path(), false, effects.clone());
+    assert!(lut_path(&effects, id).ends_with("swap.cube"));
     restarted.uninstall(id).unwrap();
 }
 

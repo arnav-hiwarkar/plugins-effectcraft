@@ -64,6 +64,7 @@ fn disk_fixture(stored_frames: &[i64]) -> (Frames, RenderSource, FrameKey, Rende
     frames.content_keys.lock().unwrap().insert((base.revision, base.comp), content);
     let source = RenderSource {
         project: session.project.clone(),
+        effects: session.effects.clone(),
         footage: session.footage.clone(),
         expr: None,
         layer_cache: Arc::default(),
@@ -110,6 +111,7 @@ fn disk_indicator_does_not_hash_on_ui_thread_and_coalesces_edits() {
     started.recv_timeout(Duration::from_secs(3)).unwrap();
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: s.footage.clone(),
         expr: None,
         layer_cache: Arc::default(),
@@ -255,6 +257,7 @@ fn a_frame_whose_render_panics_is_released() {
     let footage = Arc::new(Explodes::default());
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: footage.clone(),
         expr: None,
         layer_cache: Arc::default(),
@@ -326,6 +329,7 @@ fn a_waiting_render_never_starts_another_on_its_thread() {
     let footage = Arc::new(Parallel::default());
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: footage.clone(),
         expr: None,
         layer_cache: Arc::default(),
@@ -408,6 +412,7 @@ fn a_newer_viewer_frame_calls_off_the_one_rendering() {
     let footage = Arc::new(Seeking::default());
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: footage.clone(),
         expr: None,
         layer_cache: Arc::default(),
@@ -454,6 +459,7 @@ fn a_newer_viewer_frame_calls_off_a_plugin_effect_rendering_and_renders_first() 
     s.execute("effect.apply", json!({"layer": "Spin", "effect": "test.viewer-tool-ui.spin"})).unwrap();
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: Arc::new(effectcraft_engine::render::NoFootage),
         expr: None,
         layer_cache: Arc::default(),
@@ -535,6 +541,7 @@ fn shutdown_waits_for_the_frames_rendering_and_drops_the_queued_ones() {
     let footage = Arc::new(Slow::default());
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: footage.clone(),
         expr: None,
         layer_cache: Arc::default(),
@@ -583,6 +590,7 @@ fn a_newer_viewer_frame_drops_the_ones_still_waiting() {
     f.set_remote(Some(Arc::new(Idle)));
     let src = RenderSource {
         project: Arc::default(),
+        effects: Default::default(),
         footage: Arc::new(effectcraft_engine::render::NoFootage),
         expr: None,
         layer_cache: Arc::default(),
@@ -698,6 +706,7 @@ impl RemoteFrames for Idle {
 fn idle_source() -> RenderSource {
     RenderSource {
         project: Arc::default(),
+        effects: Default::default(),
         footage: Arc::new(effectcraft_engine::render::NoFootage),
         expr: None,
         layer_cache: Arc::default(),
@@ -779,6 +788,7 @@ fn parallel_clip() -> (Frames, Arc<ParallelClip>, RenderSource, ItemId, FrameKey
     let footage = Arc::new(ParallelClip::default());
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: footage.clone(),
         expr: None,
         layer_cache: Arc::default(),
@@ -1544,6 +1554,7 @@ fn half_float_frames_survive_in_the_disk_cache() {
     s.execute("prop.set", json!({"layer": lid, "path": "effects/#1/master/exposure", "value": 2.0})).unwrap();
     let src = |disk: &Arc<DiskCache>| RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: s.footage.clone(),
         expr: None,
         layer_cache: Arc::default(),
@@ -1906,6 +1917,7 @@ fn ram_frames_from_before_a_drop_are_not_written() {
     s.execute("layer.newSolid", json!({})).unwrap();
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: Arc::new(effectcraft_engine::render::NoFootage),
         expr: None,
         layer_cache: Arc::default(),
@@ -1929,10 +1941,7 @@ fn ram_frames_from_before_a_drop_are_not_written() {
     disk.flush();
     f.cache.lock().unwrap().insert_with(FrameKey { frame: 4, ..series }, img(), read("/a.png"), Some(DiskSince::of(&disk, disk.drop_generation())));
     let on_disk = |fr: i64| {
-        disk.contains(
-            disk_cache::Kind::Frame,
-            frame_disk_key(&f.content_keys, &src.project, &FrameKey { frame: fr, ..series }, opts_hash(&RenderOpts::default())),
-        )
+        disk.contains(disk_cache::Kind::Frame, frame_disk_key(&f.content_keys, &src, &FrameKey { frame: fr, ..series }, opts_hash(&RenderOpts::default())))
     };
     // Idle passes until there is nothing left to write.
     let mut done = false;
@@ -1963,6 +1972,7 @@ fn ram_frames_missing_on_disk_are_written_as(half: bool) {
     s.execute("layer.newSolid", json!({})).unwrap();
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: Arc::new(effectcraft_engine::render::NoFootage),
         expr: None,
         layer_cache: Arc::default(),
@@ -1978,10 +1988,7 @@ fn ram_frames_missing_on_disk_are_written_as(half: bool) {
         f.cache.lock().unwrap().insert_with(FrameKey { frame: fr, ..series }, frame, Some(Arc::default()), Some(DiskSince::of(&disk, disk.drop_generation())));
     }
     let on_disk = |fr: i64| {
-        disk.contains(
-            disk_cache::Kind::Frame,
-            frame_disk_key(&f.content_keys, &src.project, &FrameKey { frame: fr, ..series }, opts_hash(&RenderOpts::default())),
-        )
+        disk.contains(disk_cache::Kind::Frame, frame_disk_key(&f.content_keys, &src, &FrameKey { frame: fr, ..series }, opts_hash(&RenderOpts::default())))
     };
     let persist = || {
         // The content key is computed on the frame pool first.
@@ -2047,6 +2054,7 @@ fn no_frame_is_encoded_while_the_disk_has_no_room() {
     s.execute("layer.newSolid", json!({})).unwrap();
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: Arc::new(effectcraft_engine::render::NoFootage),
         expr: None,
         layer_cache: Arc::default(),
@@ -2071,10 +2079,7 @@ fn no_frame_is_encoded_while_the_disk_has_no_room() {
     // Room again: the RAM frames are written.
     disk.set_disk_space(Some((4096 * GB, 500 * GB)));
     let on_disk = |fr: i64| {
-        disk.contains(
-            disk_cache::Kind::Frame,
-            frame_disk_key(&f.content_keys, &src.project, &FrameKey { frame: fr, ..series }, opts_hash(&RenderOpts::default())),
-        )
+        disk.contains(disk_cache::Kind::Frame, frame_disk_key(&f.content_keys, &src, &FrameKey { frame: fr, ..series }, opts_hash(&RenderOpts::default())))
     };
     let mut written = false;
     for _ in 0..1000 {
@@ -2342,6 +2347,7 @@ fn disk_frames_outlive_an_edit_that_cant_change_them() {
     let oh = opts_hash(&opts);
     let src = |p: &Arc<Project>| RenderSource {
         project: p.clone(),
+        effects: Default::default(),
         footage: Arc::new(effectcraft_engine::render::NoFootage),
         expr: None,
         layer_cache: Arc::default(),
@@ -2435,6 +2441,7 @@ fn disk_frames_outlive_edits_their_expressions_cant_read() {
     let oh = opts_hash(&opts);
     let src = |p: &Arc<Project>| RenderSource {
         project: p.clone(),
+        effects: Default::default(),
         footage: Arc::new(effectcraft_engine::render::NoFootage),
         expr: None,
         layer_cache: Arc::default(),
@@ -3074,6 +3081,7 @@ mod frame_files {
         let pool = Arc::new(effectcraft_media::MediaPool::new());
         let src = RenderSource {
             project: p.clone(),
+            effects: Default::default(),
             footage: pool.clone(),
             expr: None,
             layer_cache: Arc::default(),
@@ -3122,7 +3130,7 @@ mod frame_files {
         }
 
         fn disk_key(&self, cid: ItemId, frame: i64) -> u128 {
-            frame_disk_key(&self.frames.content_keys, &self.src.project, &self.key(cid, frame), opts_hash(&RenderOpts::default()))
+            frame_disk_key(&self.frames.content_keys, &self.src, &self.key(cid, frame), opts_hash(&RenderOpts::default()))
         }
 
         /// (disk hits, disk misses) so far.

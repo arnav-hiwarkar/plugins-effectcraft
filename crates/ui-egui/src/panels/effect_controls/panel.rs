@@ -247,7 +247,7 @@ fn about_button(app: &mut EffectcraftApp, ui: &mut egui::Ui, bp: &egui::Painter,
     if aresp.clicked() {
         widgets::open_popup(ui, apop);
     }
-    if let Some(spec) = effectcraft_engine::effects::find(effect) {
+    if let Some(spec) = app.session.effects.find(effect) {
         let lines = vec![
             crate::i18n::effects::name(spec.id, spec.name),
             format!("Category: {}", crate::i18n::effects::category(spec.category)),
@@ -441,7 +441,7 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
                     }
                 });
             }
-            if effectcraft_engine::effects::dynamic::get(effect).is_some() {
+            if app.session.effects.get(effect).is_some() {
                 item(ui, "Save Preset...", true, "effect.savePreset", json!({"layer": lid, "effect": g.uid}));
             }
             item(ui, "Remove", true, "effect.remove", json!({"layer": lid, "effect": g.uid}));

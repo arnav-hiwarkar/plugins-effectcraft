@@ -9,7 +9,7 @@ fn installed(root: &Path, id: &str) -> (Plugins, tempfile::TempDir) {
     std::fs::copy(super::probe_wasm(), source.path().join("probe.wasm")).unwrap();
     let manifest = json!({"id": id, "name": "Trust", "version": "1.0.0", "api": 3, "entry": {"wasm": "probe.wasm"}});
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
-    let plugins = Plugins::open(root, false);
+    let plugins = Plugins::open(root, false, Default::default());
     let shown = plugins.install(source.path()).unwrap();
     super::approve(&plugins, &shown);
     assert!(plugins.get(id).is_some());
@@ -30,7 +30,7 @@ fn plugins_that_were_live_when_the_app_closed_unexpectedly_stay_off_until_turned
     drop(first);
     craft_plugin_host::Registry::open(root.path(), &effectcraft_plugin::app()).mark_running(&BTreeMap::from([(id.to_string(), running)])).unwrap();
 
-    let next = Plugins::open(root.path(), false);
+    let next = Plugins::open(root.path(), false, Default::default());
     assert!(next.get(id).is_none());
     let info = listed(&next, id);
     assert_eq!(info.state, PluginState::Quarantined);
@@ -111,18 +111,18 @@ fn a_native_run_marker_survives_refresh_and_quarantines_the_run_after_an_unclean
     let id = "test.trust-native-marker";
     let manifest = json!({"id": id, "name": "Native", "version": "1.0.0", "api": 3, "entry": {"native": {target: file.to_str().unwrap()}}});
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
-    let first = Plugins::open(root.path(), false);
+    let first = Plugins::open(root.path(), false, Default::default());
     let shown = first.install(source.path()).unwrap();
     assert_eq!(super::approve(&first, &shown).state, PluginState::Running);
 
     first.reload();
-    let concurrent = Plugins::open(root.path(), false);
+    let concurrent = Plugins::open(root.path(), false, Default::default());
     assert_eq!(listed(&concurrent, id).state, PluginState::Running);
     concurrent.end_run();
     drop(concurrent);
     drop(first);
 
-    let recovered = Plugins::open(root.path(), false);
+    let recovered = Plugins::open(root.path(), false, Default::default());
     assert_eq!(listed(&recovered, id).state, PluginState::Quarantined);
     assert!(recovered.get(id).is_none());
 }
@@ -135,7 +135,7 @@ fn safe_mode_starts_no_plugin() {
     let (first, _source) = installed(root.path(), id);
     drop(first);
 
-    let safe = Plugins::open(root.path(), true);
+    let safe = Plugins::open(root.path(), true, Default::default());
     assert!(safe.get(id).is_none());
     let info = listed(&safe, id);
     assert_eq!(info.state, PluginState::Disabled);
@@ -354,7 +354,7 @@ fn a_warm_start_runs_no_plugin_and_the_first_use_runs_only_the_one_used() {
     let ids = ["test.lazy-a", "test.lazy-b", "test.lazy-c"];
     let sources: Vec<_> = ids.iter().map(|id| installed(root.path(), id).1).collect();
 
-    let warm = Plugins::open(root.path(), false);
+    let warm = Plugins::open(root.path(), false, Default::default());
     assert_eq!(ids.map(|id| warm.get(id).unwrap().plugin.started()), [false; 3]);
     assert_eq!(listed(&warm, ids[1]).state, PluginState::Running);
     assert!(listed(&warm, ids[1]).effects.iter().any(|effect| effect.id.ends_with("invert")));
@@ -372,7 +372,7 @@ fn a_warm_start_runs_no_plugin_and_the_first_use_runs_only_the_one_used() {
 #[test]
 fn a_session_plugin_reloads_the_entry_its_changed_manifest_names() {
     let _exclusive = super::exclusive();
-    let plugins = Plugins::open(tempfile::tempdir().unwrap().path(), false);
+    let plugins = Plugins::open(tempfile::tempdir().unwrap().path(), false, Default::default());
     let source = tempfile::tempdir().unwrap();
     let id = "test.trust-session-entry";
     std::fs::copy(super::probe_wasm(), source.path().join("probe.wasm")).unwrap();
@@ -554,7 +554,7 @@ fn a_first_use_that_cannot_load_its_module_shows_the_plugin_as_failed_with_the_r
     drop(first);
     let compiled: Vec<_> = walk(root.path()).into_iter().filter(|path| path.extension().is_some_and(|extension| extension == "cwasm")).collect();
     compiled.iter().for_each(|path| std::fs::remove_file(path).unwrap());
-    let warm = Plugins::open(root.path(), false);
+    let warm = Plugins::open(root.path(), false, Default::default());
     std::fs::write(listed(&warm, id).path.join("notes.txt"), "added after start").unwrap();
     let used = warm.get(id).unwrap();
     let cx = craft_plugin_host::RasterCx { size: [1, 1], scale: 1.0, ..Default::default() };

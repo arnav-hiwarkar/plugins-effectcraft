@@ -6,11 +6,11 @@ use std::sync::{Arc, OnceLock};
 use craft_plugin::{PixelAspect, Primaries, Shutter, TimeCx, Transfer, WorkingSpace};
 use craft_plugin_host::{
     AuxPlanes, Call, CallHost, Camera, Channel, EffectSpec, Focus, Gradient as WireGradient, Headless, LayerPlacement, Layout, Light, LightKind, MaskPath,
-    Memo, Offer, Param, ParamKind, ParamValues, ParamsAt, Pixels, Place, RasterCx, RasterRegistry, Read, Rect, Scene, Value as Wire,
+    Memo, Offer, Param, ParamKind, ParamValues, ParamsAt, Pixels, Place, RasterCx, Read, Rect, Scene, Value as Wire,
 };
 use effectcraft_engine::color::ColorSpace;
 use effectcraft_engine::effects::dynamic::{self, DynamicEffect, DynamicParam, GpuProgram, Grid, Planning};
-use effectcraft_engine::effects::{Buf, EffectCtx, Image, LayerPixels, MaskShape, Params, SceneLightKind, util};
+use effectcraft_engine::effects::{Buf, EffectCtx, Effects, Image, LayerPixels, MaskShape, Params, SceneLightKind, util};
 use effectcraft_engine::keyframe::{Gradient, Value};
 use effectcraft_engine::project::{ChoiceOption, ParamUi};
 use effectcraft_engine::raster::AuxChannels;
@@ -34,21 +34,7 @@ impl Offer for Engine {
     }
 }
 
-impl RasterRegistry for Engine {
-    fn supports(&self, _kind: &craft_plugin_host::ParamKind) -> bool {
-        true
-    }
-
-    fn register(&self, loaded: &Arc<Loaded>) {
-        register(loaded);
-    }
-
-    fn unregister(&self, plugin: &str) {
-        dynamic::unregister(plugin);
-    }
-}
-
-fn register(loaded: &Arc<Loaded>) {
+pub(crate) fn register(effects: &Effects, loaded: &Arc<Loaded>) {
     let plugin_id = &loaded.bundle.manifest.id;
     for spec in &loaded.plugin.contributions().effects {
         let (render_plugin, render_spec) = (loaded.clone(), spec.clone());
@@ -59,7 +45,7 @@ fn register(loaded: &Arc<Loaded>) {
         let identity_spec = spec.clone();
         let gpu: dynamic::GpuDyn = Box::new(move |ctx: &EffectCtx, grid: Grid, planning| gpu_program(&plugin, &gpu_spec, ctx, grid, planning));
         let id = effect_id(plugin_id, &spec.id);
-        dynamic::register(DynamicEffect {
+        effects.register(DynamicEffect {
             owner: plugin_id.clone(),
             owner_name: loaded.bundle.manifest.name.clone(),
             version: loaded.bundle.manifest.version.clone(),
@@ -88,7 +74,7 @@ fn register(loaded: &Arc<Loaded>) {
             identity: (!spec.identity.is_empty()).then(|| -> dynamic::IdentityDyn { Box::new(move |ctx| passes_through(&identity_spec, ctx)) }),
         });
         if spec.shader.is_none()
-            && let Some(registered) = dynamic::get(&id)
+            && let Some(registered) = effects.get(&id)
         {
             let (probe_plugin, probe_spec) = (loaded.clone(), spec.clone());
             let _ = registered.gpu_probe.set(Box::new(move || default_plan_runs_on_gpu(&probe_plugin, &probe_spec)));
@@ -104,8 +90,8 @@ fn plan_runs_on_gpu(spec: &EffectSpec, plan: &craft_plugin_host::Plan) -> bool {
     spec.shader.is_some() || plan.passes.iter().all(|pass| pass.host.is_some())
 }
 
-fn mark_gpu_planned(id: &str) {
-    if let Some(registered) = dynamic::get(id) {
+fn mark_gpu_planned(effects: &Effects, id: &str) {
+    if let Some(registered) = effects.get(id) {
         registered.gpu_planned.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -824,7 +810,7 @@ fn render(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, mut buf: Buf) -> 
         source_aux(&aux, ctx);
     }
     if spec.shader.is_none() && layout.gpu.as_ref().is_some_and(|plan| plan_runs_on_gpu(spec, plan)) {
-        mark_gpu_planned(&effect_id(&loaded.bundle.manifest.id, &spec.id));
+        mark_gpu_planned(ctx.env.plugins(), &effect_id(&loaded.bundle.manifest.id, &spec.id));
     }
     buf.pad_sides(layout.padding);
     let grid = grid_of(&buf);
@@ -850,7 +836,8 @@ fn render(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, mut buf: Buf) -> 
         return buf;
     }
     let finished_in_bands = passes.is_none() && rendered.is_ok();
-    let stopped = dynamic::get(&effect_id(&loaded.bundle.manifest.id, &spec.id)).and_then(|r| r.gpu_stopped.get().map(|why| format!("on the GPU: {why}")));
+    let stopped =
+        ctx.env.plugins().get(&effect_id(&loaded.bundle.manifest.id, &spec.id)).and_then(|r| r.gpu_stopped.get().map(|why| format!("on the GPU: {why}")));
     let error = unplanned.or_else(|| rendered.err().map(|e| e.to_string())).or_else(|| stopped.clone());
     if loaded.report(&spec.id, error.clone())
         && error == stopped

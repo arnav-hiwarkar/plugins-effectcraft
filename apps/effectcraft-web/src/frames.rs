@@ -350,6 +350,7 @@ pub fn worker_frame_check(params: JsValue) -> js_sys::Promise {
                     s.footage.as_ref(),
                     effectcraft_engine::render::RenderOpts { backend: effectcraft_engine::render::Backend::Cpu, ..opts },
                 );
+                r.effects = &s.effects;
                 r.expr = s.expr.as_deref();
                 let img = r.comp_frame(comp, t);
                 (img.width, img.height, effectcraft_engine::remote::rgba8_premultiplied(&img))

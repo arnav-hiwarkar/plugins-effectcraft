@@ -715,6 +715,7 @@ mod tests {
         let cid = p.add_item("Comp", Label::Sandstone, None, ItemKind::Comp(comp.into()));
         let src = RenderSource {
             project: Arc::new(p),
+            effects: Default::default(),
             footage: Arc::new(Slow { delay: Duration::from_secs(2), opened: Mutex::new(false) }),
             expr: None,
             layer_cache: Arc::new(LayerCache::default()),
@@ -780,6 +781,7 @@ mod tests {
         let mut project = Arc::new(p);
         let src = RenderSource {
             project: project.clone(),
+            effects: Default::default(),
             footage: Arc::new(Steady),
             expr: None,
             layer_cache: Arc::new(LayerCache::default()),
@@ -864,9 +866,9 @@ mod tests {
         let cid = p.add_item("Comp", Label::Sandstone, None, ItemKind::Comp(comp.into()));
         let with_effect = |id: &str| {
             let mut edited = p.clone();
-            let spec = effectcraft_engine::effects::find(id).expect("the effect exists");
+            let spec = effectcraft_engine::effects::builtin(id).expect("the effect exists");
             let mut next = edited.next_id;
-            let g = effectcraft_engine::effects::instantiate(spec, &mut Ids(&mut next), spec.name, [64.0, 36.0]);
+            let g = effectcraft_engine::effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [64.0, 36.0]);
             edited.next_id = next;
             if let Some(fx) = edited.comp_mut(cid).and_then(|c| c.layers.first_mut()).and_then(|l| l.props.sub_mut("effects")) {
                 fx.children.push(g.into());

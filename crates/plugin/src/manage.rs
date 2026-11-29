@@ -13,6 +13,7 @@ use craft_plugin_host::lifecycle::{AppAdapter, AppId, Changed, Lifecycle, Option
 use craft_plugin_host::ui::PanelPlace;
 use craft_plugin_host::{App, Bundle, Offer, RasterRegistry, TaskState};
 use effectcraft_engine::docs::SchemaCache;
+use effectcraft_engine::effects::Effects;
 use effectcraft_engine::effects::dynamic::Registered;
 use effectcraft_engine::plugin_hooks::{PluginHook, PluginSide, PluginVeto};
 use effectcraft_engine::project::PluginUse;
@@ -49,6 +50,7 @@ pub(crate) struct Ec {
     file_picker: OnceLock<FilePicker>,
     locale: Mutex<Option<String>>,
     forms: Arc<Forms>,
+    effects: Arc<Effects>,
 }
 
 impl Ec {
@@ -57,7 +59,7 @@ impl Ec {
         if let Err(error) = &access {
             log::error!("{error}");
         }
-        Ec { access, clipboard: OnceLock::new(), file_picker: OnceLock::new(), locale: Mutex::new(None), forms: Arc::default() }
+        Ec { access, clipboard: OnceLock::new(), file_picker: OnceLock::new(), locale: Mutex::new(None), forms: Arc::default(), effects: Arc::default() }
     }
 
     pub(crate) fn access(&self) -> Result<&AccessTable, String> {
@@ -72,16 +74,16 @@ impl Offer for Ec {
 }
 
 impl RasterRegistry for Ec {
-    fn supports(&self, kind: &craft_plugin_host::ParamKind) -> bool {
-        effects::Engine.supports(kind)
+    fn supports(&self, _kind: &craft_plugin_host::ParamKind) -> bool {
+        true
     }
 
     fn register(&self, loaded: &Arc<Loaded>) {
-        effects::Engine.register(loaded);
+        effects::register(&self.effects, loaded);
     }
 
     fn unregister(&self, plugin: &str) {
-        effects::Engine.unregister(plugin);
+        self.effects.unregister(plugin);
     }
 }
 
@@ -109,16 +111,16 @@ impl AppAdapter for Ec {
     }
 
     fn check_data(&self, bundle: &Bundle) -> Result<(), String> {
-        data_only::check(bundle).map(|_| ())
+        data_only::check(&self.effects, bundle).map(|_| ())
     }
 
     fn register_data(&self, bundle: &Bundle) -> Result<(), String> {
-        data_only::register(&bundle.manifest.id, data_only::check(bundle)?);
+        data_only::register(&self.effects, &bundle.manifest.id, data_only::check(&self.effects, bundle)?);
         Ok(())
     }
 
     fn unregister_data(&self, plugin: &str) {
-        data_only::unregister(plugin);
+        data_only::unregister(&self.effects, plugin);
     }
 }
 
@@ -187,12 +189,13 @@ impl Plugins {
         self.lifecycle.tickets()
     }
 
-    pub fn open(root: &Path, safe_mode: bool) -> Plugins {
-        Self::at(StoreAt::Private(root.to_path_buf()), safe_mode, SchemaCache::default())
+    pub fn open(root: &Path, safe_mode: bool, effects: Arc<Effects>) -> Plugins {
+        Self::at(StoreAt::Private(root.to_path_buf()), safe_mode, SchemaCache::default(), effects)
     }
 
-    fn at(store: StoreAt, safe_mode: bool, schemas: SchemaCache) -> Plugins {
-        let lifecycle = Lifecycle::open(Ec::new(), Options { store, safe_mode, revocations: cached_revocations, poll_interval: POLL_INTERVAL });
+    fn at(store: StoreAt, safe_mode: bool, schemas: SchemaCache, effects: Arc<Effects>) -> Plugins {
+        let lifecycle =
+            Lifecycle::open(Ec { effects, ..Ec::new() }, Options { store, safe_mode, revocations: cached_revocations, poll_interval: POLL_INTERVAL });
         Plugins { lifecycle, queue: AppQueue::new(), schemas }
     }
 
@@ -201,7 +204,7 @@ impl Plugins {
     }
 
     pub fn poll_store(&self, session: &mut Session) {
-        let before = effectcraft_engine::effects::dynamic::snapshot();
+        let before = self.lifecycle.app().effects.snapshot();
         if self.lifecycle.poll() != Changed::default() {
             self.refresh_session(session, &before);
         }
@@ -209,7 +212,7 @@ impl Plugins {
 
     fn refresh_session(&self, session: &mut Session, effects_before: &[Arc<Registered>]) {
         session.set_plugin_items(self.items());
-        let changed = effectcraft_engine::effects::dynamic::changed_since(effects_before);
+        let changed = self.lifecycle.app().effects.changed_since(effects_before);
         if !changed.is_empty() {
             let upgraded = session.upgrade_plugin_effects(&changed);
             upgraded.lost.iter().for_each(|lost| log::warn!("{lost} lost its animation when its plug-in started"));
@@ -395,7 +398,7 @@ fn store_at(store: Store) -> StoreAt {
 
 fn install_store(session: &mut Session, store: Store, safe_mode: bool) -> Arc<Plugins> {
     let safe_mode = safe_mode || std::env::var_os(SAFE_MODE_VARIABLE).is_some_and(|value| value == "1");
-    let plugins = Arc::new(Plugins::at(store_at(store), safe_mode, session.schema.clone()));
+    let plugins = Arc::new(Plugins::at(store_at(store), safe_mode, session.schema.clone(), session.effects.clone()));
     let development = std::env::var_os(DEVELOPMENT_PATH).filter(|_| !safe_mode);
     for dir in development.iter().flat_map(std::env::split_paths) {
         if let Err(error) = plugins.load_for_session(&dir) {
@@ -553,7 +556,7 @@ impl Drop for Plugins {
 
 impl PluginSide for Plugins {
     fn command(&self, session: &mut Session, id: &str, params: &Value) -> effectcraft_engine::Result<Value> {
-        let effects_before = effectcraft_engine::effects::dynamic::snapshot();
+        let effects_before = self.lifecycle.app().effects.snapshot();
         let result = match self.lifecycle.store_command(id, params) {
             Some(answer) => answer.map(|(value, _)| value),
             None => session_command(session, self, id, params),

@@ -545,8 +545,8 @@ fn value_file(app: &mut EffectcraftApp, ui: &mut egui::Ui, cx: &PropCx, value: &
     app.auto.add(&format!("effectControls.prop.{uid}.choose"), br, &prop.name);
     use effectcraft_engine::effects::contributed;
     let cube = matches!(&prop.ui, ParamUi::File { filters } if filters.iter().any(|f| f == "cube"));
-    let library = if cube { contributed::luts() } else { Vec::new() };
-    let resolved = cube.then(|| contributed::resolve_lut(s)).flatten();
+    let library = if cube { app.session.effects.luts() } else { Vec::new() };
+    let resolved = cube.then(|| app.session.effects.resolve_lut(s)).flatten();
     let mut name_x = br.max.x + 8.0;
     if !library.is_empty() {
         let lr = Rect::from_min_size(pos2(br.max.x + 6.0, cy - 9.0), vec2(64.0, 18.0));

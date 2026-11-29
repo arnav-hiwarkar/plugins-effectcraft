@@ -89,6 +89,7 @@ impl RemoteFrames for FakeWorker {
 fn source(s: &Session) -> RenderSource {
     RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: s.footage.clone(),
         expr: s.expr.clone(),
         layer_cache: s.layer_cache.clone(),

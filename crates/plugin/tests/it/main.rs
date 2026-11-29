@@ -84,17 +84,21 @@ struct App {
 }
 
 fn app(id: &str, permissions: &[&str]) -> App {
-    open(shared(), id, permissions)
+    open(shared(), effectcraft_host::session(), id, permissions)
 }
 
 fn app_exclusive(id: &str, permissions: &[&str]) -> App {
-    open(exclusive(), id, permissions)
+    open(exclusive(), effectcraft_host::session(), id, permissions)
 }
 
-fn open(hold: Hold, id: &str, permissions: &[&str]) -> App {
+fn app_with_its_own_effects(id: &str, permissions: &[&str]) -> App {
+    let session = Session { effects: Default::default(), ..effectcraft_host::session() };
+    open(shared(), session, id, permissions)
+}
+
+fn open(hold: Hold, mut session: Session, id: &str, permissions: &[&str]) -> App {
     static CONFIG: OnceLock<process_dir::ProcessDir> = OnceLock::new();
     let config = CONFIG.get_or_init(process_dir::ProcessDir::new);
-    let mut session = effectcraft_host::session();
     let plugins = effectcraft_plugin::install(&mut session, Some(config.path()));
 
     let bundle = tempfile::tempdir().expect("temp dir");

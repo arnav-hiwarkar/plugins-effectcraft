@@ -163,6 +163,7 @@ fn main() {
     });
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: s.footage.clone(),
         expr: s.expr.clone(),
         layer_cache: s.layer_cache.clone(),
@@ -245,6 +246,7 @@ fn scrub(mut s: Session, dir: &std::path::Path, rounds: usize) {
     let opts = RenderOpts { backend: effectcraft_engine::render::Backend::Cpu, ..Default::default() };
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: s.footage.clone(),
         expr: s.expr.clone(),
         layer_cache: s.layer_cache.clone(),

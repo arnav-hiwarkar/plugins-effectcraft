@@ -107,6 +107,7 @@ impl RemoteFrames for GpuWorker {
 fn source(s: &Session, gpu: Option<Gpu>) -> RenderSource {
     RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: s.footage.clone(),
         expr: s.expr.clone(),
         layer_cache: s.layer_cache.clone(),

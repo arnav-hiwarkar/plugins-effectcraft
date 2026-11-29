@@ -51,7 +51,7 @@ fn fx_pick_session(
     let keyer = (pick.kind == "color")
         .then(|| layer.effects()?.groups().find(|g| g.find(pick.prop).is_some()))
         .flatten()
-        .filter(|g| effectcraft_engine::effects::find(&g.match_id).is_some_and(|s| s.category == "Keying"))
+        .filter(|g| app.session.effects.find(&g.match_id).is_some_and(|s| s.category == "Keying"))
         .map(|g| g.uid);
     if pick.kind == "color" && keyer.is_none() {
         // GPU frames: read the shown frame back for sampling.

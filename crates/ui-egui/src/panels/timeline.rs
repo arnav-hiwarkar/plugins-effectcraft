@@ -8,6 +8,7 @@
 
 use effectcraft_engine::PluginContext;
 use effectcraft_engine::color::BlendMode;
+use effectcraft_engine::effects::Effects;
 use effectcraft_engine::keyframe::{Interp, Value};
 use effectcraft_engine::project::{
     Comp, FootageKind, GroupKind, ItemId, ItemKind, Layer, LayerId, LayerSource, MatteKind, Node, ParamUi, Project, PropGroup, Property,
@@ -914,7 +915,7 @@ fn display_name(app: &EffectcraftApp, l: &Layer) -> String {
 /// The timeline search (After Effects' search field): rows for the properties and groups of a
 /// layer whose names contain `q` (lowercase), each with its enclosing groups. A matching group
 /// brings its whole contents.
-fn search_rows(l: &Layer, q: &str) -> Vec<Row> {
+fn search_rows(effects: &Effects, l: &Layer, q: &str) -> Vec<Row> {
     /// The row for a group in search results: depth, its effect's enabled flag, and its eye
     /// switch ([`eye_of`]).
     fn group_row(l: &Layer, g: &PropGroup, depth: usize, parent: &PropGroup) -> Row {
@@ -942,23 +943,23 @@ fn search_rows(l: &Layer, q: &str) -> Vec<Row> {
     /// The children of `g` that match `q`: a name-matching group brings its whole contents
     /// (`all`); otherwise the search recurses and keeps only subtrees with hits. A shape
     /// group's inner Contents is searched through without a row of its own (as in AE).
-    fn rec(l: &Layer, g: &PropGroup, depth: usize, q: &str, out: &mut Vec<Row>) {
+    fn rec(effects: &Effects, l: &Layer, g: &PropGroup, depth: usize, q: &str, out: &mut Vec<Row>) {
         for c in &g.children {
             match c {
                 // A shape group's inner Contents is elided (as in AE): search through it, no row.
-                Node::Group(sg) if g.match_id == "group" && sg.match_id == "contents" => rec(l, sg, depth, q, out),
+                Node::Group(sg) if g.match_id == "group" && sg.match_id == "contents" => rec(effects, l, sg, depth, q, out),
                 Node::Group(sg) if depth > 1 || group_visible(sg, l) => {
                     // An effect group also matches the name the row draws, so a search finds
                     // `高斯模糊` in a Chinese interface and `Gaussian Blur` in an English one.
                     let hit = sg.name.to_lowercase().contains(q)
-                        || matches!(&sg.kind, GroupKind::Effect { effect } if crate::i18n::effects::matches(effect, &sg.name, q));
+                        || matches!(&sg.kind, GroupKind::Effect { effect } if crate::i18n::effects::matches(effects, effect, &sg.name, q));
                     if hit {
                         out.push(group_row(l, sg, depth, g));
                         all(l, sg, depth + 1, out);
                         continue;
                     }
                     let mut inner = vec![];
-                    rec(l, sg, depth + 1, q, &mut inner);
+                    rec(effects, l, sg, depth + 1, q, &mut inner);
                     if !inner.is_empty() {
                         out.push(group_row(l, sg, depth, g));
                         out.extend(inner);
@@ -972,7 +973,7 @@ fn search_rows(l: &Layer, q: &str) -> Vec<Row> {
         }
     }
     let mut out = vec![];
-    rec(l, &l.props, 1, q, &mut out);
+    rec(effects, l, &l.props, 1, q, &mut out);
     out
 }
 
@@ -1018,7 +1019,7 @@ fn build_rows(app: &EffectcraftApp, comp: &Comp) -> Vec<Row> {
         }
         if !search.is_empty() {
             // Layers whose name or properties match; matching properties are revealed.
-            let matches = search_rows(l, &search);
+            let matches = search_rows(&app.session.effects, l, &search);
             if matches.is_empty() && !display_name(app, l).to_lowercase().contains(&search) {
                 continue;
             }
@@ -1148,7 +1149,7 @@ fn reveal_rows(app: &EffectcraftApp, l: &Layer, kinds: &[String], rows: &mut Vec
     // PP: paint, Roto Brush and Puppet effects; FF: effects whose plug-in is missing.
     for (k, keep) in [
         ("paint", &(|id: &str| matches!(id, "ec.paint.paint" | "ec.matte.rotobrush" | "ec.distort.puppet")) as &dyn Fn(&str) -> bool),
-        ("missingEffects", &|id: &str| effectcraft_engine::effects::find(id).is_none()),
+        ("missingEffects", &|id: &str| app.session.effects.find(id).is_none()),
     ] {
         if has(k)
             && let Some(fx) = l.effects()
@@ -5690,7 +5691,7 @@ fn layer_context_menu(
     let any_source = targets.iter().any(|id| comp.layer(LayerId(*id)).is_some_and(|l| l.source.item().is_some()));
     let caps = LayerMenuCaps { source: caps.source || any_source, ..caps };
     crate::widgets::context_menu(resp, |ui| {
-        layer_menu(ui, &targets, caps, (&mut app.auto, "timeline.layerMenu"), actions);
+        layer_menu(ui, &app.session.effects, &targets, caps, (&mut app.auto, "timeline.layerMenu"), actions);
         if let Some(params) = crate::menus::plugin_context_section(ui, &app.session.plugin_items, PluginContext::Layers, &mut app.auto, "timeline.layerMenu") {
             actions.push(("layer.select".into(), json!({"layers": targets})));
             actions.push(("plugin.run".into(), params));
@@ -5706,6 +5707,7 @@ const MENU_SWITCHES: [(&str, &str); 1] = [("guide", "Guide Layer")];
 /// registry and the id prefix of the menu's items.
 pub(crate) fn layer_menu(
     ui: &mut egui::Ui,
+    effects: &Effects,
     layers: &[u64],
     caps: LayerMenuCaps,
     auto: (&mut crate::automation::Registry, &str),
@@ -5784,7 +5786,7 @@ pub(crate) fn layer_menu(
         })
     });
     ui.menu_button(crate::i18n::tr("Layer Styles"), |ui| layer_styles_submenu(ui, layers, &mut item));
-    ui.menu_button(crate::i18n::tr("Effects"), |ui| effects_submenu(ui, layers, &mut item));
+    ui.menu_button(crate::i18n::tr("Effects"), |ui| effects_submenu(ui, effects, layers, &mut item));
     ui.menu_button(crate::i18n::tr("Arrange"), |ui| {
         item(ui, "Bring Layer to Front", "layer.arrange", json!({"layers": layers, "to": "front"}));
         item(ui, "Bring Layer Forward", "layer.arrange", json!({"layers": layers, "to": "forward"}));
@@ -5826,9 +5828,9 @@ fn layer_styles_submenu(ui: &mut egui::Ui, layers: &[u64], item: &mut dyn FnMut(
 
 /// The layer context menu's Effects submenu: every effect from the registry grouped by category,
 /// in the same order as the Effect menu's palette, so the two stay in sync automatically.
-fn effects_submenu(ui: &mut egui::Ui, layers: &[u64], item: &mut dyn FnMut(&mut egui::Ui, &str, &str, serde_json::Value)) {
+fn effects_submenu(ui: &mut egui::Ui, effects: &Effects, layers: &[u64], item: &mut dyn FnMut(&mut egui::Ui, &str, &str, serde_json::Value)) {
     let mut cats: Vec<(&str, Vec<&'static effectcraft_engine::effects::EffectSpec>)> = Vec::new();
-    for e in effectcraft_engine::effects::all() {
+    for e in effects.all() {
         match cats.iter_mut().find(|(c, _)| *c == e.category) {
             Some((_, v)) => v.push(e),
             None => cats.push((e.category, vec![e])),
