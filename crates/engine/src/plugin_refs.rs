@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use craft_plugin::{PluginRef, Saved};
 use effectcraft_effects::dynamic;
-use effectcraft_project::{GroupKind, ItemId, Node, PluginUse, Project};
+use effectcraft_project::{GroupKind, ItemId, Node, ParamUi, PluginFile, PluginUse, Project, PropGroup, Property};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 fn effect_ids(p: &Project) -> BTreeSet<&str> {
     let groups = p.comps().flat_map(|(_, c)| c.layers.iter()).filter_map(|l| l.effects()).flat_map(|fx| &fx.children);
@@ -46,7 +47,7 @@ pub(crate) fn on_open(p: &Project) -> Vec<Value> {
             continue;
         }
         let status = if installed.is_some() { "differentVersion" } else { "missing" };
-        found.push(json!({"id": used.id, "version": used.version, "api": 3, "installed": installed, "status": status}));
+        found.push(json!({"id": used.id, "version": used.version, "installed": installed, "status": status}));
     }
     found
 }
@@ -160,3 +161,112 @@ pub(crate) fn render_refusal(p: &Project) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests;
+
+fn plugin_file_props<'a>(group: &'a PropGroup, plugin: bool, found: &mut Vec<&'a Property>) {
+    let plugin = plugin || matches!(&group.kind, GroupKind::Effect { effect } if dynamic::get(effect).is_some());
+    for child in &group.children {
+        match child {
+            Node::Prop(prop) if plugin && matches!(prop.ui, ParamUi::File { .. }) => found.push(prop),
+            Node::Group(sub) => plugin_file_props(sub, plugin, found),
+            Node::Prop(_) => {}
+        }
+    }
+}
+
+fn plugin_file_props_mut(group: &mut PropGroup, plugin: bool, visit: &mut impl FnMut(&mut Property)) {
+    let plugin = plugin || matches!(&group.kind, GroupKind::Effect { effect } if dynamic::get(effect).is_some());
+    for child in &mut group.children {
+        match child {
+            Node::Prop(prop) if plugin && matches!(prop.ui, ParamUi::File { .. }) => visit(prop),
+            Node::Group(sub) => plugin_file_props_mut(sub, plugin, visit),
+            Node::Prop(_) => {}
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The digest and size a [`PluginFile`] keeps for `bytes`.
+pub fn file_digest(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+/// The files the project's plugin file params name, read again now; a file that cannot be read keeps its record.
+pub(crate) fn record_files(p: &Project, read: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<PluginFile> {
+    let mut props = Vec::new();
+    for layer in p.comps().flat_map(|(_, comp)| comp.layers.iter()) {
+        if let Some(effects) = layer.effects() {
+            plugin_file_props(effects, false, &mut props);
+        }
+    }
+    let mut files: BTreeMap<String, PluginFile> = BTreeMap::new();
+    for path in props.iter().filter_map(|prop| match &prop.value {
+        effectcraft_keyframe::Value::Str(path) if !path.is_empty() => Some(path.clone()),
+        _ => None,
+    }) {
+        let file = match read(&path) {
+            Some(bytes) => Some(PluginFile { digest: file_digest(&bytes), size: bytes.len() as u64, path: path.clone() }),
+            None => p.plugin_files.iter().find(|kept| kept.path == path).cloned(),
+        };
+        if let Some(file) = file {
+            files.insert(path, file);
+        }
+    }
+    files.into_values().collect()
+}
+
+/// Points every plugin file param whose file is gone at a file in `folder` (or a folder inside it) with the same
+/// digest, and keeps the new path in the project's record. Returns how many files were found again.
+pub(crate) fn relink_files(p: &mut Project, folder: &std::path::Path) -> usize {
+    let missing: Vec<PluginFile> = p.plugin_files.iter().filter(|file| !std::path::Path::new(&file.path).is_file()).cloned().collect();
+    if missing.is_empty() {
+        return 0;
+    }
+    let mut candidates = Vec::new();
+    let mut folders = vec![(folder.to_path_buf(), 0)];
+    while let Some((dir, depth)) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && depth < 3 {
+                folders.push((path, depth + 1));
+            } else if path.is_file() {
+                candidates.push(path);
+            }
+        }
+    }
+    let mut moved: BTreeMap<String, String> = BTreeMap::new();
+    for file in &missing {
+        let found = candidates.iter().find(|candidate| {
+            std::fs::metadata(candidate).is_ok_and(|meta| meta.len() == file.size)
+                && std::fs::read(candidate).is_ok_and(|bytes| file_digest(&bytes) == file.digest)
+        });
+        if let Some(found) = found {
+            moved.insert(file.path.clone(), found.to_string_lossy().into_owned());
+        }
+    }
+    if moved.is_empty() {
+        return 0;
+    }
+    for item in p.items.values_mut() {
+        let effectcraft_project::ItemKind::Comp(comp) = &mut item.kind else { continue };
+        for layer in std::sync::Arc::make_mut(comp).layers.iter_mut() {
+            let Some(effects) = layer.props.sub_mut("effects") else { continue };
+            plugin_file_props_mut(effects, false, &mut |prop| {
+                if let effectcraft_keyframe::Value::Str(path) = &prop.value
+                    && let Some(new) = moved.get(path)
+                {
+                    prop.value = effectcraft_keyframe::Value::Str(new.clone());
+                }
+            });
+        }
+    }
+    for file in &mut p.plugin_files {
+        if let Some(new) = moved.get(&file.path) {
+            file.path.clone_from(new);
+        }
+    }
+    moved.len()
+}

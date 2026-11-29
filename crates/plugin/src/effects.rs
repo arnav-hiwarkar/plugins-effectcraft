@@ -35,7 +35,7 @@ pub(crate) struct Engine;
 /// What EffectCraft answers of what an effect may read.
 impl Offer for Engine {
     fn offers(&self, read: &Read) -> bool {
-        matches!(read, Read::OtherFrames | Read::Scene | Read::Aux(_) | Read::Masks | Read::ParamHistory)
+        matches!(read, Read::OtherFrames | Read::Scene | Read::Aux(_) | Read::Masks | Read::ParamHistory | Read::File(_))
     }
 }
 
@@ -190,7 +190,7 @@ fn declare(param: &Param) -> DynamicParam {
             let (min, max) = (*min as f64, *max as f64);
             (Value::Scalar(*default as f64), ParamUi::Slider { min, max, slider_min: min, slider_max: max, decimals: 0 })
         }
-        ParamKind::File { .. } => (Value::Str(String::new()), ParamUi::Text),
+        ParamKind::File { extensions, .. } => (Value::Str(String::new()), ParamUi::File { filters: extensions.clone() }),
         ParamKind::Point { default } => (Value::Vec2(*default), ParamUi::Point),
         ParamKind::Point3 { default } => (Value::Vec3(*default), ParamUi::Point3),
         ParamKind::Color { default } => (Value::Color(*default), ParamUi::Color),
@@ -610,8 +610,12 @@ impl craft_plugin_host::CoreHost for RenderHost<'_, '_> {
 }
 
 impl craft_plugin_host::RasterHost for RenderHost<'_, '_> {
+    /// The file the param names now: the project relinks a moved file on open, so its path is the file's.
     fn file(&mut self, param: &str) -> Result<Vec<u8>, String> {
-        Err(format!("EffectCraft does not keep file params yet, so `{param}` has no file"))
+        match self.ctx.params.get(param) {
+            Some(Value::Str(path)) if !path.is_empty() => std::fs::read(path).map_err(|error| format!("{path}: {error}")),
+            _ => Err(format!("`{param}` names no file")),
+        }
     }
 
     fn effect(&self) -> &craft_plugin::EffectSpec {

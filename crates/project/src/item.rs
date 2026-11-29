@@ -127,6 +127,7 @@ impl Default for Project {
             plugins: Vec::new(),
             plugin_refs: Vec::new(),
             plugin_data: BTreeMap::new(),
+            plugin_files: Vec::new(),
         }
     }
 }

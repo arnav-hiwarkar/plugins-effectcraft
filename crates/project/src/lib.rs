@@ -81,6 +81,17 @@ pub struct Project {
     pub plugin_refs: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "plugin_data")]
     pub plugin_data: plugin_data::PluginData,
+    /// The files plugin file params name, as they were when the project was saved, so a moved file is found again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugin_files: Vec<PluginFile>,
+}
+
+/// A file a plugin's file param names: where it was, its SHA-256 in hex and its size.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginFile {
+    pub path: String,
+    pub digest: String,
+    pub size: u64,
 }
 
 /// One plug-in a saved project uses: its id and version, and its digest once plug-ins carry one.

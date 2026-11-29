@@ -76,13 +76,13 @@ fn a_project_names_its_missing_plugin_refuses_a_final_render_and_keeps_the_value
     s.execute("renderQueue.add", json!({"output": dir.path().join("out.mp4")})).unwrap();
     s.execute("file.saveAs", json!({"path": first})).unwrap();
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&first).unwrap()).unwrap();
-    assert_eq!(saved["plugins"], json!([{"id": OWNER, "version": "2.1.0", "api": 3, "name": "Refs Glow Pack"}]));
+    assert_eq!(saved["plugins"], json!([{"id": OWNER, "version": "2.1.0", "name": "Refs Glow Pack"}]));
 
     dynamic::unregister(OWNER);
     let mut s = Session::new();
     s.exporter = Some(Arc::new(MockExporter { log: Default::default() }));
     let opened = s.execute("file.open", json!({"path": first})).unwrap();
-    assert_eq!(opened["plugins"], json!([{"id": OWNER, "version": "2.1.0", "api": 3, "installed": null, "status": "missing"}]));
+    assert_eq!(opened["plugins"], json!([{"id": OWNER, "version": "2.1.0", "installed": null, "status": "missing"}]));
     let refused = s.execute("renderQueue.render", json!({})).unwrap_err().to_string();
     assert!(refused.contains(OWNER), "{refused}");
     let rendered = s.execute("renderQueue.render", json!({"withoutMissingPlugins": true})).unwrap();
@@ -245,7 +245,7 @@ fn a_recovered_autosave_and_every_project_copy_name_their_missing_plugin() {
     for copy in copies {
         let mut s = Session::new();
         let opened = s.execute("file.open", json!({"path": copy})).unwrap();
-        assert_eq!(opened["plugins"], json!([{"id": OWNER, "version": "2.1.0", "api": 3, "installed": null, "status": "missing"}]), "{copy}");
+        assert_eq!(opened["plugins"], json!([{"id": OWNER, "version": "2.1.0", "installed": null, "status": "missing"}]), "{copy}");
         assert_eq!(crate::plugin_refs::plugin_name(&s.project, OWNER), "Refs Glow Pack", "{copy}");
     }
 }
