@@ -16,7 +16,6 @@ pub struct PresetsPanel {
     said: Option<Result<String, String>>,
 }
 
-/// Reads the pack and sends each preset's thumbnail to the app, once.
 fn open() -> Library {
     let mut library = Library::load();
     for (at, preset) in library.presets.iter().enumerate() {

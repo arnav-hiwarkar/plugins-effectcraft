@@ -26,7 +26,6 @@ fn offered(effect: &str) -> Result<bool, String> {
     Ok(items.iter().any(|item| item.id == effect))
 }
 
-/// One edit that applies `preset` to every one of `layers`, each key counted from its layer's in-point.
 pub fn edit(preset: &Preset, layers: &[LayerInfo]) -> DocEdit {
     let mut edit = DocEdit::new(&format!("Apply Preset {}", preset.name));
     for layer in layers {
@@ -43,7 +42,6 @@ pub fn edit(preset: &Preset, layers: &[LayerInfo]) -> DocEdit {
     edit
 }
 
-/// Applies `preset` to the selected layers, or says why nothing was changed.
 pub fn apply(preset: &Preset) -> Result<String, String> {
     let layers = selected_layers()?;
     if !offered(&preset.effect)? {

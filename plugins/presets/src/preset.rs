@@ -5,7 +5,6 @@ use serde::Deserialize;
 
 pub const FOLDER: &str = "assets/presets";
 
-/// A value as a preset file writes it.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(untagged)]
 pub enum Amount {
@@ -26,7 +25,6 @@ impl Amount {
     }
 }
 
-/// One key of a preset, `time` seconds after the in-point of the layer it is applied to.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PresetKey {
@@ -59,7 +57,6 @@ impl Preset {
     }
 }
 
-/// The presets the pack ships, and why any file of it could not be read.
 #[derive(Default)]
 pub struct Library {
     pub presets: Vec<Preset>,

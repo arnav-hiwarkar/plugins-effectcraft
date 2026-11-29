@@ -33,7 +33,6 @@ fn number(value: &Amount) -> Option<f64> {
     }
 }
 
-/// The row of `share`, from 0 at the bottom to 1 at the top.
 fn row(share: f64) -> u32 {
     let usable = f64::from(HEIGHT - 2 * PAD - 2);
     PAD + (usable * (1.0 - share.clamp(0.0, 1.0))).round() as u32
@@ -69,7 +68,6 @@ fn curves(picture: &mut Picture, preset: &Preset) {
     }
 }
 
-/// A preset without keys is drawn as one bar per number it sets.
 fn bars(picture: &mut Picture, preset: &Preset) {
     let numbers: Vec<f64> = preset.params.values().filter_map(number).map(f64::abs).collect();
     let high = numbers.iter().copied().fold(f64::EPSILON, f64::max);
@@ -80,8 +78,6 @@ fn bars(picture: &mut Picture, preset: &Preset) {
     }
 }
 
-/// The `WIDTH` by `HEIGHT` RGBA picture of what `preset` does: its curves over its first second or longer, or the
-/// values it sets.
 pub fn draw(preset: &Preset) -> Vec<u8> {
     let mut picture = Picture::new();
     if preset.keys.is_empty() {

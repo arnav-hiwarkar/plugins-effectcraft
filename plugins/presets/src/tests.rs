@@ -14,7 +14,6 @@ use crate::thumbnail;
 
 const ID: &str = "org.craftkit.presets";
 
-/// The presets in the pack's folder, in the order the panel lists them.
 fn shipped() -> Vec<Preset> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(FOLDER);
     let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect();
@@ -35,7 +34,6 @@ fn kind_of_value(value: &Amount) -> PropType {
     }
 }
 
-/// `schema` with the params of the shipped presets on its effects, as an app's schema table lists them.
 fn with_preset_params(mut schema: Schema) -> Schema {
     let mut params = BTreeMap::new();
     for preset in shipped() {
@@ -55,7 +53,6 @@ fn item(id: &str) -> CatalogueItem {
     CatalogueItem { id: id.into(), name: id.into(), category: "Test".into(), kind: CatalogueKind::Effect, owner: None }
 }
 
-/// A document with two selected layers whose app has the effects `offered`.
 fn document(offered: &[&str]) -> (FakeDoc, [LayerId; 2]) {
     let mut doc = FakeDoc::new();
     doc.schema = with_preset_params(doc.schema.clone());
@@ -82,7 +79,6 @@ fn effects(doc: &FakeDoc, layer: LayerId) -> Vec<NodeRef> {
     children.iter().filter(|child| child.kind == motion::EFFECT).map(|child| child.node).collect()
 }
 
-/// The effect's id and the keys of `param` as (seconds, value).
 fn keyed(doc: &FakeDoc, effect: NodeRef, param: &str) -> (Option<DocValue>, Vec<(Time, DocValue)>) {
     let reads = [DocRead::Get { node: effect, props: vec!["effect".into()], at: None }, DocRead::Keys { node: effect, prop: param.into() }];
     let mut answers = doc.read(&reads).unwrap().into_iter();
@@ -110,7 +106,6 @@ fn applying_a_preset_with_keys_to_two_layers_is_one_undo_step() {
     }
     assert!(texts.iter().any(|text| text.starts_with("Applied Blur In to 2 layers")), "{texts:?}");
 
-    // The fake document starts every layer at 0 s, so the in-points are given to the edit here.
     let (mut doc, layers) = document(&[&blur.effect]);
     let infos: Vec<LayerInfo> = doc.layers().into_iter().zip([2.0, 5.5]).map(|(info, start)| LayerInfo { span: [start, 9.0], ..info }).collect();
     doc.apply_edit(&edit(&blur, &infos), |_, _| Ok(Value::Null)).unwrap();
