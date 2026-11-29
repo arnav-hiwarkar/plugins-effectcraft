@@ -318,6 +318,13 @@ pub fn panel_menu_popup(app: &mut EffectcraftApp, ui: &mut egui::Ui) {
     panel_menu_area(app, ui);
 }
 
+/// Moves `panel` into an OS window of its own (`window`) or back into the main window, as the panel menu does.
+/// The command reads a plug-in panel by its name, so that is how the panel goes into its parameters.
+pub(crate) fn move_to_window(app: &mut EffectcraftApp, ctx: &egui::Context, panel: PanelKind, window: bool) -> Result<serde_json::Value, String> {
+    let panel = crate::dock::named(&panel, &app.ui.plugin_panels);
+    crate::menus::invoke(app, ctx, "window.panelWindow", serde_json::json!({"panel": panel, "window": window}))
+}
+
 /// The ≡ panel menu, drawn in the viewport that owns the click that opened it: a panel in its own
 /// OS window opens its menu in that window, at that window's coordinates, instead of in the main
 /// window.
@@ -364,7 +371,9 @@ pub(crate) fn panel_menu_area(app: &mut EffectcraftApp, ui: &mut egui::Ui) {
             if !ui.ctx().embed_viewports() {
                 let windowed = app.in_panel_window(panel);
                 if ui.button(if windowed { tr("Move Panel to Main Window") } else { tr("Move Panel to New Window") }).clicked() {
-                    let _ = crate::menus::invoke(app, &ui.ctx().clone(), "window.panelWindow", serde_json::json!({"panel": panel, "window": !windowed}));
+                    if let Err(error) = move_to_window(app, &ui.ctx().clone(), panel, !windowed) {
+                        app.ui.status = error;
+                    }
                     close = true;
                 }
             }
@@ -429,6 +438,29 @@ mod preset_drop_tests {
         assert_eq!(PresetRef::File("/p/a.ecpreset".into()).apply_to(7), ("anim.applyPreset", json!({"path": "/p/a.ecpreset", "layers": [7]})));
         // Double-click applies to the selection: no layer given.
         assert_eq!(PresetRef::Text("typewriter".into()).command(), ("layer.applyTextPreset", json!({"preset": "typewriter"})));
+    }
+}
+
+#[cfg(test)]
+mod panel_window_tests {
+    use super::*;
+    use crate::dock::WorkspaceExt as _;
+    use craft_behavior::dock::Action;
+    use effectcraft_engine::Session;
+
+    #[test]
+    fn the_panel_menu_moves_a_plugin_panel_to_a_new_window_and_back() {
+        let mut app = EffectcraftApp::new(Session::default());
+        let ctx = egui::Context::default();
+        let counter = PanelKind::plugin(&mut app.ui.plugin_panels, "test.probe", "counter");
+        app.apply_dock(Action::open(counter, None)).unwrap();
+        assert!(app.ui.dock.is_docked(counter) && !app.in_panel_window(counter));
+        assert_eq!(move_to_window(&mut app, &ctx, counter, true), Ok(serde_json::json!({"window": true})));
+        assert!(app.in_panel_window(counter), "the plug-in panel is in a window of its own");
+        assert_eq!(move_to_window(&mut app, &ctx, counter, false), Ok(serde_json::json!({"window": false})));
+        assert!(app.ui.dock.is_docked(counter) && !app.in_panel_window(counter));
+        let viewer = PanelKind::Composition;
+        assert_eq!(move_to_window(&mut app, &ctx, viewer, true), Ok(serde_json::json!({"window": true})), "one of the app's own still moves");
     }
 }
 
