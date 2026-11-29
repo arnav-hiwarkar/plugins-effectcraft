@@ -197,8 +197,8 @@ fn drop_payload(ui: &egui::Ui, rect: Rect, p: &egui::Painter, t: &Tokens, layer_
 
 fn render_error_mark(app: &mut EffectcraftApp, ui: &mut egui::Ui, bp: &egui::Painter, effect: &str, g: &PropGroup, instance: u64, at: egui::Pos2) {
     let missing = || {
-        effectcraft_engine::plugin_refs::missing_owner(&app.session.project, effect)
-            .map(|plugin| effectcraft_engine::plugin_refs::plugin_name(&app.session.project, &plugin))
+        effectcraft_engine::plugin_refs::missing_owner(&app.session.effects, &app.session.project, effect)
+            .map(|plugin| effectcraft_engine::plugin_refs::plugin_name(&app.session.effects, &app.session.project, &plugin))
             .map(|name| crate::i18n::tr_args("Plug-in {} is not installed: this effect is skipped until it is installed", &[&name]))
     };
     let Some(err) = effectcraft_plugin::plugins(&app.session).and_then(|plugins| plugins.instance_error(effect, instance)).or_else(missing) else { return };
@@ -221,9 +221,10 @@ fn designer_button(app: &mut EffectcraftApp, ui: &mut egui::Ui, effect: &str, g:
 }
 
 fn missing_plugin_row(app: &mut EffectcraftApp, ui: &mut egui::Ui, bp: &egui::Painter, effect: &str, g: &PropGroup, row: Rect, actions: &mut Actions) -> f32 {
-    let Some(plugin) = effectcraft_engine::plugin_refs::missing_owner(&app.session.project, effect) else { return 0.0 };
+    let Some(plugin) = effectcraft_engine::plugin_refs::missing_owner(&app.session.effects, &app.session.project, effect) else { return 0.0 };
     let t = app.tokens;
-    let label = crate::i18n::tr_args("Missing plugin: {}", &[&effectcraft_engine::plugin_refs::plugin_name(&app.session.project, &plugin)]);
+    let label =
+        crate::i18n::tr_args("Missing plugin: {}", &[&effectcraft_engine::plugin_refs::plugin_name(&app.session.effects, &app.session.project, &plugin)]);
     let text = bp.text(row.left_center(), Align2::LEFT_CENTER, &label, Tokens::ui(11.5), t.warning);
     app.auto.add(&format!("effectControls.effect.{}.missingPlugin", g.uid), text, &label);
     let find = crate::i18n::tr("Find plugin");
@@ -246,7 +247,7 @@ fn about_button(app: &mut EffectcraftApp, ui: &mut egui::Ui, bp: &egui::Painter,
     if aresp.clicked() {
         widgets::open_popup(ui, apop);
     }
-    if let Some(spec) = effectcraft_engine::effects::find(effect) {
+    if let Some(spec) = app.session.effects.find(effect) {
         let lines = vec![
             crate::i18n::effects::name(spec.id, spec.name),
             format!("Category: {}", crate::i18n::effects::category(spec.category)),
@@ -278,6 +279,7 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let comp_name = app.session.project.item(cid).map(|i| i.name.clone()).unwrap_or_default();
     let snap_project = app.session.project.clone();
     let snap_expr = app.session.expr.clone();
+    let snap_effects = app.session.effects.clone();
     let snap_footage = app.session.footage.clone();
     let ectx = EvalCtx {
         project: &snap_project,
@@ -285,6 +287,7 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
         comp: &comp,
         time: app.session.time(),
         expr: snap_expr.as_deref(),
+        effects: Some(&snap_effects),
         footage: Some(snap_footage.as_ref()),
         property_overrides: &[],
         media_overrides: &[],
@@ -440,7 +443,7 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
                     }
                 });
             }
-            if effectcraft_engine::effects::dynamic::get(effect).is_some() {
+            if app.session.effects.get(effect).is_some() {
                 item(ui, "Save Preset...", true, "effect.savePreset", json!({"layer": lid, "effect": g.uid}));
             }
             item(ui, "Remove", true, "effect.remove", json!({"layer": lid, "effect": g.uid}));
@@ -491,7 +494,8 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
                     effect_editor(app, ui, &EditorCx { bp: &bp, layer: &layer, ectx: &ectx }, g, er, &mut actions);
                 }
             }
-            let scope = FxScope { effect: effect.as_str(), root: g, path: String::new() };
+            let registry = app.session.effects.clone();
+            let scope = FxScope { effects: &registry, effect: effect.as_str(), root: g, path: String::new() };
             group_rows(app, ui, &bp, &layer, g, &ectx, body, &mut y, 0, &scope, &mut actions);
             if effect == "ec.color.tint" {
                 let r = Rect::from_min_size(pos2(body.min.x + PARAM_NAME_X, y + 2.0), vec2(120.0, ROW));

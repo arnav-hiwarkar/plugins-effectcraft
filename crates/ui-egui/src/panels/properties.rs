@@ -70,6 +70,7 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let watch = super::drag_preview::DragWatch::begin(app);
     let project = app.session.project.clone();
     let expr = app.session.expr.clone();
+    let effects = app.session.effects.clone();
     let now = app.session.time();
     let ectx = EvalCtx {
         project: &project,
@@ -77,6 +78,7 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
         comp: &comp,
         time: now,
         expr: expr.as_deref(),
+        effects: Some(&effects),
         footage: None,
         property_overrides: &[],
         media_overrides: &[],

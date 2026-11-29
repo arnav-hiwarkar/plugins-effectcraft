@@ -46,7 +46,7 @@ impl crate::EffectHost for MovingCannon {
 }
 
 fn pg_params(current_x: f64) -> Params {
-    let spec = crate::find("ec.sim.particleplayground").unwrap();
+    let spec = crate::builtin("ec.sim.particleplayground").unwrap();
     let mut p = Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), crate::default_value(ps, [80.0, 60.0]))).collect() };
     for (id, value) in [
         ("gridEnabled", Value::Bool(false)),
@@ -69,9 +69,9 @@ fn pg_params(current_x: f64) -> Params {
 /// [`crate::flatten_params`] adds for grouped controls.
 fn pg_production_params(current_x: f64) -> Params {
     use effectcraft_project::build::Ids;
-    let spec = crate::find("ec.sim.particleplayground").unwrap();
+    let spec = crate::builtin("ec.sim.particleplayground").unwrap();
     let mut next = 1;
-    let mut group = crate::instantiate(spec, &mut Ids(&mut next), spec.name, [80.0, 60.0]);
+    let mut group = crate::builtin_instance(spec, &mut Ids(&mut next), spec.name, [80.0, 60.0]);
     group.sub_mut("cannon").unwrap().prop_mut("cannonPosition").unwrap().value = Value::Vec2([current_x, 50.0]);
     crate::flatten_params(&group, &mut |pr| pr.value.clone())
 }

@@ -88,6 +88,7 @@ fn an_effect_reading_its_layer_data_redraws_through_the_layer_cache_when_the_dat
     let red = |app: &App| {
         let comp = app.session.active_comp_id().unwrap();
         let mut renderer = Renderer::new(&app.session.project, app.session.footage.as_ref(), RenderOpts::default());
+        renderer.effects = &app.session.effects;
         renderer.cache = Some(&cache);
         let image = renderer.comp_frame(comp, Tick::from_seconds_f64(0.0));
         image.data[(image.height / 2 * image.width + image.width / 2) as usize][0]

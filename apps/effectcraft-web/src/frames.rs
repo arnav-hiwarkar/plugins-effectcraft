@@ -350,6 +350,7 @@ pub fn worker_frame_check(params: JsValue) -> js_sys::Promise {
                     s.footage.as_ref(),
                     effectcraft_engine::render::RenderOpts { backend: effectcraft_engine::render::Backend::Cpu, ..opts },
                 );
+                r.effects = &s.effects;
                 r.expr = s.expr.as_deref();
                 let img = r.comp_frame(comp, t);
                 (img.width, img.height, effectcraft_engine::remote::rgba8_premultiplied(&img))
@@ -415,7 +416,7 @@ fn post_reply(r: &FrameReply, px: Option<&[u8]>) {
 }
 
 fn new_server() -> FrameServer {
-    let mut s = FrameServer::new(crate::worker::pool(), Some(Arc::new(effectcraft_expr::Expressions)));
+    let mut s = FrameServer::new(crate::worker::pool(), Some(Arc::new(effectcraft_expr::Expressions)), Default::default());
     s.set_layer_store(Some(Arc::new(effectcraft_engine::render::PrefetchStore::default())));
     s.set_virtual_id(Some(Arc::new(|path| crate::files::STORE.file_identity(path))));
     s

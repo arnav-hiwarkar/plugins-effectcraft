@@ -297,7 +297,7 @@ fn median_levels_match_cpu_division() {
 #[test]
 fn dust_strict_threshold_boundaries() {
     let Some(g) = crate::tests::gpu() else { return };
-    let spec = effectcraft_effects::find("ec.noise.dustscratches").unwrap();
+    let spec = effectcraft_effects::builtin("ec.noise.dustscratches").unwrap();
     let size = [7.0, 7.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|p| (p.id.to_string(), effectcraft_effects::default_value(p, size))).collect() };
@@ -340,7 +340,7 @@ fn dust_strict_threshold_boundaries() {
 #[test]
 fn dust_threshold_on_quantized_input() {
     let Some(g) = crate::tests::gpu() else { return };
-    let spec = effectcraft_effects::find("ec.noise.dustscratches").unwrap();
+    let spec = effectcraft_effects::builtin("ec.noise.dustscratches").unwrap();
     let size = [70.0, 44.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|p| (p.id.to_string(), effectcraft_effects::default_value(p, size))).collect() };

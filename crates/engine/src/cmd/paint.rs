@@ -284,10 +284,10 @@ fn paint_effect(fx: &mut PropGroup, ids: &mut Ids, layer_size: [f64; 2]) -> Resu
     if let Some(g) = fx.groups().last().filter(|g| paint::is_paint(g)) {
         return Ok(g.uid);
     }
-    let spec = effectcraft_effects::find(paint::ID).ok_or_else(|| EngineError::Other("Paint effect missing".into()))?;
+    let spec = effectcraft_effects::builtin(paint::ID).ok_or_else(|| EngineError::Other("Paint effect missing".into()))?;
     let n = fx.groups().filter(|g| paint::is_paint(g)).count();
     let name = if n == 0 { "Paint".to_string() } else { format!("Paint {}", n + 1) };
-    let g = effectcraft_effects::instantiate(spec, ids, &name, layer_size);
+    let g = effectcraft_effects::builtin_instance(spec, ids, &name, layer_size);
     let uid = g.uid;
     fx.children.push(g.into());
     Ok(uid)

@@ -99,7 +99,7 @@ fn a_cpu_fallback_after_a_pending_alignment_keeps_the_grid_phase() {
     s.push(l);
     check("shape, small Gaussian Blur 16 bpc", compare_at(&s, opts(), Tick::from_seconds_f64(0.2)), 0.0);
 
-    let spec = effectcraft_effects::find("ec.blur.gaussian").unwrap();
+    let spec = effectcraft_effects::builtin("ec.blur.gaussian").unwrap();
     let size = [97.0, 61.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, size))).collect() };

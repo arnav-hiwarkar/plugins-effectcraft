@@ -353,7 +353,9 @@ fn wiggle_transform_moves_paths_over_time() {
     // The layer cache keys a layer with a Wiggle Transform by time.
     let (p, cid) = shape_comp(|ids| vec![build::shape_rect(ids, [20.0, 20.0], [0.0, 0.0], 0.0), wiggle_transform(ids, &[]), build::shape_fill(ids, RED)]);
     let comp = p.comp(cid).unwrap();
-    let key = |t: f64| crate::cache::layer_key(&crate::eval::EvalCtx::new(&p, cid, comp, Tick::from_seconds_f64(t)), &comp.layers[0], 1.0, false, false);
+    let key = |t: f64| {
+        crate::cache::layer_key(&Default::default(), &crate::eval::EvalCtx::new(&p, cid, comp, Tick::from_seconds_f64(t)), &comp.layers[0], 1.0, false, false)
+    };
     assert_ne!(key(0.37), key(1.21));
 }
 

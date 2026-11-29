@@ -1,10 +1,10 @@
 use super::*;
-use crate::{EffectEnv, flatten_params, instantiate};
+use crate::{EffectEnv, builtin_instance, flatten_params};
 
 fn fx_with(strokes: &[StrokeSpec], tweak: impl Fn(&mut PropGroup)) -> PropGroup {
     let mut next = 1000;
     let mut ids = Ids(&mut next);
-    let mut g = instantiate(crate::find(ID).unwrap(), &mut ids, "Paint", [64.0, 64.0]);
+    let mut g = builtin_instance(crate::builtin(ID).unwrap(), &mut ids, "Paint", [64.0, 64.0]);
     for (i, s) in strokes.iter().enumerate() {
         let name = format!("{} {}", s.kind.label(), i + 1);
         g.children.push(stroke_group(&mut ids, &name, s).into());
@@ -16,7 +16,7 @@ fn fx_with(strokes: &[StrokeSpec], tweak: impl Fn(&mut PropGroup)) -> PropGroup 
 fn run(g: &PropGroup, img: Image, time: f64) -> Buf {
     let params = flatten_params(g, &mut |p| p.value.clone());
     let ctx = EffectCtx { params: &params, time, layer_size: [img.width as f64, img.height as f64], seed: 1, adjustment: false, env: EffectEnv::default() };
-    crate::apply(crate::find(ID).unwrap(), &ctx, Buf { img, offset: [0.0; 2], scale: 1.0 })
+    crate::apply(crate::builtin(ID).unwrap(), &ctx, Buf { img, offset: [0.0; 2], scale: 1.0 })
 }
 
 fn brush(points: &[[f64; 2]]) -> StrokeSpec {

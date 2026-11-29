@@ -30,9 +30,9 @@ fn ramp_project(depth: BitDepth) -> (Project, ItemId) {
     comp.background = [0.0, 0.0, 0.0];
     let sid = p.add_item("Ramp", Label::Red, None, ItemKind::Solid(Solid { color: [1.0, 1.0, 1.0], width: W, height: H, pixel_aspect: 1.0 }));
     let mut layer = build::layer(&mut p, &comp, "Ramp", LayerSource::Solid { item: sid }, (W, H), None);
-    let spec = effectcraft_effects::find("ec.generate.gradientramp").expect("gradient ramp effect");
+    let spec = effectcraft_effects::builtin("ec.generate.gradientramp").expect("gradient ramp effect");
     let mut next = p.next_id;
-    let mut group = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [W as f64, H as f64]);
+    let mut group = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [W as f64, H as f64]);
     p.next_id = next;
     for (k, v) in [
         ("start", Value::Vec2([0.0, 0.0])),

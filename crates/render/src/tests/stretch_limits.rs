@@ -11,7 +11,8 @@ use effectcraft_project::{Footage, FootageKind, ItemId, ItemKind, LayerSource, P
 use effectcraft_time::Tick;
 
 use super::{setup, solid};
-use crate::{FootageSource, Image, audio::mix_comp, render_frame};
+use crate::audio::{AudioSources, mix_comp};
+use crate::{Effects, FootageSource, Image, render_frame};
 
 /// Silent audio footage that records the longest read asked of it and refuses a read past a
 /// thousand seconds (so a runaway read can't take the machine's memory: the mix then fills the
@@ -73,7 +74,8 @@ fn a_file_with_an_extreme_stretch_opens_in_range_draws_and_mixes_with_bounded_re
         // The audio mixes, reading at most 100 source samples per comp sample (a stretch of 1 %).
         let (rate, n) = (8000, 4000);
         let probe = Probe::default();
-        let mixed = mix_comp(&p, &probe, None, cid, Tick::from_seconds_f64(0.5), n, rate);
+        let sources = AudioSources { project: &p, footage: &probe, effects: Effects::none(), expr: None, rate };
+        let mixed = mix_comp(&sources, cid, Tick::from_seconds_f64(0.5), n);
         assert_eq!(mixed.len(), n * 2, "{stored}");
         assert!(probe.longest.load(Ordering::Relaxed) <= 100 * n + 1, "{stored}: a read of {} samples", probe.longest.load(Ordering::Relaxed));
     }
@@ -89,7 +91,8 @@ fn an_in_memory_extreme_stretch_mixes_with_bounded_reads() {
         p.comp_mut(cid).unwrap().layers.iter_mut().for_each(|l| l.stretch = stretch);
         let (rate, n) = (8000, 4000);
         let probe = Probe::default();
-        let mixed = mix_comp(&p, &probe, None, cid, Tick::from_seconds_f64(0.5), n, rate);
+        let sources = AudioSources { project: &p, footage: &probe, effects: Effects::none(), expr: None, rate };
+        let mixed = mix_comp(&sources, cid, Tick::from_seconds_f64(0.5), n);
         assert_eq!(mixed.len(), n * 2, "{stretch}");
         assert!(probe.longest.load(Ordering::Relaxed) <= 100 * n + 1, "{stretch}: a read of {} samples", probe.longest.load(Ordering::Relaxed));
     }

@@ -572,7 +572,7 @@ impl Accelerator for GreenAccel {
         let c = r.project.comp(comp)?;
         Some(Image::filled(c.width, c.height, [0.0, 1.0, 0.0, 1.0]))
     }
-    fn supports_effect(&self, _id: &str) -> bool {
+    fn supports_effect(&self, _: &effectcraft_effects::Effects, _id: &str) -> bool {
         false
     }
     fn effects(&self, _chain: &[FxStep], _buf: &Buf, _levels: Option<f32>) -> Option<Buf> {
@@ -637,7 +637,7 @@ impl Accelerator for TimedAccel {
         let c = r.project.comp(comp)?;
         Some(if self.green { Image::filled(c.width, c.height, [0.0, 1.0, 0.0, 1.0]) } else { r.comp_frame_cpu(comp, t) })
     }
-    fn supports_effect(&self, _id: &str) -> bool {
+    fn supports_effect(&self, _: &effectcraft_effects::Effects, _id: &str) -> bool {
         false
     }
     fn effects(&self, _chain: &[FxStep], _buf: &Buf, _levels: Option<f32>) -> Option<Buf> {

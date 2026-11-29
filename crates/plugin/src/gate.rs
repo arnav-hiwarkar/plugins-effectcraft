@@ -128,7 +128,7 @@ fn refers_to_a_step(value: Option<&Value>) -> bool {
 
 impl<'a> SessionHost<'a> {
     pub fn new(session: &'a mut Session, plugin: &'a Loaded) -> Self {
-        let schema = session.schema.schema();
+        let schema = session.schema.schema(&session.effects);
         SessionHost { session, plugin, schema }
     }
 
@@ -203,7 +203,7 @@ impl<'a> SessionHost<'a> {
         let (Some(layer), Some(uid)) = (found.get("layer").and_then(Value::as_u64), found.get("uid").and_then(Value::as_u64)) else { return false };
         use effectcraft_engine::project::{GroupKind, LayerId, Node, ParamUi};
         let own = &self.plugin.bundle.manifest.id;
-        let owned_by_this_plugin = |effect: &str| effectcraft_engine::effects::dynamic::get(effect).is_some_and(|found| &found.effect.owner == own);
+        let owned_by_this_plugin = |effect: &str| self.session.effects.get(effect).is_some_and(|found| &found.effect.owner == own);
         let Some(layer) = self.session.project.comps().find_map(|(_, comp)| comp.layer(LayerId(layer))) else { return false };
         let Some(effects) = layer.props.sub("effects") else { return false };
         effects.children.iter().any(|node| match node {
@@ -475,8 +475,10 @@ pub(crate) fn frame_job(session: &Session, request: &FrameRequest) -> Result<Job
     };
     let opts = session.render_opts(RenderOpts { scale: request.scale, ..RenderOpts::default() });
     let (footage, expr, accel, time) = (session.footage.clone(), session.expr.clone(), session.accel.clone(), Tick::from_seconds_f64(request.time));
+    let effects = session.effects.clone();
     Ok(Box::new(move || {
         let mut renderer = Renderer::new(&project, footage.as_ref(), opts);
+        renderer.effects = &effects;
         renderer.expr = expr.as_deref();
         renderer.accel = accel.as_deref();
         renderer.cache = cache.as_deref();
@@ -496,8 +498,10 @@ fn source_job(session: &Session, request: &FrameRequest, comp: ItemId, layer: La
     let (width, height) = frame_size(size, request.scale)?;
     let opts = session.render_opts(RenderOpts { scale: request.scale, ..RenderOpts::default() });
     let (footage, expr, scale, time) = (session.footage.clone(), session.expr.clone(), request.scale, Tick::from_seconds_f64(request.time));
+    let effects = session.effects.clone();
     Ok(Box::new(move || {
         let mut renderer = Renderer::new(&project, footage.as_ref(), opts);
+        renderer.effects = &effects;
         renderer.expr = expr.as_deref();
         let read = renderer.eval_ctx(comp, time).and_then(|ctx| renderer.layer_source(&ctx, ctx.layer(layer)?));
         let mut data = vec![[0.0; 4]; width as usize * height as usize];
@@ -528,9 +532,11 @@ impl SessionHost<'_> {
             Some(layer) => Arc::new(only_layer(&session.project, comp, find_layer(&session.project, comp, layer, false)?, false)?),
             None => session.project.clone(),
         };
-        let (footage, expr, start, rate) = (session.footage.clone(), session.expr.clone(), Tick::from_seconds_f64(request.start), request.rate);
+        let (footage, effects, expr) = (session.footage.clone(), session.effects.clone(), session.expr.clone());
+        let (start, rate) = (Tick::from_seconds_f64(request.start), request.rate);
         Ok(Box::new(move || {
-            let samples = audio::mix_comp(&project, footage.as_ref(), expr.as_deref(), comp, start, frames.round() as usize, rate);
+            let sources = audio::AudioSources { project: &project, footage: footage.as_ref(), effects: &effects, expr: expr.as_deref(), rate };
+            let samples = audio::mix_comp(&sources, comp, start, frames.round() as usize);
             Samples { channels: 2, rate, samples }
         }))
     }

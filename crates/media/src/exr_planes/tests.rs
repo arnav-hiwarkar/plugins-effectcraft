@@ -2238,7 +2238,7 @@ fn cryptomatte_at_half_resolution_is_the_full_resolution_matte_box_filtered() {
     assert!(Arc::ptr_eq(&aux, &pool.aux_for(ItemId(1), &f, Tick::ZERO, &need).unwrap()), "the same channels for the frame");
     assert_eq!(aux.crypto_rank_planes("CryptoObject").len(), 2);
     let host = ChannelsHost(aux);
-    let spec = effectcraft_effects::find("ec.3d.cryptomatte").unwrap();
+    let spec = effectcraft_effects::builtin("ec.3d.cryptomatte").unwrap();
     let layer = [size.0 as f64, size.1 as f64];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, layer))).collect() };

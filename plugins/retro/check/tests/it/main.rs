@@ -1,7 +1,7 @@
 use effectcraft_engine::effects;
 use effectcraft_engine::keyframe::Value;
 use effectcraft_engine::render::{Accelerator, FxStep};
-use retro_check::engine::{ctx, gpu, params, picture, spec, worst};
+use retro_check::engine::{ctx, gpu, params, picture, registry, spec, worst};
 use retro_check::{CRT, NEON};
 
 const SIZE: [u32; 2] = [640, 512];
@@ -20,7 +20,7 @@ type Case<'a> = (&'a str, Vec<(&'a str, Value)>, f64);
 fn compare(id: &str, cases: &[Case]) {
     let spec = spec(id);
     let Some(gpu) = gpu() else { return };
-    assert!(spec.gpu && gpu.supports_effect(spec.id), "{id} is offered to the GPU");
+    assert!(spec.gpu && gpu.supports_effect(registry(), spec.id), "{id} is offered to the GPU");
     for (name, values, time) in cases {
         let params = params(spec, SIZE, values);
         let cpu = effects::apply(spec, &ctx(&params, SIZE, *time), picture(SIZE));

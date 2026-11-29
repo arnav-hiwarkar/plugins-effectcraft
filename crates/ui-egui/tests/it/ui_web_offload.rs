@@ -31,7 +31,11 @@ struct FakeWorker {
 
 impl FakeWorker {
     fn new(s: &Session, slots: usize) -> FakeWorker {
-        FakeWorker { slots, state: Mutex::new((Mirror::default(), FrameServer::new(s.footage.clone(), s.expr.clone()), vec![], 0)), syncs: Mutex::default() }
+        FakeWorker {
+            slots,
+            state: Mutex::new((Mirror::default(), FrameServer::new(s.footage.clone(), s.expr.clone(), s.effects.clone()), vec![], 0)),
+            syncs: Mutex::default(),
+        }
     }
     fn pending(&self) -> usize {
         self.state.lock().unwrap().2.len()
@@ -89,6 +93,7 @@ impl RemoteFrames for FakeWorker {
 fn source(s: &Session) -> RenderSource {
     RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: s.footage.clone(),
         expr: s.expr.clone(),
         layer_cache: s.layer_cache.clone(),

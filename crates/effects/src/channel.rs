@@ -508,11 +508,11 @@ pub fn specs() -> Vec<EffectSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Params, apply, find};
+    use crate::{Params, apply, builtin};
     use effectcraft_raster::Image;
 
     fn run(id: &str, over: &[(&str, Value)], img: Image) -> Image {
-        let s = find(id).unwrap();
+        let s = builtin(id).unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         for (k, v) in over {
             params.values.insert(k.to_string(), v.clone());
@@ -633,7 +633,7 @@ mod tests {
     }
 
     fn run_host(id: &str, over: &[(&str, Value)], img: Image, other: Image) -> Image {
-        let s = find(id).unwrap();
+        let s = builtin(id).unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         for (k, v) in over {
             params.values.insert(k.to_string(), v.clone());

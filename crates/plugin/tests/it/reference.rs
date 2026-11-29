@@ -92,13 +92,14 @@ fn frame(app: &App, seconds: f64) -> effectcraft_engine::raster::Image {
     let session = &app.session;
     let comp = session.active_comp_id().expect("an active comp");
     let mut renderer = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default());
+    renderer.effects = &session.effects;
     renderer.expr = session.expr.as_deref();
     renderer.comp_frame(comp, Tick::from_seconds_f64(seconds))
 }
 
 #[test]
 fn every_reference_plugin_installs_or_loads_runs_and_draws() {
-    let mut app = crate::app_exclusive("test.reference", &[]);
+    let mut app = crate::app("test.reference", &[]);
     let names = reference_plugins();
     assert!(names.iter().any(|name| name == INSTALLED), "{names:?}");
     let mut loaded = Vec::new();

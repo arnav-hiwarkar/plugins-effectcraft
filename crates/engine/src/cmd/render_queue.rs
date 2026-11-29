@@ -708,7 +708,7 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
 fn render(s: &mut Session, p: &Value) -> Result<Value> {
     let wait = b_p(p, "wait").unwrap_or(true);
     if !b_p(p, "withoutMissingPlugins").unwrap_or(false) {
-        crate::plugin_refs::render_refusal(&s.project).map_err(EngineError::Other)?;
+        crate::plugin_refs::render_refusal(&s.effects, &s.project).map_err(EngineError::Other)?;
     }
     // Settings ▸ Project ▸ Auto-Save ▸ Save When Starting Render Queue.
     if s.prefs.auto_save.enabled
@@ -860,6 +860,7 @@ fn save_current_preview(s: &mut Session, p: &Value) -> Result<Value> {
     s.plugins_before_export([path.as_str()]).map_err(EngineError::Other)?;
     let job = crate::ExportJob {
         project: &s.project,
+        effects: &s.effects,
         footage: s.footage.as_ref(),
         expr: s.expr.as_deref(),
         accel: s.accel.as_deref(),

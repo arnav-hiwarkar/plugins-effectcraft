@@ -138,7 +138,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         .flatten()
         .map(|e| {
             let id = text(e, "effect").unwrap_or_default();
-            effectcraft_effects::lookup(id).map(|spec| (spec, e.clone())).ok_or_else(|| bad(C, format!("preset `{name}` uses unknown effect `{id}`")))
+            effectcraft_effects::builtin(id).map(|spec| (spec, e.clone())).ok_or_else(|| bad(C, format!("preset `{name}` uses unknown effect `{id}`")))
         })
         .collect::<Result<_>>()?;
     let layer_spec = preset.get("layer").cloned();
@@ -163,7 +163,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
                 for (spec, ej) in &effects {
                     let same = fx.groups().filter(|g| g.match_id == spec.id).count();
                     let inst = if same == 0 { spec.name.to_string() } else { format!("{} {}", spec.name, same.saturating_add(1)) };
-                    let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), &inst, *size);
+                    let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), &inst, *size);
                     skipped.extend(apply_maps(&mut g, ej, at, *size).into_iter().map(|path| format!("{}/{path}", spec.id)));
                     added.push(g.uid);
                     fx.children.push(Node::Group(g));

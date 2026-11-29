@@ -285,7 +285,7 @@ fn shared_edges(aux_scale: f64) -> AuxChannels {
 fn crypto_run(a: &AuxChannels, vals: &[(&str, Value)], k: u32) -> Image {
     let host = AuxHost(Arc::new(a.clone()));
     let (w, h, scale) = (9u32.div_ceil(k), 7u32.div_ceil(k), 1.0 / k as f64);
-    let spec = crate::find("ec.3d.cryptomatte").unwrap();
+    let spec = crate::builtin("ec.3d.cryptomatte").unwrap();
     let mut params = crate::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), crate::default_value(ps, [9.0, 7.0]))).collect() };
     for (k, v) in vals {
         params.values.insert(k.to_string(), v.clone());
@@ -498,7 +498,7 @@ fn cryptomatte_matte_only_is_the_matte_in_rgb_over_alpha_one() {
     assert_eq!(new.get(12, 9), [0.0, 0.0, 0.0, 1.0]);
     assert_eq!(old.get(12, 9), [0.0; 4]);
     // A fresh instance has the switch off.
-    let spec = crate::find("ec.3d.cryptomatte").unwrap();
+    let spec = crate::builtin("ec.3d.cryptomatte").unwrap();
     let ps = spec.params.iter().find(|p| p.id == MATTE_ONLY_IN_ALPHA).expect("the hidden switch");
     assert_eq!((&ps.default, &ps.ui), (&Value::Bool(false), &ParamUi::Hidden));
 }
@@ -825,7 +825,7 @@ fn reads_aux_names_the_effects_that_read_channels() {
     for s in specs() {
         let host = Counting(scene(), Default::default());
         run_fx(s.id, &[], img(), 0.0, EffectEnv { host: Some(&host), ..Default::default() });
-        assert_eq!(host.1.into_inner() > 0, reads_aux(s.id), "{}", s.id);
+        assert_eq!(host.1.into_inner() > 0, crate::Effects::none().reads_aux(s.id), "{}", s.id);
     }
     assert!(READS_AUX.iter().all(|id| specs().iter().any(|s| s.id == *id)), "every listed effect exists");
 }
@@ -852,7 +852,7 @@ fn rich_scene() -> AuxHost {
 
 /// The parameters [`run_fx`] gives effect `id` with `vals` (on [`img`]).
 fn params_of(id: &str, vals: &[(&str, Value)]) -> crate::Params {
-    let s = crate::find(id).expect("an effect");
+    let s = crate::builtin(id).expect("an effect");
     let mut p = crate::Params { values: s.params.iter().map(|p| (p.id.to_string(), crate::default_value(p, [20.0, 10.0]))).collect() };
     for (k, v) in vals {
         p.values.insert(k.to_string(), v.clone());
@@ -887,7 +887,7 @@ fn declared_aux_needs_render_as_all_channels() {
     ]);
     let bits = |i: &Image| i.data.iter().flat_map(|p| p.map(f32::to_bits)).collect::<Vec<_>>();
     for (id, vals) in cases {
-        let need = aux_needs(id, &params_of(id, &vals)).map_or(AuxNeed::All, AuxNeed::Lookups);
+        let need = crate::Effects::none().aux_needs(id, &params_of(id, &vals)).map_or(AuxNeed::All, AuxNeed::Lookups);
         let keep = need.resolve(&names).expect("declared");
         assert!(!keep.is_empty() && keep.len() < full.0.channels.len(), "{id} {vals:?}: {keep:?}");
         let mut some = (*full.0).clone();
@@ -896,5 +896,5 @@ fn declared_aux_needs_render_as_all_channels() {
         let (want, got) = (run(id, &vals, &full), run(id, &vals, &AuxHost(Arc::new(some))));
         assert_eq!(bits(&got), bits(&want), "{id} {vals:?}: {keep:?}");
     }
-    assert_eq!(aux_needs("ec.blur.gaussian", &crate::Params::default()), None, "not declared: all");
+    assert_eq!(crate::Effects::none().aux_needs("ec.blur.gaussian", &crate::Params::default()), None, "not declared: all");
 }

@@ -98,13 +98,13 @@ struct Press {
 }
 
 fn pressable(session: &Session, &Pressed { comp, layer, prop }: &Pressed) -> Result<Press, String> {
-    use effectcraft_engine::commands::expr_tools::{effect_param, eval_ctx, param_state};
+    use effectcraft_engine::commands::expr_tools::{effect_param, eval_ctx, param_state_in};
     let found = session.project.comp(comp).ok_or("its composition was closed or deleted")?;
     let on = found.layer(effectcraft_engine::project::LayerId(layer)).ok_or_else(|| format!("layer {layer} was deleted"))?;
     let (root, param) = effect_param(on, prop).ok_or_else(|| format!("its effect was removed from layer {layer}"))?;
     let button = on.props.find(prop).filter(|pr| matches!(pr.ui, effectcraft_engine::project::ParamUi::Button));
     let name = button.ok_or_else(|| format!("@{prop} is not a plug-in button"))?.name.clone();
-    match param_state(&eval_ctx(session, comp, found, session.time_of(comp)), on, root, &param) {
+    match param_state_in(&session.effects, &eval_ctx(session, comp, found, session.time_of(comp)), on, root, &param) {
         [true, true] => Ok(Press { effect: root.match_id.clone(), param, instance: root.uid, name }),
         _ => Err(format!("the button `{name}` is hidden or turned off by another control")),
     }
@@ -199,6 +199,7 @@ struct Remote {
     tickets: craft_plugin_host::Tickets,
     asked: Arc<crate::forms::Forms>,
     schemas: effectcraft_engine::docs::SchemaCache,
+    effects: Arc<effectcraft_engine::effects::Effects>,
     wake: Waker,
     gesture: Option<Gesture>,
     forms: bool,
@@ -402,7 +403,7 @@ impl craft_plugin_host::DocHost for Remote {
 
 impl CoreCallHost for Remote {
     fn doc(&mut self) -> Option<&mut dyn craft_plugin_host::DocHost> {
-        self.schema = self.schemas.schema();
+        self.schema = self.schemas.schema(&self.effects);
         Some(self)
     }
 
@@ -558,7 +559,7 @@ fn run(request: &Request, wake: &Waker, forms: bool, plugins: &Plugins) -> Resul
         _ => None,
     };
     let spec = effect.and_then(|effect| plugin.contributions().effects.iter().find(|spec| spec.id == *effect)).cloned().unwrap_or_default();
-    let schema = plugins.schemas().schema();
+    let schema = plugins.schemas().schema(plugins.effects());
     let tickets = plugins.tickets().clone();
     let mut host = Remote {
         bound: request.bound.clone(),
@@ -566,6 +567,7 @@ fn run(request: &Request, wake: &Waker, forms: bool, plugins: &Plugins) -> Resul
         tickets: tickets.clone(),
         asked: plugins.forms().clone(),
         schemas: plugins.schemas().clone(),
+        effects: plugins.effects().clone(),
         wake: wake.clone(),
         gesture: request.gesture.clone(),
         forms,

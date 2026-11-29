@@ -153,13 +153,13 @@ fn save_preset(s: &mut Session, p: &Value) -> Result<Value> {
 /// Rewrite an effect property path in a preset (`effects/<effect id>[#n]/<param>`) to the current
 /// parameter id when it names a parameter that the effect has since renamed or moved into a
 /// twirl-down group. Any other path comes back unchanged.
-fn upgrade_effect_path(path: &str) -> String {
+fn upgrade_effect_path(effects: &effectcraft_effects::Effects, path: &str) -> String {
     let Some((seg, tail)) = path.strip_prefix("effects/").and_then(|r| r.split_once('/')) else { return path.to_string() };
     let effect = match seg.rsplit_once('#') {
         Some((m, n)) if !m.is_empty() && n.parse::<usize>().is_ok() => m,
         _ => seg,
     };
-    match effectcraft_effects::find(effect).and_then(|spec| effectcraft_effects::migrate::current_param_id(spec, tail)) {
+    match effects.find(effect).and_then(|spec| effectcraft_effects::migrate::current_param_id(spec, tail)) {
         Some(id) if id != tail => format!("effects/{seg}/{id}"),
         _ => path.to_string(),
     }
@@ -209,7 +209,7 @@ fn apply_preset(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     // A Cineon Converter saved before version 2 gets its Version (1), as when a project opens.
-    if let Some(spec) = effectcraft_effects::find("ec.utility.cineon") {
+    if let Some(spec) = effectcraft_effects::builtin("ec.utility.cineon") {
         for g in &mut effects {
             if matches!(&g.kind, GroupKind::Effect { effect } if effect == spec.id) {
                 // The uids are reassigned when the group is applied.
@@ -225,7 +225,7 @@ fn apply_preset(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|a| {
             a.iter()
                 .filter_map(|v| {
-                    let path = upgrade_effect_path(v["path"].as_str()?);
+                    let path = upgrade_effect_path(&s.effects, v["path"].as_str()?);
                     let value: KV = serde_json::from_value(v["value"].clone()).ok()?;
                     let keys: Vec<Keyframe> = serde_json::from_value(v["keys"].clone()).unwrap_or_default();
                     let expr = serde_json::from_value(v["expression"].clone()).ok().flatten();
@@ -264,6 +264,7 @@ fn apply_preset(s: &mut Session, p: &Value) -> Result<Value> {
     let mut skipped = vec![];
     // Channel selections whose keys or expression the preset had: their first value is kept.
     let mut static_kept: Vec<String> = vec![];
+    let registry = s.effects.clone();
     s.edit("Apply Animation Preset", None, |proj, _| {
         let mut next = proj.next_id;
         for (li, lid) in ids.iter().enumerate() {
@@ -276,7 +277,7 @@ fn apply_preset(s: &mut Session, p: &Value) -> Result<Value> {
                     let mut g = g.clone();
                     // Effects saved by an earlier version get the upgrade a project gets on open.
                     let spec = match &g.kind {
-                        GroupKind::Effect { effect } => effectcraft_effects::find(effect),
+                        GroupKind::Effect { effect } => registry.find(effect),
                         _ => None,
                     };
                     if let Some(spec) = spec {
@@ -748,7 +749,7 @@ fn reveal(s: &mut Session, p: &Value) -> Result<Value> {
                 let size = effectcraft_render::effect_bounds(&s.project, comp, l).0;
                 for g in top.groups() {
                     let spec = match &g.kind {
-                        GroupKind::Effect { effect } => effectcraft_effects::find(effect),
+                        GroupKind::Effect { effect } => s.effects.find(effect),
                         _ => None,
                     };
                     // A missing plug-in's defaults aren't known: the effect shows in full.
@@ -757,7 +758,7 @@ fn reveal(s: &mut Session, p: &Value) -> Result<Value> {
                         continue;
                     };
                     let mut next = 0;
-                    let new = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), "", size);
+                    let new = s.effects.instantiate(spec, &mut Ids(&mut next), "", size);
                     effect_changes(g, &new, &mut found);
                 }
             }

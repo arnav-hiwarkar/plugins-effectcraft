@@ -56,7 +56,8 @@ pub fn query(s: &mut Session, kind: &str, a: &J) -> R {
         "exprError" => expr_error(s, a),
         "labels" => Ok(json!(Label::ALL.iter().map(|l| l.name()).collect::<Vec<_>>())),
         "effects" => Ok(json!(
-            effectcraft_engine::effects::all()
+            s.effects
+                .all()
                 .into_iter()
                 .map(|e| json!({"id": e.id, "name": e.name, "matchName": matchnames::effect(e.id), "category": e.category}))
                 .collect::<Vec<_>>()
@@ -555,7 +556,7 @@ fn expr_error(s: &Session, a: &J) -> R {
     let p = l.props.find(uid).ok_or("the property no longer exists (it was deleted)")?;
     let t = f(a, "time").map(Tick::from_seconds_f64).unwrap_or_else(|| s.time_of(cid));
     // With the footage source, like `value`: `sampleImage` must not fail for want of it (#1000).
-    let ctx = EvalCtx { footage: Some(s.footage.as_ref()), expr: s.expr.as_deref(), ..EvalCtx::new(&s.project, cid, c, t) };
+    let ctx = EvalCtx { footage: Some(s.footage.as_ref()), expr: s.expr.as_deref(), effects: Some(&s.effects), ..EvalCtx::new(&s.project, cid, c, t) };
     Ok(json!(effectcraft_engine::commands::expr_tools::property_error(&ctx, s.expr_check, l, p).unwrap_or_default()))
 }
 
@@ -674,6 +675,7 @@ fn point_convert(s: &Session, a: &J) -> R {
     let y = p.get(1).and_then(J::as_f64).unwrap_or(0.0);
     let mut ctx = EvalCtx::new(&s.project, cid, c, t);
     ctx.expr = s.expr.as_deref();
+    ctx.effects = Some(&s.effects);
     let (layer_space, _) = ctx.layer_to_comp(l);
     let m = if a.get("toComp").and_then(J::as_bool).unwrap_or(true) {
         layer_space
@@ -692,6 +694,7 @@ fn source_rect(s: &Session, a: &J) -> R {
     let t = f(a, "time").map(Tick::from_seconds_f64).unwrap_or_else(|| s.time_of(cid));
     let mut ctx = EvalCtx::new(&s.project, cid, c, t);
     ctx.expr = s.expr.as_deref();
+    ctx.effects = Some(&s.effects);
     let r = match &l.source {
         LayerSource::Text => {
             let paths: Vec<_> = effectcraft_render::text::glyph_paths(&ctx, l).into_iter().map(|(p, _)| p).collect();
@@ -722,7 +725,7 @@ fn resolve_add(s: &Session, a: &J) -> R {
     let in_group = l.props.sub("contents").is_some_and(|c| c.uid == g.uid || c.find_group(g.uid).is_some());
     Ok(match g.match_id.as_str() {
         "effects" => {
-            let id = matchnames::effect_from_match(name).map(str::to_string).or_else(|| effectcraft_engine::effects::lookup(name).map(|e| e.id.to_string()));
+            let id = matchnames::effect_from_match(name).map(str::to_string).or_else(|| s.effects.lookup(name).map(|e| e.id.to_string()));
             match id {
                 Some(id) => json!({"kind": "effect", "effect": id}),
                 None => json!({"error": format!("Can not add a property with name \"{name}\" to this PropertyGroup (unknown effect)")}),

@@ -188,6 +188,7 @@ impl MaskTrackJob {
 /// What the worker needs, detached from the session.
 pub(crate) struct MaskWork {
     pub project: Arc<Project>,
+    pub effects: Arc<effectcraft_effects::Effects>,
     pub footage: Arc<dyn FootageSource>,
     pub expr: Option<Arc<dyn ExprHost>>,
     pub cache: Arc<LayerCache>,
@@ -215,6 +216,7 @@ async fn run_work(w: MaskWork, shared: &MaskTrackShared) {
     let Some(comp) = w.project.comp(w.comp) else { return fail("composition missing") };
     let Some(layer) = comp.layer(w.layer) else { return fail("layer missing") };
     let mut r = Renderer::new(&w.project, w.footage.as_ref(), crate::offload::analysis_opts(accel));
+    r.effects = &w.effects;
     r.expr = w.expr.as_deref();
     r.cache = Some(&w.cache);
     let r = &r;
@@ -328,7 +330,7 @@ pub(crate) fn face_points_group(p: &mut Project, comp: ItemId, layer: LayerId) -
 
 /// The layer's effect `id`, applied when missing (data effects of face tracking).
 pub(crate) fn face_effect(p: &mut Project, comp: ItemId, layer: LayerId, id: &str) -> Option<Uid> {
-    let spec = effectcraft_effects::find(id)?;
+    let spec = effectcraft_effects::builtin(id)?;
     let l = p.comp(comp)?.layer(layer)?;
     if let Some(g) = l.effects().and_then(|fx| fx.groups().find(|g| g.match_id == spec.id)) {
         return Some(g.uid);
@@ -336,7 +338,7 @@ pub(crate) fn face_effect(p: &mut Project, comp: ItemId, layer: LayerId, id: &st
     let (w, h) = effectcraft_render::source_size(p, l);
     let size = if w == 0 { p.comp(comp).map(|c| [c.width as f64, c.height as f64]).unwrap_or([1920.0, 1080.0]) } else { [w as f64, h as f64] };
     let mut next = p.next_id;
-    let g = effectcraft_effects::instantiate(spec, &mut effectcraft_project::build::Ids(&mut next), spec.name, size);
+    let g = effectcraft_effects::builtin_instance(spec, &mut effectcraft_project::build::Ids(&mut next), spec.name, size);
     let uid = g.uid;
     let fx = p.comp_mut(comp)?.layer_mut(layer)?.props.sub_mut("effects")?;
     fx.children.push(g.into());

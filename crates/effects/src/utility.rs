@@ -424,42 +424,44 @@ pub fn lut_file(src: &str) -> Option<&str> {
     (!path.is_empty() && !path.contains('\n')).then_some(path)
 }
 
-/// The files a [`lut_params`] parameter set to `src` reads: the ones its cached result was read
-/// from (an OCIO config's also the LUTs it names, and the places it looked for missing ones; an
-/// `.ocio` config not read yet is read), else the file it names.
-pub fn lut_files(src: &str) -> Vec<String> {
-    let Some(resolved) = crate::contributed::resolve_lut(src) else { return Vec::new() };
-    let src = resolved.as_ref();
-    // A config not read yet is read now: the LUTs it names are its files from the first render.
-    if crate::ocio_config::cached_files(src).is_none()
-        && lut_file(src).is_some_and(|p| std::path::Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("ocio")))
-    {
-        let _ = crate::ocio_config::load_config(src);
-    }
-    crate::ocio_config::cached_files(src)
-        .or_else(|| crate::ocio::cached_files(src))
-        .or_else(|| file_cache::lock(LUTS.get()).files(src))
-        .unwrap_or_else(|| lut_file(src).map(str::to_string).into_iter().collect())
-}
-
-/// Load (and cache) a LUT from inline `.cube` text or a file path. A file is stamped (one
-/// `metadata` call) on every load and read again once its size or modification time moved (see
-/// [`crate::file_cache`]); inline text is its own content.
-pub fn load_lut(src: &str) -> Option<Arc<Lut>> {
-    let resolved = crate::contributed::resolve_lut(src)?;
-    let src = resolved.as_ref();
-    if src.trim().is_empty() {
-        return None;
-    }
-    file_cache::cached(LUTS.get(), src, || {
-        let lut = match lut_file(src) {
-            Some(path) => file_cache::read(path).ok().and_then(|t| parse_cube(&t)),
-            None => parse_cube(src),
+impl crate::Effects {
+    /// The files a [`lut_params`] parameter set to `src` reads: the ones its cached result was read
+    /// from (an OCIO config's also the LUTs it names, and the places it looked for missing ones; an
+    /// `.ocio` config not read yet is read), else the file it names.
+    pub fn lut_files(&self, src: &str) -> Vec<String> {
+        let Some(resolved) = self.resolve_lut(src) else { return Vec::new() };
+        let src = resolved.as_ref();
+        // A config not read yet is read now: the LUTs it names are its files from the first render.
+        if crate::ocio_config::cached_files(src).is_none()
+            && lut_file(src).is_some_and(|p| std::path::Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("ocio")))
+        {
+            let _ = crate::ocio_config::load_config(src);
         }
-        .map(Arc::new);
-        let bytes = lut.as_ref().map_or(0, |l| lut_bytes(l));
-        (lut, bytes)
-    })
+        crate::ocio_config::cached_files(src)
+            .or_else(|| crate::ocio::cached_files(src))
+            .or_else(|| file_cache::lock(LUTS.get()).files(src))
+            .unwrap_or_else(|| lut_file(src).map(str::to_string).into_iter().collect())
+    }
+
+    /// Load (and cache) a LUT from inline `.cube` text or a file path. A file is stamped (one
+    /// `metadata` call) on every load and read again once its size or modification time moved (see
+    /// [`crate::file_cache`]); inline text is its own content.
+    pub fn load_lut(&self, src: &str) -> Option<Arc<Lut>> {
+        let resolved = self.resolve_lut(src)?;
+        let src = resolved.as_ref();
+        if src.trim().is_empty() {
+            return None;
+        }
+        file_cache::cached(LUTS.get(), src, || {
+            let lut = match lut_file(src) {
+                Some(path) => file_cache::read(path).ok().and_then(|t| parse_cube(&t)),
+                None => parse_cube(src),
+            }
+            .map(Arc::new);
+            let bytes = lut.as_ref().map_or(0, |l| lut_bytes(l));
+            (lut, bytes)
+        })
+    }
 }
 
 /// The size of a LUT's tables.
@@ -468,7 +470,7 @@ pub(crate) fn lut_bytes(l: &Lut) -> usize {
 }
 
 fn apply_lut(ctx: &EffectCtx, mut b: Buf) -> Buf {
-    let Some(lut) = load_lut(ctx.params.s("lut")) else {
+    let Some(lut) = ctx.env.plugins().load_lut(ctx.params.s("lut")) else {
         return b;
     };
     b.img.map_straight(|c| lut.apply(c));
@@ -534,7 +536,7 @@ mod tests {
     }
 
     fn run(id: &str, vals: &[(&str, Value)], img: Image) -> Buf {
-        let s = crate::find(id).unwrap();
+        let s = crate::builtin(id).unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         for (k, v) in vals {
             params.values.insert(k.to_string(), v.clone());
@@ -613,9 +615,9 @@ mod tests {
         let path = dir.join("LUT_x.cube");
         std::fs::write(&path, identity_cube(2)).unwrap();
         let path = path.to_string_lossy().into_owned();
-        assert!(load_lut(&path).is_some(), "{path}");
-        assert!(load_lut(&format!("{path}\r\n")).is_some(), "{path} with a trailing newline");
-        assert!(load_lut(&identity_cube(2)).is_some(), "inline text");
+        assert!(crate::Effects::none().load_lut(&path).is_some(), "{path}");
+        assert!(crate::Effects::none().load_lut(&format!("{path}\r\n")).is_some(), "{path} with a trailing newline");
+        assert!(crate::Effects::none().load_lut(&identity_cube(2)).is_some(), "inline text");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -634,7 +636,7 @@ mod tests {
             f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
             path.to_string_lossy().into_owned()
         };
-        let at = |src: &str| load_lut(src).map(|l| l.apply([0.5; 3]));
+        let at = |src: &str| crate::Effects::none().load_lut(src).map(|l| l.apply([0.5; 3]));
         let edited = write("edited.cube", BLACK, 1_000);
         assert_eq!(at(&edited), Some([0.0; 3]));
         write("edited.cube", WHITE, 2_000);
@@ -650,8 +652,8 @@ mod tests {
         std::fs::remove_file(&repaired).unwrap();
         assert_eq!(at(&repaired), None, "a deleted file");
         // Inline text is its own content: the same text is the same LUT.
-        let inline = load_lut(BLACK).unwrap();
-        assert!(Arc::ptr_eq(&inline, &load_lut(BLACK).unwrap()));
+        let inline = crate::Effects::none().load_lut(BLACK).unwrap();
+        assert!(Arc::ptr_eq(&inline, &crate::Effects::none().load_lut(BLACK).unwrap()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -665,13 +667,13 @@ mod tests {
         let path = dir.join("grade.cube");
         std::fs::write(&path, identity_cube(2)).unwrap();
         let src = path.to_string_lossy().into_owned();
-        assert!(load_lut(&src).is_some());
+        assert!(crate::Effects::none().load_lut(&src).is_some());
         let before = crate::check_lut_files();
         assert!(file_cache::lock(LUTS.get()).contains(&src), "an unchanged file stays");
         std::fs::write(&path, identity_cube(3)).unwrap();
         assert!(crate::check_lut_files() > before);
         assert!(!file_cache::lock(LUTS.get()).contains(&src), "a changed file is read again");
-        assert_eq!(load_lut(&src).map(|l| l.n3), Some(3));
+        assert_eq!(crate::Effects::none().load_lut(&src).map(|l| l.n3), Some(3));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -680,13 +682,13 @@ mod tests {
     fn the_lut_cache_is_bounded() {
         // (text no other test loads: a load elsewhere would make it recently used)
         let oldest = format!("TITLE \"bounded first\"\n{}", identity_cube(2));
-        let first = load_lut(&oldest).unwrap();
+        let first = crate::Effects::none().load_lut(&oldest).unwrap();
         for i in 0..MAX_CACHED_LUTS + 8 {
             let text = format!("TITLE \"bounded {i}\"\n{}", identity_cube(2));
-            assert!(load_lut(&text).is_some());
+            assert!(crate::Effects::none().load_lut(&text).is_some());
             assert!(file_cache::lock(LUTS.get()).len() <= MAX_CACHED_LUTS);
         }
-        assert!(!Arc::ptr_eq(&first, &load_lut(&oldest).unwrap()), "the oldest was let go");
+        assert!(!Arc::ptr_eq(&first, &crate::Effects::none().load_lut(&oldest).unwrap()), "the oldest was let go");
         let (bytes, sum, max) = file_cache::lock(LUTS.get()).bytes();
         assert_eq!(bytes, sum, "the bytes kept add up");
         assert!(bytes <= max);
@@ -702,9 +704,9 @@ mod tests {
         let path = dir.join("old.cube");
         std::fs::write(&path, identity_cube(2)).unwrap();
         let src = path.to_string_lossy().into_owned();
-        assert!(load_lut(&src).is_some());
+        assert!(crate::Effects::none().load_lut(&src).is_some());
         for i in 0..MAX_CACHED_LUTS + 8 {
-            assert!(load_lut(&format!("TITLE \"evict {i}\"\n{}", identity_cube(2))).is_some());
+            assert!(crate::Effects::none().load_lut(&format!("TITLE \"evict {i}\"\n{}", identity_cube(2))).is_some());
         }
         assert!(!file_cache::lock(LUTS.get()).contains(&src), "its LUT left the cache");
         std::fs::write(&path, identity_cube(3)).unwrap();
@@ -854,7 +856,7 @@ mod tests {
         let v2_floor = run("ec.utility.cineon", &[("gamma", num(0.01 / 1.7)), ("highlightRolloff", num(0.0))], img).img.data[0][0];
         assert!((v2_floor - zero).abs() > 1e-4, "{v2_floor} vs {zero}");
         // An instance without the parameter reads as version 1.
-        let s = crate::find("ec.utility.cineon").unwrap();
+        let s = crate::builtin("ec.utility.cineon").unwrap();
         let mut params = Params { values: s.params.iter().filter(|p| p.id != "version").map(|p| (p.id.to_string(), p.default.clone())).collect() };
         params.values.insert("gamma".into(), num(1.7));
         assert!((cineon_gamma(&params) - 1.0).abs() < 1e-12);

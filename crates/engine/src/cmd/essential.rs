@@ -875,7 +875,7 @@ fn export_template(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Read a template's manifest and project (with media paths still archive-relative).
-pub fn read_template(bytes: &[u8]) -> std::result::Result<(Value, Project, Vec<(String, Vec<u8>)>), String> {
+pub fn read_template(effects: &effectcraft_effects::Effects, bytes: &[u8]) -> std::result::Result<(Value, Project, Vec<(String, Vec<u8>)>), String> {
     let entries = effectcraft_lottie::zip::read_stored(bytes);
     let get = |n: &str| entries.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
     let manifest: Value =
@@ -890,7 +890,7 @@ pub fn read_template(bytes: &[u8]) -> std::result::Result<(Value, Project, Vec<(
     let mut project = Project::from_json(&text).map_err(|e| e.to_string())?;
     // (channel selection can't be animated, as in After Effects: a template made before that
     // keeps its first value; read for listings and thumbnails too, so not said each time)
-    let _static_channels = crate::upgrade_effects(&mut project);
+    let _static_channels = crate::upgrade_effects(effects, &mut project);
     Ok((manifest, project, entries))
 }
 
@@ -914,7 +914,7 @@ fn import_template(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "essential.importTemplate";
     let path = str_p(p, "path").ok_or_else(|| bad(C, "missing `path` (.ectemplate)"))?.to_string();
     let bytes = s.services.read_file(&path).map_err(|e| EngineError::Other(format!("cannot read {path}: {e}")))?;
-    let (manifest, mut sub, entries) = read_template(&bytes).map_err(|e| bad(C, e))?;
+    let (manifest, mut sub, entries) = read_template(&s.effects, &bytes).map_err(|e| bad(C, e))?;
     let name = manifest.get("name").and_then(Value::as_str).unwrap_or("Template").to_string();
     let tcomp = manifest.get("comp").and_then(Value::as_u64).map(ItemId).ok_or_else(|| bad(C, "manifest has no `comp`"))?;
     // Media next to the template: `<dir>/<stem> Media/<item>/<file>`.
@@ -979,7 +979,7 @@ fn import_template(s: &mut Session, p: &Value) -> Result<Value> {
 fn template_info(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_p(p, "path").ok_or_else(|| bad("essential.templateInfo", "missing `path`"))?;
     let bytes = s.services.read_file(path).map_err(|e| EngineError::Other(format!("cannot read {path}: {e}")))?;
-    let (manifest, _, _) = read_template(&bytes).map_err(|e| bad("essential.templateInfo", e))?;
+    let (manifest, _, _) = read_template(&s.effects, &bytes).map_err(|e| bad("essential.templateInfo", e))?;
     Ok(manifest)
 }
 

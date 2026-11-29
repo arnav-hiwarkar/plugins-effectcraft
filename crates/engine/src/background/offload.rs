@@ -510,6 +510,7 @@ async fn run_job(s: &mut Session, job: WorkerJob, post: Post) -> Result<(), Stri
             analysis(s, kind, target, post, |s| {
                 let work = crate::tracking::Work {
                     project: s.project.clone(),
+                    effects: s.effects.clone(),
                     footage: s.footage.clone(),
                     expr: s.expr.clone(),
                     cache: s.layer_cache.clone(),
@@ -527,6 +528,7 @@ async fn run_job(s: &mut Session, job: WorkerJob, post: Post) -> Result<(), Stri
             analysis(s, kind, target, post, |s| {
                 let work = crate::mask_track::MaskWork {
                     project: s.project.clone(),
+                    effects: s.effects.clone(),
                     footage: s.footage.clone(),
                     expr: s.expr.clone(),
                     cache: s.layer_cache.clone(),
@@ -562,6 +564,7 @@ async fn fill(s: &mut Session, plan: crate::commands::content_fill::FillPlan, po
     let files = crate::commands::content_fill::run_plan(
         &plan,
         &s.project,
+        &s.effects,
         s.footage.as_ref(),
         s.expr.as_deref(),
         &s.layer_cache,

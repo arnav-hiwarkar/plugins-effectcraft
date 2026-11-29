@@ -23,7 +23,7 @@ use effectcraft_effects::audio_fx;
 use effectcraft_project::{Comp, GroupKind, ItemId, ItemKind, Layer, LayerSource, Node, Project};
 use effectcraft_time::{TICKS_PER_SECOND, Tick};
 
-use crate::{EvalCtx, ExprHost, FootageSource};
+use crate::{Effects, EvalCtx, ExprHost, FootageSource};
 
 const MAX_DEPTH: usize = 16;
 
@@ -45,11 +45,11 @@ const MAX_PREROLL_SECONDS: f64 = 30.0;
 /// The longest footage a waveform summarises (a day).
 const MAX_PEAK_SECONDS: i64 = 24 * 3600;
 
-/// `frames` stereo sample frames of `comp`'s mix from comp time `start` at `rate` Hz,
+/// `frames` stereo sample frames of `comp`'s mix from comp time `start` at the sources' rate,
 /// interleaved (L R L R …).
-pub fn mix_comp(project: &Project, footage: &dyn FootageSource, expr: Option<&dyn ExprHost>, comp: ItemId, start: Tick, frames: usize, rate: u32) -> Vec<f32> {
+pub fn mix_comp(sources: &AudioSources<'_>, comp: ItemId, start: Tick, frames: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; frames * 2];
-    mix_into(&AudioSources { project, footage, expr, rate }, comp, start, &mut out, 0);
+    mix_into(sources, comp, start, &mut out, 0);
     out
 }
 
@@ -151,6 +151,7 @@ fn sample_tick(i: i64, rate: u32) -> Tick {
 struct MixEnv<'a> {
     project: &'a Project,
     footage: &'a dyn FootageSource,
+    effects: &'a Effects,
     expr: Option<&'a dyn ExprHost>,
     comp_id: ItemId,
     comp: &'a Comp,
@@ -162,6 +163,7 @@ impl MixEnv<'_> {
     fn ctx(&self, t: Tick) -> EvalCtx<'_> {
         let mut ctx = EvalCtx::new(self.project, self.comp_id, self.comp, t);
         ctx.expr = self.expr;
+        ctx.effects = Some(self.effects);
         ctx
     }
 
@@ -254,7 +256,13 @@ impl MixEnv<'_> {
                     return None;
                 }
                 let mut sub = vec![0.0f32; src_n * 2];
-                mix_into(&AudioSources { project: self.project, footage: self.footage, expr: self.expr, rate }, *item, from, &mut sub, self.depth + 1);
+                mix_into(
+                    &AudioSources { project: self.project, footage: self.footage, effects: self.effects, expr: self.expr, rate },
+                    *item,
+                    from,
+                    &mut sub,
+                    self.depth + 1,
+                );
                 sub
             }
             _ => return None,
@@ -359,20 +367,24 @@ impl MixEnv<'_> {
 }
 
 /// Shared inputs for composition audio mixing, including nested compositions.
-struct AudioSources<'a> {
-    project: &'a Project,
-    footage: &'a dyn FootageSource,
-    expr: Option<&'a dyn ExprHost>,
-    rate: u32,
+#[derive(Clone, Copy)]
+pub struct AudioSources<'a> {
+    pub project: &'a Project,
+    pub footage: &'a dyn FootageSource,
+    /// The plug-in effects that expressions reading rendered pixels see.
+    pub effects: &'a Effects,
+    pub expr: Option<&'a dyn ExprHost>,
+    /// Sample rate of the mix in Hz.
+    pub rate: u32,
 }
 
 fn mix_into(sources: &AudioSources<'_>, comp_id: ItemId, start: Tick, out: &mut [f32], depth: usize) {
-    let AudioSources { project, footage, expr, rate } = *sources;
+    let AudioSources { project, footage, effects, expr, rate } = *sources;
     let Some(comp) = project.comp(comp_id) else { return };
     if depth >= MAX_DEPTH || rate == 0 {
         return;
     }
-    let env = MixEnv { project, footage, expr, comp_id, comp, rate, depth };
+    let env = MixEnv { project, footage, effects, expr, comp_id, comp, rate, depth };
     let frames = out.len() / 2;
     let any_solo = comp.layers.iter().any(|l| l.switches.solo && audible(project, l));
     let s0 = start.to_units_floor(rate as i64);
@@ -450,6 +462,10 @@ mod tests {
 
     use super::*;
     use crate::Image;
+
+    fn sources<'a>(project: &'a Project, footage: &'a dyn FootageSource, rate: u32) -> AudioSources<'a> {
+        AudioSources { project, footage, effects: Effects::none(), expr: None, rate }
+    }
 
     /// A 1 kHz-ish constant "tone": every sample is 0.25 (left) / -0.25 (right).
     struct Dc;
@@ -549,7 +565,7 @@ mod tests {
         let cid = p.add_item("C", effectcraft_color::Label::Sandstone, None, ItemKind::Comp(comp.into()));
         assert!(comp_has_audio(&p, cid));
         let rate = 1000;
-        let m = mix_comp(&p, &Dc, None, cid, Tick::from_seconds_f64(0.5), 1000, rate);
+        let m = mix_comp(&sources(&p, &Dc, rate), cid, Tick::from_seconds_f64(0.5), 1000);
         // first half: only layer b (half gain left, muted right)
         assert!((m[0] - 0.125).abs() < 1e-3 && m[1].abs() < 1e-6, "{} {}", m[0], m[1]);
         // second half (≥ 1 s): a + b
@@ -599,8 +615,8 @@ mod tests {
         let outer_id = p.add_item("Outer", effectcraft_color::Label::Sandstone, None, ItemKind::Comp(outer.into()));
         let rate = 8000;
         let t = Tick::from_seconds_f64(0.5);
-        let direct = mix_comp(&p, &Tone, None, inner_id, t, 4000, rate);
-        let nested = mix_comp(&p, &Tone, None, outer_id, t, 4000, rate);
+        let direct = mix_comp(&sources(&p, &Tone, rate), inner_id, t, 4000);
+        let nested = mix_comp(&sources(&p, &Tone, rate), outer_id, t, 4000);
         assert_eq!(direct.len(), nested.len());
         let worst = direct.iter().zip(&nested).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
         assert!(worst < 1e-6, "a plain precomp changes its audio by {worst}");
@@ -631,7 +647,7 @@ mod tests {
         let cid = p.add_item("C", effectcraft_color::Label::Sandstone, None, ItemKind::Comp(comp.into()));
         let n = 2000usize;
         let t = Tick::from_seconds_f64(0.5);
-        let m = mix_comp(&p, &Tone, None, cid, t, n, rate);
+        let m = mix_comp(&sources(&p, &Tone, rate), cid, t, n);
         let speed = 100.0 / stretch;
         let (mut worst, mut sq) = (0.0f64, 0.0f64);
         for i in 0..n {

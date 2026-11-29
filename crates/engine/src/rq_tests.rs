@@ -280,7 +280,7 @@ fn a_queue_run_keeps_its_jobs_warm() {
         fn comp_frame(&self, _: &effectcraft_render::Renderer, _: effectcraft_project::ItemId, _: effectcraft_time::Tick) -> Option<effectcraft_raster::Image> {
             None
         }
-        fn supports_effect(&self, _: &str) -> bool {
+        fn supports_effect(&self, _: &effectcraft_effects::Effects, _: &str) -> bool {
             false
         }
         fn effects(&self, _: &[effectcraft_render::FxStep], _: &effectcraft_effects::Buf, _: Option<f32>) -> Option<effectcraft_effects::Buf> {

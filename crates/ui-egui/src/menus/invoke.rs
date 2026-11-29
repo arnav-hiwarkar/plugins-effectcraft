@@ -160,6 +160,7 @@ fn vertex_delta(app: &EffectcraftApp, layer: effectcraft_engine::project::LayerI
         comp,
         time: s.time(),
         expr: s.expr.as_deref(),
+        effects: Some(&s.effects),
         footage: None,
         property_overrides: &[],
         media_overrides: &[],

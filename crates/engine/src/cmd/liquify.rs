@@ -28,8 +28,8 @@ fn liquify_effect(fx: &mut PropGroup, ids: &mut Ids, layer_size: [f64; 2], want:
     if let Some(g) = fx.groups().filter(|g| is_liquify(g)).last() {
         return Ok(g.uid);
     }
-    let spec = effectcraft_effects::find(ID).ok_or_else(|| EngineError::Other("Liquify effect missing".into()))?;
-    let g = effectcraft_effects::instantiate(spec, ids, "Liquify", layer_size);
+    let spec = effectcraft_effects::builtin(ID).ok_or_else(|| EngineError::Other("Liquify effect missing".into()))?;
+    let g = effectcraft_effects::builtin_instance(spec, ids, "Liquify", layer_size);
     let uid = g.uid;
     fx.children.push(g.into());
     Ok(uid)

@@ -82,6 +82,7 @@ pub(super) fn transform_op(s: &mut Session, p: &Value) -> Result<Value> {
     let ectx = effectcraft_render::EvalCtx {
         expr: s.expr.as_deref(),
         footage: Some(s.footage.as_ref()),
+        effects: Some(&s.effects),
         ..effectcraft_render::EvalCtx::new(&s.project, cid, &comp, t)
     };
     let fitting = matches!(op.as_str(), "fit" | "fitWidth" | "fitHeight");

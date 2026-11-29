@@ -198,6 +198,7 @@ fn freeze(s: &mut Session, p: &Value, last: bool) -> Result<Value> {
         comp,
         time: cti,
         expr: s.expr.as_deref(),
+        effects: Some(&s.effects),
         footage: Some(s.footage.as_ref()),
         property_overrides: &[],
         media_overrides: &[],

@@ -1,6 +1,6 @@
 use effectcraft_keyframe::Value;
 
-use crate::{Buf, EffectCtx, EffectEnv, Image, Params, QUANTIZES_OUTPUT, apply, default_value, find, num};
+use crate::{Buf, EffectCtx, EffectEnv, Image, Params, QUANTIZES_OUTPUT, apply, builtin, default_value, num};
 
 fn input(quantized: Option<f32>) -> Image {
     let (w, h) = (37, 23);
@@ -26,7 +26,7 @@ fn input(quantized: Option<f32>) -> Image {
 }
 
 fn run(id: &str, vals: &[(&str, Value)], img: Image, adjustment: bool, env: EffectEnv) -> Buf {
-    let spec = find(id).unwrap();
+    let spec = builtin(id).unwrap();
     let size = [img.width as f64, img.height as f64];
     let mut params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), default_value(p, size))).collect() };
     for (k, v) in vals {

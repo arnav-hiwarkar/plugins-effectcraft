@@ -11,6 +11,7 @@ impl EffectcraftApp {
     pub fn render_source(&self) -> RenderSource {
         RenderSource {
             project: self.session.project.clone(),
+            effects: self.session.effects.clone(),
             footage: self.session.footage.clone(),
             expr: self.session.expr.clone(),
             layer_cache: self.session.layer_cache.clone(),

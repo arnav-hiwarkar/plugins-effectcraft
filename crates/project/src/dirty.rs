@@ -4,11 +4,15 @@ use super::comp::Comp;
 use super::item::{Heard, ItemId};
 use super::layer::{Layer, LayerSource, reads_other_frames};
 use super::{Arc, GroupKind, Node, Project, Tick};
+use std::collections::BTreeSet;
 
 /// Precomps nested deeper than this count as changed wherever they show.
 const MAX_DEPTH: usize = 32;
 
-type Seen = std::collections::HashMap<ItemId, Option<Vec<(Tick, Tick)>>>;
+struct Walk<'a> {
+    declared: &'a BTreeSet<String>,
+    seen: std::collections::HashMap<ItemId, Option<Vec<(Tick, Tick)>>>,
+}
 
 impl Project {
     /// The comp-time spans of `comp` where `self` may draw other pixels than `old` (the project
@@ -17,26 +21,25 @@ impl Project {
     /// can't change the picture ([`Project::silent_layers`]) don't count, nor does the audio of
     /// layers no effect draws it from (`heard`, best of both states). Expressions can read
     /// anything, so any change (`outside` these comps too: another comp, an item's name) reaches
-    /// the layers that have one. `None` when the edit can reach any frame.
-    pub fn dirty_spans(&self, old: &Project, comp: ItemId, heard: &Heard, outside: bool) -> Option<Vec<(Tick, Tick)>> {
-        self.dirty_spans_at(old, comp, heard, outside, 0, &mut std::collections::HashMap::new())
+    /// the layers that have one. `declared` holds the plug-in effects that read their layer at
+    /// other times ([`reads_other_frames`]). `None` when the edit can reach any frame.
+    pub fn dirty_spans(&self, old: &Project, comp: ItemId, heard: &Heard, outside: bool, declared: &BTreeSet<String>) -> Option<Vec<(Tick, Tick)>> {
+        self.dirty_spans_at(old, comp, heard, outside, 0, &mut Walk { declared, seen: Default::default() })
     }
 
-    /// `seen`: the spans of the comps already walked in this call, so a precomp shared by many
-    /// layers is walked once.
-    fn dirty_spans_at(&self, old: &Project, comp: ItemId, heard: &Heard, outside: bool, depth: usize, seen: &mut Seen) -> Option<Vec<(Tick, Tick)>> {
+    fn dirty_spans_at(&self, old: &Project, comp: ItemId, heard: &Heard, outside: bool, depth: usize, walk: &mut Walk) -> Option<Vec<(Tick, Tick)>> {
         if depth > MAX_DEPTH {
             return None;
         }
-        if let Some(spans) = seen.get(&comp) {
+        if let Some(spans) = walk.seen.get(&comp) {
             return spans.clone();
         }
-        let spans = self.comp_dirty_spans(old, comp, heard, outside, depth, seen);
-        seen.insert(comp, spans.clone());
+        let spans = self.comp_dirty_spans(old, comp, heard, outside, depth, walk);
+        walk.seen.insert(comp, spans.clone());
         spans
     }
 
-    fn comp_dirty_spans(&self, old: &Project, comp: ItemId, heard: &Heard, outside: bool, depth: usize, seen: &mut Seen) -> Option<Vec<(Tick, Tick)>> {
+    fn comp_dirty_spans(&self, old: &Project, comp: ItemId, heard: &Heard, outside: bool, depth: usize, walk: &mut Walk) -> Option<Vec<(Tick, Tick)>> {
         let (new_c, old_c) = (self.comp_arc(comp)?, old.comp_arc(comp)?);
         // Expressions may read what changed elsewhere, even from comps that didn't change.
         let reads_elsewhere = heard.expressions && outside;
@@ -54,12 +57,12 @@ impl Project {
             }
             // (an unchanged `Arc` says nothing of the comps nested in it: walk it anyway)
             let (Some(n), Some(_)) = (self.comp_arc(item), old.comp_arc(item)) else { continue };
-            let inner = self.dirty_spans_at(old, item, heard, nested_outside, depth + 1, seen);
+            let inner = self.dirty_spans_at(old, item, heard, nested_outside, depth + 1, walk);
             if inner.as_ref().is_some_and(Vec::is_empty) {
                 continue;
             }
             touched.push(l.id);
-            nested.extend(shown(l, &new_c, &n, inner));
+            nested.extend(shown(l, &new_c, &n, inner, walk.declared));
         }
         if Arc::ptr_eq(&new_c, &old_c) && touched.is_empty() && !reads_elsewhere {
             return Some(vec![]);
@@ -72,7 +75,7 @@ impl Project {
         };
         let (a, b) = (picture(old, &old_c), picture(self, &new_c));
         let elsewhere = heard.expressions && (outside || !new_c.same_pixels_with(&old_c, true, &|l| heard.contains(comp, l)) || !touched.is_empty());
-        let mut spans = b.changed_spans(&a, heard.expressions, &|l| heard.contains(comp, l), elsewhere, &touched)?;
+        let mut spans = b.changed_spans(&a, heard.expressions, &|l| heard.contains(comp, l), elsewhere, &touched, walk.declared)?;
         spans.extend(nested);
         Some(spans)
     }
@@ -83,12 +86,12 @@ impl Project {
 /// timing or an effect reading the layer at other times (Echo, Posterize Time…: [`reads_other_frames`],
 /// or an effect picking the layer itself) can show any nested time anywhere: then the layer's
 /// whole span.
-fn shown(l: &Layer, outer: &Comp, n: &Comp, inner: Option<Vec<(Tick, Tick)>>) -> Vec<(Tick, Tick)> {
+fn shown(l: &Layer, outer: &Comp, n: &Comp, inner: Option<Vec<(Tick, Tick)>>, declared: &BTreeSet<String>) -> Vec<(Tick, Tick)> {
     let (before, after) = outer.shutter_margin();
     let whole = vec![(l.in_point - before, l.out_point + after)];
     let responsive = (l.stretch - 100.0).abs() > 1e-9 && n.markers.iter().any(|m| m.protected && m.duration > Tick::ZERO);
     let Some(inner) = inner else { return whole };
-    if l.props.get("timeRemap").is_some() || responsive || reads_itself_elsewhen(l) {
+    if l.props.get("timeRemap").is_some() || responsive || reads_itself_elsewhen(l, declared) {
         return whole;
     }
     // (a nested frame either side: Preserve Frame Rate holds nested frames, Frame Blending mixes
@@ -106,7 +109,7 @@ fn shown(l: &Layer, outer: &Comp, n: &Comp, inner: Option<Vec<(Tick, Tick)>>) ->
 
 /// Some effect of `l` reads the layer at other times ([`reads_other_frames`]) or picks the layer
 /// itself (a layer parameter set to its own layer).
-fn reads_itself_elsewhen(l: &Layer) -> bool {
-    let time_fx = |c: &Node| matches!(c, Node::Group(f) if matches!(&f.kind, GroupKind::Effect { effect } if reads_other_frames(effect)));
+fn reads_itself_elsewhen(l: &Layer, declared: &BTreeSet<String>) -> bool {
+    let time_fx = |c: &Node| matches!(c, Node::Group(f) if matches!(&f.kind, GroupKind::Effect { effect } if reads_other_frames(effect, declared)));
     l.picked_layers().contains(&l.id) || l.props.group("effects").is_some_and(|e| e.children.iter().any(time_fx))
 }

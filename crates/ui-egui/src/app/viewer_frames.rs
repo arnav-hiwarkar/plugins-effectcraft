@@ -128,7 +128,7 @@ impl EffectcraftApp {
     fn render_key(&self, comp: ItemId, frame: i64, view: u64, opts: &RenderOpts) -> FrameKey {
         FrameKey {
             revision: self.session.revision,
-            content: self.frames.content_of(&self.session.project, self.session.revision, comp),
+            content: self.frames.content_of(&self.session.project, &self.session.effects, self.session.revision, comp),
             comp: comp.0,
             frame,
             scale: (opts.scale * 1000.0).round() as u32,

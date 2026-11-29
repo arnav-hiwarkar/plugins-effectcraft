@@ -340,6 +340,7 @@ fn value(s: &effectcraft_engine::Session, l: u64, path: &str) -> effectcraft_eng
         comp,
         time: Default::default(),
         expr: s.expr.as_deref(),
+        effects: Some(&s.effects),
         footage: None,
         property_overrides: &[],
         media_overrides: &[],
@@ -605,6 +606,7 @@ fn stereo_rig_expressions_follow_the_master_camera() {
             comp,
             time: Default::default(),
             expr: s.expr.as_deref(),
+            effects: Some(&s.effects),
             footage: None,
             property_overrides: &[],
             media_overrides: &[],
@@ -652,10 +654,10 @@ fn renaming_a_model_a_text_expression_reads_changes_the_key_and_the_text() {
     let text = s.execute("layer.newText", json!({"comp": cid.0, "text": "x"})).unwrap()["layer"].as_u64().unwrap();
     s.execute("prop.setExpression", json!({"comp": cid.0, "layer": text, "path": "text/sourceText", "expression": "thisComp.layer(\"Model\").source.name"}))
         .unwrap();
-    let key = effectcraft_engine::render::disk_cache::comp_content_key(&s.project, cid);
+    let key = effectcraft_engine::render::disk_cache::comp_content_key(&s.effects, &s.project, cid);
     let shown = |s: &mut Session| s.execute("prop.get", json!({"comp": cid.0, "layer": text, "path": "text/sourceText"})).unwrap()["evaluated"].to_string();
     assert!(shown(&mut s).contains("chair.glb"), "{}", shown(&mut s));
     s.execute("project.rename", json!({"item": model.0, "name": "table.glb"})).unwrap();
-    assert_ne!(effectcraft_engine::render::disk_cache::comp_content_key(&s.project, cid), key, "the comp's frames on disk hold the old name");
+    assert_ne!(effectcraft_engine::render::disk_cache::comp_content_key(&s.effects, &s.project, cid), key, "the comp's frames on disk hold the old name");
     assert!(shown(&mut s).contains("table.glb"), "the text shows the new name: {}", shown(&mut s));
 }

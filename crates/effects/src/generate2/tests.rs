@@ -3,7 +3,7 @@ use crate::Params;
 use effectcraft_raster::Image;
 
 fn run(id: &str, set: &[(&str, Value)], img: Image) -> Buf {
-    let s = crate::find(id).unwrap();
+    let s = crate::builtin(id).unwrap();
     let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
     let ls = [img.width as f64, img.height as f64];
     for p in &s.params {
@@ -74,7 +74,7 @@ fn cell_pattern_tiles() {
 #[test]
 fn radio_waves_expansion_velocity_and_star() {
     let r = |set: &[(&str, Value)], t: f64| {
-        let s = crate::find("ec.generate.radiowaves").unwrap();
+        let s = crate::builtin("ec.generate.radiowaves").unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         params.values.insert("producerPoint".into(), Value::Vec2([32.0, 32.0]));
         for (k, v) in set {
@@ -229,7 +229,7 @@ fn radio_waves_mask_contours_profile_reflection_and_birth() {
         }
         fn params_at(&self, t: f64) -> Option<Params> {
             // Colour animates from red (born at 0) to green (born later).
-            let s = crate::find("ec.generate.radiowaves").unwrap();
+            let s = crate::builtin("ec.generate.radiowaves").unwrap();
             let mut p = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
             p.values.insert("producerPoint".into(), Value::Vec2([32.0, 32.0]));
             p.values.insert("waveMotion/frequency".into(), num(1.0));
@@ -288,7 +288,7 @@ fn radio_waves_mask_contours_profile_reflection_and_birth() {
 
 #[test]
 fn cell_pattern_hq_variants_antialias() {
-    let s = crate::find("ec.generate.cellpattern").unwrap();
+    let s = crate::builtin("ec.generate.cellpattern").unwrap();
     let r = |pat: u32| {
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         params.values.insert("cellPattern".into(), Value::Enum(pat));

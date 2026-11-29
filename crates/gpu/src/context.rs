@@ -1,12 +1,11 @@
 //! Device, pipelines, textures, uploads and readback.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use craft_plugin_wgpu::{Counted, EffectKey, GpuProgram, Inputs, LoopCheck, LoopFlag, PluginGpu, Ran, Recorder};
 
-use effectcraft_effects::Buf;
+use effectcraft_effects::{Buf, Effects};
 use effectcraft_raster::Image;
 
 use crate::counters::{Counters, GpuCounters};
@@ -670,7 +669,7 @@ pub struct GpuContext {
     /// leaves its effects to the CPU.
     effect_pipelines: EffectPipelines,
     plugin: std::sync::OnceLock<Result<PluginGpu, String>>,
-    plugin_generation: AtomicU64,
+    plugin_registries: Mutex<HashMap<u64, (u64, BTreeSet<String>)>>,
     display_bgl: wgpu::BindGroupLayout,
     display: wgpu::ComputePipeline,
     /// The display texture's next mip level from the one above (`display.wgsl` `mip`).
@@ -1004,7 +1003,7 @@ impl GpuContext {
             unavailable,
             effect_pipelines,
             plugin: Default::default(),
-            plugin_generation: AtomicU64::new(u64::MAX),
+            plugin_registries: Mutex::default(),
             display_bgl,
             display,
             display_mip,
@@ -1518,10 +1517,23 @@ impl GpuContext {
 
     pub(crate) fn plugin_gpu(&self) -> Result<&PluginGpu, String> {
         let build = || PluginGpu::new(&self.device, &self.queue).inspect_err(|why| log::warn!("gpu {}: plugin effects render on the CPU: {why}", self.name));
-        let gpu = self.plugin.get_or_init(build).as_ref().map_err(String::clone)?;
-        let generation = effectcraft_effects::dynamic::generation();
-        if self.plugin_generation.swap(generation, Ordering::AcqRel) != generation {
-            gpu.retain(|effect, revision| effectcraft_effects::dynamic::get(effect).is_some_and(|r| r.effect.revision == revision));
+        self.plugin.get_or_init(build).as_ref().map_err(String::clone)
+    }
+
+    pub(crate) fn plugin_gpu_for(&self, effects: &Effects) -> Result<&PluginGpu, String> {
+        let gpu = self.plugin_gpu()?;
+        let generation = effects.generation();
+        let mut registries = self.plugin_registries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (seen, had) = registries.entry(effects.id()).or_insert_with(|| (u64::MAX, BTreeSet::new()));
+        if *seen != generation {
+            let current = |effect: &str| {
+                let registered = effects.get(effect)?;
+                let wgsl = registered.effect.shader.as_deref()?;
+                Some(crate::fx_plugin::program_revision(registered.effect.revision, wgsl))
+            };
+            gpu.retain(|effect, revision| !had.contains(effect) || current(effect) == Some(revision));
+            *had = effects.snapshot().iter().map(|r| r.spec.id.to_string()).collect();
+            *seen = generation;
         }
         Ok(gpu)
     }
@@ -1607,7 +1619,7 @@ impl GpuContext {
             unavailable,
             effect_pipelines,
             plugin: Default::default(),
-            plugin_generation: AtomicU64::new(u64::MAX),
+            plugin_registries: Mutex::default(),
             display_bgl: self.display_bgl.clone(),
             display: self.display.clone(),
             display_mip: self.display_mip.clone(),

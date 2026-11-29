@@ -122,7 +122,7 @@ fn exr_sequence_layers_are_cached_per_frame() {
         }
         let key = |t: f64| {
             let c = p.comp(cid).unwrap();
-            crate::cache::layer_key(&crate::EvalCtx::new(&p, cid, c, Tick::from_seconds_f64(t)), &c.layers[0], 0.5, false, false)
+            crate::cache::layer_key(&Default::default(), &crate::EvalCtx::new(&p, cid, c, Tick::from_seconds_f64(t)), &c.layers[0], 0.5, false, false)
         };
         assert_eq!(key(0.0).is_some(), ext == "exr", "{ext}");
         if ext == "exr" {
@@ -422,10 +422,10 @@ fn a_region_reads_the_rows_two_stacked_blurs_reach_together() {
         f.path = "/still.exr".into();
     }
     let mut l = p.comp(cid).unwrap().layers[0].clone();
-    let spec = effectcraft_effects::find("ec.blur.gaussian").unwrap();
+    let spec = effectcraft_effects::builtin("ec.blur.gaussian").unwrap();
     for _ in 0..2 {
         let mut next = p.next_id;
-        let mut g = effectcraft_effects::instantiate(spec, &mut build::Ids(&mut next), spec.name, [96.0, 54.0]);
+        let mut g = effectcraft_effects::builtin_instance(spec, &mut build::Ids(&mut next), spec.name, [96.0, 54.0]);
         p.next_id = next;
         g.prop_mut("blurriness").unwrap().value = Value::Scalar(5.0);
         l.props.sub_mut("effects").unwrap().children.push(g.into());

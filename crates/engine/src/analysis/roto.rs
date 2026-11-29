@@ -256,6 +256,7 @@ pub(crate) fn rekey_imported_object_mattes(
     offset: u64,
     freezes: HashSet<EffectId>,
     expr: Option<&dyn ExprHost>,
+    effects: &effectcraft_effects::Effects,
     services: &dyn Services,
     paths: &StoredPaths,
 ) -> HashSet<EffectId> {
@@ -295,7 +296,7 @@ pub(crate) fn rekey_imported_object_mattes(
                 let media = inputs.media_fingerprint(services, paths, &mut files)?;
                 // Use the same reference time as Freeze, including animated parameters.
                 let t = comp_time_of(c, l, om::reference_frame(&params_static(g)));
-                let params = params_at(p, cid, l, g, t, expr);
+                let params = params_at(p, cid, l, g, t, expr, effects);
                 om::rekey_frozen_input(&params, layer_size(p, c, l), c.frame_rate.as_f64(), &next, &media)
             });
             let inputs = inputs.map(|inputs| inputs.effects);
@@ -388,10 +389,18 @@ pub(crate) fn params_static(g: &PropGroup) -> Params {
 }
 
 /// Evaluated parameters of an instance at comp time `t`.
-pub(crate) fn params_at(p: &Project, cid: ItemId, layer: &Layer, g: &PropGroup, t: Tick, expr: Option<&dyn ExprHost>) -> Params {
+pub(crate) fn params_at(
+    p: &Project,
+    cid: ItemId,
+    layer: &Layer,
+    g: &PropGroup,
+    t: Tick,
+    expr: Option<&dyn ExprHost>,
+    effects: &effectcraft_effects::Effects,
+) -> Params {
     match p.comp(cid) {
         Some(c) => {
-            let ctx = EvalCtx { expr, ..EvalCtx::new(p, cid, c, t) };
+            let ctx = EvalCtx { expr, effects: Some(effects), ..EvalCtx::new(p, cid, c, t) };
             flatten_params(g, &mut |pr| ctx.value(layer, pr))
         }
         None => params_static(g),
@@ -421,6 +430,7 @@ pub(crate) fn comp_time_of(comp: &effectcraft_project::Comp, layer: &Layer, f: i
 /// What the worker needs, detached from the session.
 struct Work {
     project: Arc<Project>,
+    effects: Arc<effectcraft_effects::Effects>,
     footage: Arc<dyn FootageSource>,
     services: Arc<dyn Services>,
     stored_paths: StoredPaths,
@@ -459,6 +469,7 @@ impl<'a> FrameSource<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         project: &'a Project,
+        effects: &'a effectcraft_effects::Effects,
         footage: &'a dyn FootageSource,
         expr: Option<&'a dyn ExprHost>,
         cache: &'a LayerCache,
@@ -469,9 +480,10 @@ impl<'a> FrameSource<'a> {
         size: [f64; 2],
     ) -> FrameSource<'a> {
         let mut r = Renderer::new(project, footage, RenderOpts { scale: 1.0, ..Default::default() });
+        r.effects = effects;
         r.expr = expr;
         r.cache = Some(cache);
-        let ctx0 = EvalCtx { expr, ..EvalCtx::new(project, cid, comp, Tick::ZERO) };
+        let ctx0 = EvalCtx { expr, effects: Some(effects), ..EvalCtx::new(project, cid, comp, Tick::ZERO) };
         FrameSource { r, accel: None, order: Default::default(), ctx0, comp, layer, index, size, memo: HashMap::new() }
     }
 
@@ -588,8 +600,8 @@ async fn run_work(mut w: Work, shared: &RotoShared) {
         LayerCache::default()
     });
     let cache = fresh_frames.as_ref().unwrap_or(&w.cache);
-    let mut src =
-        FrameSource::new(&w.project, w.footage.as_ref(), w.expr.as_deref(), cache, w.comp, comp, layer, w.effect_index, w.size).with_accel(accel.as_deref());
+    let mut src = FrameSource::new(&w.project, &w.effects, w.footage.as_ref(), w.expr.as_deref(), cache, w.comp, comp, layer, w.effect_index, w.size)
+        .with_accel(accel.as_deref());
     let mut frozen = FrozenCache { key, media_fingerprint, ..Default::default() };
     // A tracking model (SAM 2) follows the object through the whole span in one pass; the loop
     // below then finds every frame cached. Without one (or if it fails) nothing changes: the
@@ -747,7 +759,7 @@ impl Session {
         let g = l.effects()?.groups().find(|g| g.uid == effect && is_roto(g))?;
         let d = fx::data(&params_static(g));
         let t = comp_time_of(c, l, d.base?);
-        let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref());
+        let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref(), &self.effects);
         Some(fx::Chain::new(&params, layer_size(&self.project, c, l), c.frame_rate.as_f64(), 1.0))
     }
 
@@ -769,7 +781,7 @@ impl Session {
     fn om_params(&self, comp: ItemId, l: &Layer, g: &PropGroup) -> Option<Params> {
         let c = self.project.comp(comp)?;
         let t = comp_time_of(c, l, om::reference_frame(&params_static(g)));
-        Some(params_at(&self.project, comp, l, g, t, self.expr.as_deref()))
+        Some(params_at(&self.project, comp, l, g, t, self.expr.as_deref(), &self.effects))
     }
 
     pub fn stop_roto(&mut self) -> bool {
@@ -796,7 +808,7 @@ impl Session {
             return false;
         }
         let t = comp_time_of(c, l, d.base.unwrap_or(0));
-        let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref());
+        let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref(), &self.effects);
         fx::saved_covers(&params, layer_size(&self.project, c, l), c.frame_rate.as_f64(), &job_frames(&d, Direction::Both))
     }
 
@@ -860,12 +872,13 @@ impl Session {
                 return Err("draw a foreground stroke with the Roto Brush tool first".into());
             }
             let t = comp_time_of(c, l, d.base.unwrap_or(0));
-            let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref());
+            let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref(), &self.effects);
             (params, job_frames(&d, if task == RotoTask::Freeze { Direction::Both } else { dir }))
         };
         let n = frames.len();
         let work = Work {
             project: self.project.clone(),
+            effects: self.effects.clone(),
             footage: self.footage.clone(),
             services: self.services.clone(),
             stored_paths: self.stored_paths.clone(),

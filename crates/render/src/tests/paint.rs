@@ -25,7 +25,7 @@ fn scene(fx: impl FnOnce(&mut Ids) -> PropGroup) -> (Project, ItemId) {
 }
 
 fn paint_fx(ids: &mut Ids, strokes: &[StrokeSpec]) -> PropGroup {
-    let mut g = effectcraft_effects::instantiate(effectcraft_effects::find(paint::ID).unwrap(), ids, "Paint", [60.0, 40.0]);
+    let mut g = effectcraft_effects::builtin_instance(effectcraft_effects::builtin(paint::ID).unwrap(), ids, "Paint", [60.0, 40.0]);
     for (i, s) in strokes.iter().enumerate() {
         g.children.push(paint::stroke_group(ids, &format!("Brush {}", i + 1), s).into());
     }
@@ -86,7 +86,7 @@ fn paint_respects_resolution() {
 #[test]
 fn puppet_moves_pixels_and_caches() {
     let (mut p, cid) = scene(|ids| {
-        let mut fx = effectcraft_effects::instantiate(effectcraft_effects::find(puppet::ID).unwrap(), ids, "Puppet", [60.0, 40.0]);
+        let mut fx = effectcraft_effects::builtin_instance(effectcraft_effects::builtin(puppet::ID).unwrap(), ids, "Puppet", [60.0, 40.0]);
         let mut m = puppet::mesh_group(ids, "Mesh 1", [30.0, 20.0], &MeshOpts::default());
         let mut pin = puppet::pin_group(ids, "Puppet Pin 1", PinKind::Position, [30.0, 20.0]);
         pin.get_mut("position").unwrap().value = Value::Vec2([30.0, 20.0]);

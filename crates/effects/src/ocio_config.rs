@@ -47,7 +47,7 @@ use std::sync::Arc;
 
 use crate::file_cache::{self, Registered};
 
-use super::ocio::{ACES_CG, ACES2065_1, Cdl, D65, FileXform, P3, REC709, REC2020, Space, Tf, load_file, matrix, sp};
+use super::ocio::{ACES_CG, ACES2065_1, Cdl, D65, FileXform, P3, REC709, REC2020, Space, Tf, matrix, sp};
 
 /// Deepest YAML nesting read (configs use about ten levels).
 pub const MAX_YAML_DEPTH: usize = 64;
@@ -721,7 +721,7 @@ impl Xf {
                     _ => 1,
                 };
                 let ccc = body.get("cccid").or_else(|| body.get("ccc_id")).and_then(Yaml::str).unwrap_or("").to_string();
-                let xf = resolve(&src, dir, search).and_then(|p| load_file(&p.to_string_lossy()));
+                let xf = resolve(&src, dir, search).and_then(|p| crate::Effects::none().load_file(&p.to_string_lossy()));
                 Xf::File { src, xf, interp, ccc }
             }
             "ExponentTransform" => Xf::Exponent(vec3_of(body.get("value"), 1.0)),

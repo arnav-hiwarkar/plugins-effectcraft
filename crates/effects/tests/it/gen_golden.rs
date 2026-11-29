@@ -15,7 +15,7 @@
 //!
 //! `GEN_GOLDEN_PRINT=1` prints the table (to re-pin after an intended change).
 
-use effectcraft_effects::{Buf, EffectCtx, EffectEnv, EffectHost, LayerPixels, MaskShape, Params, apply, default_value, find};
+use effectcraft_effects::{Buf, EffectCtx, EffectEnv, EffectHost, LayerPixels, MaskShape, Params, apply, builtin, default_value};
 use effectcraft_keyframe::Value;
 use effectcraft_raster::Image;
 
@@ -270,7 +270,7 @@ fn fnv(img: &Image) -> u64 {
 }
 
 fn render(id: &str, set: &Set, time: f64, bpc8: bool, half: bool) -> Image {
-    let spec = find(id).unwrap_or_else(|| panic!("no effect {id}"));
+    let spec = builtin(id).unwrap_or_else(|| panic!("no effect {id}"));
     let size = [W as f64, H as f64];
     let mut params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), default_value(p, size))).collect() };
     for (k, v) in set {
@@ -348,7 +348,7 @@ fn audio_spectrum_uses_linear_frequency_and_amplitude() {
         }
     }
     let id = "ec.generate.audiospectrum";
-    let spec = find(id).unwrap();
+    let spec = builtin(id).unwrap();
     let size = [320.0, 100.0];
     let mut params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), default_value(p, size))).collect() };
     for (key, value) in [

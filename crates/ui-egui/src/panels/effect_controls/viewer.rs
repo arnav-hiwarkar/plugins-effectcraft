@@ -51,7 +51,7 @@ fn fx_pick_session(
     let keyer = (pick.kind == "color")
         .then(|| layer.effects()?.groups().find(|g| g.find(pick.prop).is_some()))
         .flatten()
-        .filter(|g| effectcraft_engine::effects::find(&g.match_id).is_some_and(|s| s.category == "Keying"))
+        .filter(|g| app.session.effects.find(&g.match_id).is_some_and(|s| s.category == "Keying"))
         .map(|g| g.uid);
     if pick.kind == "color" && keyer.is_none() {
         // GPU frames: read the shown frame back for sampling.
@@ -290,7 +290,7 @@ pub fn viewer_hook(
                 let shown = (!picking && app.ui.viewer.show_layer_controls)
                     .then(|| super::plugin_overlay::effect_overlay(app, ui, map, ectx, layer, g, &mut actions))
                     .flatten();
-                let scope = FxScope { effect: &g.match_id, root: g, path: String::new() };
+                let scope = FxScope { effects: &app.session.effects, effect: &g.match_id, root: g, path: String::new() };
                 let mut pts = Vec::new();
                 visible_points(g, &scope, layer, ectx, 0, &mut pts);
                 if let Some(shown) = &shown {

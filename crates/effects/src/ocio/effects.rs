@@ -1,5 +1,4 @@
 use super::cdl::Cdl;
-use super::lut::load_file;
 use super::space::{ACES_CCT, ACES_CG, ACES2065_1, D65, IDENTITY, P3, REC709, REC2020, SPACES, Space, Tf, Xform, matrix, sp, space_names};
 use super::{Buf, ColorSpace, EffectCtx, EffectSpec, IntoParallelRefMutIterator, ParallelIterator, Value, invert, mul, mul_vec, p, popup, unpremul};
 
@@ -230,7 +229,7 @@ pub(super) fn ocio_display(ctx: &EffectCtx, mut b: Buf) -> Buf {
 }
 
 pub(super) fn ocio_file(ctx: &EffectCtx, mut b: Buf) -> Buf {
-    let Some(x) = load_file(ctx.params.s("file")) else { return b };
+    let Some(x) = ctx.env.plugins().load_file(ctx.params.s("file")) else { return b };
     let interp = match ctx.params.e("interpolation") {
         0 => 0,
         1 => 1,

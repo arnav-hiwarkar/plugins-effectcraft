@@ -235,7 +235,7 @@ fn layer_inputs() {
 #[test]
 fn arithmetic_preserves_positive_subepsilon_alpha() {
     let Some(g) = crate::tests::gpu() else { return };
-    let spec = effectcraft_effects::find("ec.channel.arithmetic").unwrap();
+    let spec = effectcraft_effects::builtin("ec.channel.arithmetic").unwrap();
     let size = [1.0, 1.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|p| (p.id.to_string(), effectcraft_effects::default_value(p, size))).collect() };

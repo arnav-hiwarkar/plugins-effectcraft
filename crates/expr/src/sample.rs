@@ -26,7 +26,7 @@ struct Sampled {
     scale: f64,
 }
 
-type Key = (usize, u64, u64, u64, bool, u64);
+type Key = (usize, u64, u64, u64, bool, u64, Option<(u64, u64)>);
 
 thread_local! {
     /// The sampled buffers and the source files each was made of.
@@ -53,7 +53,8 @@ fn render(ctx: EvalCtx, comp: ItemId, layer: &Layer, post: bool, t: f64) -> Opti
     if depth >= MAX_DEPTH {
         return None;
     }
-    let key: Key = (ctx.project as *const _ as usize, comp.0, layer.id.0, t.to_bits(), post, fingerprint(layer));
+    let registry = ctx.effects.map(|effects| (effects.id(), effects.generation()));
+    let key: Key = (ctx.project as *const _ as usize, comp.0, layer.id.0, t.to_bits(), post, fingerprint(layer), registry);
     let note = |files: &ReadFiles| {
         if let Some(log) = ctx.reads {
             log.note_all(files);
@@ -75,6 +76,9 @@ fn render(ctx: EvalCtx, comp: ItemId, layer: &Layer, post: bool, t: f64) -> Opti
     let log = ReadLog::new();
     let mut r = Renderer::new(ctx.project, footage, RenderOpts { motion_blur: false, ..Default::default() });
     r.expr = ctx.expr;
+    if let Some(effects) = ctx.effects {
+        r.effects = effects;
+    }
     r.reads = Some(&log);
     let ectx = r.eval_ctx(comp, Tick::from_seconds_f64(t))?;
     let out = if post {

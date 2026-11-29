@@ -56,9 +56,9 @@ fn scene(detail: Option<f64>) -> (Project, ItemId) {
     layer.switches.frame_blend = FrameBlend::Off;
     layer.switches.motion_blur = false;
     if let Some(detail) = detail {
-        let spec = effectcraft_effects::find("ec.time.pixelmotionblur").unwrap();
+        let spec = effectcraft_effects::builtin("ec.time.pixelmotionblur").unwrap();
         let mut next = p.next_id;
-        let mut effect = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [64.0, 48.0]);
+        let mut effect = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [64.0, 48.0]);
         for (name, value) in [
             ("shutterControl", Value::Enum(1)),
             ("shutterAngle", Value::Scalar(180.0)),

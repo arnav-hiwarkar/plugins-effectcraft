@@ -116,7 +116,7 @@ fn bubbles_near_edges_show_the_layer() {
 /// (a half-resolution preview's layout).
 fn padded_bubbles(img: Image, scale: f64, reflection: u32) -> Image {
     let size = 40.0;
-    let s = crate::find("ec.sim.ccbubbles").unwrap();
+    let s = crate::builtin("ec.sim.ccbubbles").unwrap();
     let mut params = crate::Params { values: s.params.iter().map(|p| (p.id.to_string(), crate::default_value(p, [size; 2]))).collect() };
     for (k, v) in [("bubbleAmount", num(200.0)), ("bubbleSize", num(3.0)), ("reflectionType", Value::Enum(reflection))] {
         params.values.insert(k.into(), v);
@@ -346,7 +346,7 @@ fn particle_world_effect_camera() {
         run("ec.sim.ccparticleworld", &w, Image::new(48, 48), 1.0)
     };
     // Missing parameters (projects saved before) read as the defaults.
-    let spec = crate::find("ec.sim.ccparticleworld").unwrap();
+    let spec = crate::builtin("ec.sim.ccparticleworld").unwrap();
     let mut params = crate::Params { values: spec.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
     params.values.retain(|k, _| !k.starts_with(PW_EFFECT_CAMERA));
     for (k, val) in &v {
@@ -552,7 +552,7 @@ fn mercury_blobs_and_seek() {
 #[test]
 fn half_resolution_scales_sprites() {
     // Downsampled buffers render the same layout at half size.
-    let s = crate::find("ec.sim.ccsnowfall").unwrap();
+    let s = crate::builtin("ec.sim.ccsnowfall").unwrap();
     let mut params = crate::Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
     params.values.insert("flakes".into(), num(50.0));
     params.values.insert("offset".into(), pt(20.0, 20.0));
@@ -628,7 +628,7 @@ fn falling(t: f64) -> f64 {
 /// CC Particle World's parameters: random seed `seed`, Birth Rate `now` (its value at the
 /// rendered time), Longevity 1 s.
 fn pw_params(seed: f64, now: f64) -> crate::Params {
-    let spec = crate::find("ec.sim.ccparticleworld").unwrap();
+    let spec = crate::builtin("ec.sim.ccparticleworld").unwrap();
     let mut p = crate::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), crate::default_value(ps, [100.0, 100.0]))).collect() };
     for (k, v) in [("birthRate", num(now)), ("extras/randomSeed", num(seed)), ("longevity", num(1.0))] {
         p.values.insert(k.to_string(), v);
@@ -767,7 +767,7 @@ const SYSTEMS: [System; 2] =
 
 /// `id`'s parameters with Birth Rate `now` and Longevity 1 s.
 fn sys_params(id: &str, now: f64) -> crate::Params {
-    let spec = crate::find(id).unwrap();
+    let spec = crate::builtin(id).unwrap();
     let mut p = crate::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), crate::default_value(ps, [100.0, 100.0]))).collect() };
     for (k, v) in [("birthRate", num(now)), ("longevity", num(1.0))] {
         assert!(p.values.contains_key(k), "{id}: no {k}");
@@ -941,9 +941,9 @@ fn current_producer_positions_do_not_change_stepped_simulation_keys() {
         ("ec.sim.ccmrmercury", &MERCURY, &[("producer", "producer", pt(80.0, 50.0))], ("radiusX", num(2.0))),
     ];
     for (id, stepped, producers, (other, other_value)) in cases {
-        let spec = crate::find(id).unwrap();
+        let spec = crate::builtin(id).unwrap();
         let mut next = 1;
-        let group = crate::instantiate(spec, &mut Ids(&mut next), spec.name, [100.0, 100.0]);
+        let group = crate::builtin_instance(spec, &mut Ids(&mut next), spec.name, [100.0, 100.0]);
         let mut p = crate::flatten_params(&group, &mut |pr| pr.value.clone());
         let key = |p: &crate::Params| {
             let ctx = EffectCtx { params: p, time: 1.0, layer_size: [100.0, 100.0], seed: 303, adjustment: false, env: EffectEnv::default() };

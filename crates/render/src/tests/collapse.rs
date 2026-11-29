@@ -102,9 +102,9 @@ fn a_collapsed_particle_producer_follows_the_instance_override_history() {
         let mut outer = Comp::new(200, 100, FrameRate::FPS_30, Tick::from_seconds_f64(2.0));
         let mut inner = Comp::new(200, 100, FrameRate::FPS_30, Tick::from_seconds_f64(2.0));
         let mut layer = solid(&mut p, &inner, [0.0, 0.0, 0.0], (200, 100), [100.0, 50.0, 0.0]);
-        let spec = effectcraft_effects::find("ec.sim.ccparticlesystems2").unwrap();
+        let spec = effectcraft_effects::builtin("ec.sim.ccparticlesystems2").unwrap();
         let mut next = p.next_id;
-        let mut effect = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [200.0, 100.0]);
+        let mut effect = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [200.0, 100.0]);
         p.next_id = next;
         effect.prop_mut("birthRate").unwrap().value = Value::Scalar(60.0);
         effect.prop_mut("longevity").unwrap().value = Value::Scalar(5.0);
@@ -224,8 +224,8 @@ fn an_animated_collapsed_text_override_changes_the_nested_layer_cache_key() {
     let (_, nested) = renderer.collapse_into(&ctx, pre, &collapsed, 1.0).unwrap();
     let layer = &nested.comp.layers[0];
     let before = nested.time - nested.comp.frame_rate.frame_duration();
-    let now_key = crate::cache::layer_key(&nested, layer, 1.0, false, false).unwrap();
-    let before_key = crate::cache::layer_key(&nested.at(before), layer, 1.0, false, false).unwrap();
+    let now_key = crate::cache::layer_key(&Default::default(), &nested, layer, 1.0, false, false).unwrap();
+    let before_key = crate::cache::layer_key(&Default::default(), &nested.at(before), layer, 1.0, false, false).unwrap();
     assert_ne!(now_key, before_key, "the animated Source Text override changes the nested layer's pixels");
 }
 
@@ -287,8 +287,8 @@ fn referenced_layer_overrides_change_the_owner_cache_key() {
     let bid = b.id;
     let mut next = p.next_id;
     let mut ids = Ids(&mut next);
-    let spec = effectcraft_effects::find("ec.channel.setmatte").unwrap();
-    let mut fx = effectcraft_effects::instantiate(spec, &mut ids, spec.name, [100.0, 100.0]);
+    let spec = effectcraft_effects::builtin("ec.channel.setmatte").unwrap();
+    let mut fx = effectcraft_effects::builtin_instance(spec, &mut ids, spec.name, [100.0, 100.0]);
     fx.prop_mut("takeMatteFromLayer").unwrap().value = Value::Layer(Some(a.id.0));
     p.next_id = next;
     b.props.sub_mut("effects").unwrap().children.push(fx.into());
@@ -305,12 +305,13 @@ fn referenced_layer_overrides_change_the_owner_cache_key() {
             comp,
             time: Tick::ZERO,
             expr: None,
+            effects: None,
             footage: None,
             property_overrides: overrides,
             media_overrides: &[],
             reads: None,
         };
-        crate::cache::layer_key(&ctx, b, 1.0, false, false)
+        crate::cache::layer_key(&Default::default(), &ctx, b, 1.0, false, false)
     };
     let override_at = |value: f64, keys: Vec<Keyframe>| [crate::PropertyOverride { layer: aid, prop: opacity, value: Value::Scalar(value), keys, font: false }];
     let (opaque, half) = (key(&override_at(100.0, vec![])), key(&override_at(50.0, vec![])));
@@ -528,8 +529,8 @@ fn effects_on_a_scaled_shape_follow_its_scale() {
         let rect = build::shape_rect(&mut ids, [size, size], [0.0, 0.0], 0.0);
         let fill = build::shape_fill(&mut ids, [1.0, 1.0, 1.0, 1.0]);
         let g = build::shape_group(&mut ids, "Rectangle 1", vec![rect, fill]);
-        let spec = effectcraft_effects::find("ec.blur.gaussian").unwrap();
-        let mut fx = effectcraft_effects::instantiate(spec, &mut ids, spec.name, [200.0, 200.0]);
+        let spec = effectcraft_effects::builtin("ec.blur.gaussian").unwrap();
+        let mut fx = effectcraft_effects::builtin_instance(spec, &mut ids, spec.name, [200.0, 200.0]);
         p.next_id = next;
         fx.prop_mut("blurriness").unwrap().value = Value::Scalar(blur);
         l.props.sub_mut("contents").unwrap().children.push(g.into());

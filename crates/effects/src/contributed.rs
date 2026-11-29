@@ -1,6 +1,8 @@
-use std::{borrow::Cow, path::Path, sync::RwLock};
+use std::{borrow::Cow, path::Path};
 
 use effectcraft_keyframe::Value;
+
+use crate::dynamic::Effects;
 
 pub type PresetValues = Vec<(String, Value)>;
 
@@ -25,36 +27,64 @@ pub fn lut_reference(owner: &str, file: &str) -> String {
 }
 
 #[derive(Default)]
-struct Store {
+pub(crate) struct Store {
     presets: Vec<(String, String, String, PresetValues)>,
     luts: Vec<Lut>,
 }
 
-static STORE: RwLock<Store> = RwLock::new(Store { presets: Vec::new(), luts: Vec::new() });
-
-pub fn replace(owner: &str, presets: Vec<(String, String, PresetValues)>, luts: Vec<(String, String, String)>) {
-    let mut store = STORE.write().unwrap_or_else(|poisoned| poisoned.into_inner());
-    store.presets.retain(|(known, ..)| known != owner);
-    store.presets.extend(presets.into_iter().map(|(effect, name, values)| (owner.to_string(), effect, name, values)));
-    let luts: Vec<_> = luts.into_iter().map(|(name, file, path)| Lut { owner: owner.to_string(), name, path, file }).collect();
-    if store.luts.iter().filter(|lut| lut.owner == owner).ne(luts.iter()) {
-        store.luts.retain(|lut| lut.owner != owner);
-        store.luts.extend(luts);
-        crate::file_cache::invalidate_lut_frames();
+impl Effects {
+    /// Sets the presets and LUTs `owner` contributes. [`Effects::none`] ignores them.
+    pub fn replace(&self, owner: &str, presets: Vec<(String, String, PresetValues)>, luts: Vec<(String, String, String)>) {
+        if self.sealed() {
+            return;
+        }
+        let mut store = self.contributed.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        store.presets.retain(|(known, ..)| known != owner);
+        store.presets.extend(presets.into_iter().map(|(effect, name, values)| (owner.to_string(), effect, name, values)));
+        let luts: Vec<_> = luts.into_iter().map(|(name, file, path)| Lut { owner: owner.to_string(), name, path, file }).collect();
+        if store.luts.iter().filter(|lut| lut.owner == owner).ne(luts.iter()) {
+            store.luts.retain(|lut| lut.owner != owner);
+            store.luts.extend(luts);
+            crate::file_cache::invalidate_lut_frames();
+        }
     }
-}
 
-pub fn remove(owner: &str) {
-    replace(owner, Vec::new(), Vec::new());
-}
+    pub fn remove(&self, owner: &str) {
+        self.replace(owner, Vec::new(), Vec::new());
+    }
 
-pub fn presets(effect: &str) -> Vec<(String, PresetValues)> {
-    let store = STORE.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    store.presets.iter().filter(|(_, known, ..)| known == effect).map(|(_, _, name, values)| (name.clone(), values.clone())).collect()
-}
+    pub fn presets(&self, effect: &str) -> Vec<(String, PresetValues)> {
+        let store = self.contributed.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        store.presets.iter().filter(|(_, known, ..)| known == effect).map(|(_, _, name, values)| (name.clone(), values.clone())).collect()
+    }
 
-pub fn luts() -> Vec<Lut> {
-    STORE.read().unwrap_or_else(|poisoned| poisoned.into_inner()).luts.clone()
+    pub fn luts(&self) -> Vec<Lut> {
+        self.contributed.read().unwrap_or_else(|poisoned| poisoned.into_inner()).luts.clone()
+    }
+
+    pub fn resolve_lut<'a>(&self, src: &'a str) -> Option<Cow<'a, str>> {
+        let explicit = src.trim().strip_prefix(LUT_REFERENCE_PREFIX);
+        let (owner, file) = if let Some(reference) = explicit {
+            let (owner, file) = reference.split_once('/')?;
+            (owner, Path::new(file))
+        } else if let Some(legacy) = legacy_reference(Path::new(src.trim())) {
+            legacy
+        } else {
+            return Some(Cow::Borrowed(src));
+        };
+        let store = self.contributed.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entries = store.luts.iter().filter(|lut| lut.owner == owner);
+        let matching = entries.clone().find(|lut| Path::new(&lut.file) == file).or_else(|| {
+            if explicit.is_some() {
+                return None;
+            }
+            let name = file.file_name()?;
+            let mut by_name = entries.filter(|lut| Path::new(&lut.file).file_name() == Some(name));
+            let first = by_name.next()?;
+            by_name.next().is_none().then_some(first)
+        });
+        matching.map(|lut| Cow::Owned(lut.path.clone()))
+    }
 }
 
 fn legacy_reference(path: &Path) -> Option<(&str, &Path)> {
@@ -77,28 +107,4 @@ fn legacy_reference(path: &Path) -> Option<(&str, &Path)> {
 
 pub fn is_lut_reference(src: &str) -> bool {
     src.starts_with(LUT_REFERENCE_PREFIX) || legacy_reference(Path::new(src.trim())).is_some()
-}
-
-pub fn resolve_lut(src: &str) -> Option<Cow<'_, str>> {
-    let explicit = src.trim().strip_prefix(LUT_REFERENCE_PREFIX);
-    let (owner, file) = if let Some(reference) = explicit {
-        let (owner, file) = reference.split_once('/')?;
-        (owner, Path::new(file))
-    } else if let Some(legacy) = legacy_reference(Path::new(src.trim())) {
-        legacy
-    } else {
-        return Some(Cow::Borrowed(src));
-    };
-    let store = STORE.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let entries = store.luts.iter().filter(|lut| lut.owner == owner);
-    let matching = entries.clone().find(|lut| Path::new(&lut.file) == file).or_else(|| {
-        if explicit.is_some() {
-            return None;
-        }
-        let name = file.file_name()?;
-        let mut by_name = entries.filter(|lut| Path::new(&lut.file).file_name() == Some(name));
-        let first = by_name.next()?;
-        by_name.next().is_none().then_some(first)
-    });
-    matching.map(|lut| Cow::Owned(lut.path.clone()))
 }

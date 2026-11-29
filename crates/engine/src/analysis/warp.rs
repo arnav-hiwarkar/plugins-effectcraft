@@ -87,6 +87,7 @@ impl WarpJob {
 /// What the worker needs, detached from the session.
 pub(crate) struct WarpWork {
     pub project: Arc<Project>,
+    pub effects: Arc<effectcraft_effects::Effects>,
     pub footage: Arc<dyn FootageSource>,
     pub expr: Option<Arc<dyn ExprHost>>,
     pub cache: Arc<LayerCache>,
@@ -173,11 +174,12 @@ async fn run_work(w: WarpWork, shared: &WarpShared) {
     let Some(comp) = w.project.comp(w.comp) else { return fail("composition missing") };
     let Some(layer) = comp.layer(w.layer) else { return fail("layer missing") };
     let mut r = Renderer::new(&w.project, w.footage.as_ref(), crate::offload::analysis_opts(accel));
+    r.effects = &w.effects;
     r.expr = w.expr.as_deref();
     r.cache = Some(&w.cache);
     let r = &r;
     let ctx0 = EvalCtx::new(&w.project, w.comp, comp, Tick::ZERO);
-    let ctx0 = EvalCtx { expr: w.expr.as_deref(), ..ctx0 };
+    let ctx0 = EvalCtx { expr: w.expr.as_deref(), effects: Some(&w.effects), ..ctx0 };
     let ctx0 = &ctx0;
     let frame_at = |t: Tick| crate::offload::in_passes(accel, move |a| input_frame(&r.with_accel(a), &ctx0.at(t), layer, w.effect_index));
     {
@@ -295,6 +297,7 @@ impl Session {
         let n = times.len();
         let work = WarpWork {
             project: self.project.clone(),
+            effects: self.effects.clone(),
             footage: self.footage.clone(),
             expr: self.expr.clone(),
             cache: self.layer_cache.clone(),

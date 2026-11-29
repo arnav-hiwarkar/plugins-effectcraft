@@ -257,8 +257,14 @@ fn add_effect(b: &mut Backend, a: &Value) -> Result<Reply> {
         }
     }
     // The undo step is named like effect.apply's own ("Apply Gaussian Blur").
-    let name = effect.as_str().map(|e| effectcraft_engine::effects::lookup(e).map_or(e, |s| s.name));
-    let label = name.map(|n| json!(format!("Apply {n}")));
+    let label = match effect.as_str() {
+        Some(id) => {
+            let listed = b.exec("effect.list", json!({"filter": id}))?;
+            let known = listed.as_array().into_iter().flatten().find(|e| e["id"] == id);
+            Some(json!(format!("Apply {}", known.and_then(|e| e["name"].as_str()).unwrap_or(id))))
+        }
+        None => None,
+    };
     b.exec("engine.batch", obj(&[("steps", Some(&json!(steps))), ("label", label.as_ref())]))?;
     let tree = b.exec("layer.tree", obj(&[("layer", Some(layer)), ("comp", comp)]))?;
     let inst = effects_group(&tree).and_then(|g| g.get("children")).and_then(Value::as_array).and_then(|c| c.get(index - 1)).cloned();

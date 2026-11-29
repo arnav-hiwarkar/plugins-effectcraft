@@ -379,10 +379,11 @@ impl Scene {
     }
 
     pub(crate) fn effect(&mut self, l: &mut Layer, id: &str, vals: &[(&str, Value)]) {
-        let spec = effectcraft_effects::find(id).unwrap();
+        let registry = plugin::registry();
+        let spec = registry.find(id).unwrap();
         let mut next = self.p.next_id;
         let size = effectcraft_render::effect_bounds(&self.p, &self.comp, l).0;
-        let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, size);
+        let mut g = registry.instantiate(spec, &mut Ids(&mut next), spec.name, size);
         self.p.next_id = next;
         for (k, v) in vals {
             g.prop_mut(k).unwrap_or_else(|| panic!("{id}: no {k}")).value = v.clone();
@@ -655,7 +656,7 @@ fn layer_styles_collapsed_precomps_and_cpu_fallbacks() {
 /// buffer geometry (padding, offset).
 pub(crate) fn effect_direct(id: &str, vals: &[(&str, Value)], adjustment: bool) {
     let Some(g) = gpu() else { return };
-    let spec = effectcraft_effects::find(id).unwrap();
+    let spec = effectcraft_effects::builtin(id).unwrap();
     let size = [70.0, 44.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, size))).collect() };
@@ -773,7 +774,7 @@ fn drop_shadow_large_softness_matches_cpu() {
     let Some(g) = gpu() else { return };
     for only in [false, true] {
         let vals = [("distance", n(6.0)), ("softness", n(30000.0)), ("opacity", n(100.0)), ("shadowOnly", Value::Bool(only))];
-        let spec = effectcraft_effects::find("ec.perspective.dropshadow").unwrap();
+        let spec = effectcraft_effects::builtin("ec.perspective.dropshadow").unwrap();
         let mut params = effectcraft_effects::Params {
             values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, [70.0, 44.0]))).collect(),
         };
@@ -923,7 +924,7 @@ fn effect_chains_and_mixed_stacks() {
 #[test]
 fn registry_badges_match_the_gpu_implementation() {
     for s in effectcraft_effects::registry() {
-        let implemented = crate::effects::supports(s.id);
+        let implemented = crate::effects::supports(&Default::default(), s.id);
         assert_eq!(s.gpu, implemented, "{}: registry gpu = {}, GPU implementation = {implemented}", s.id, s.gpu);
     }
 }
@@ -1449,7 +1450,14 @@ fn adjustment_footprint_uploads_once_under_time_dependent_effects() {
     let comp = s.p.comp(s.cid).expect("the scene's comp");
     let adj = comp.layers.last().expect("the adjustment layer");
     let key = |k: f64| {
-        effectcraft_render::cache::footprint_key(&effectcraft_render::EvalCtx::new(&s.p, s.cid, comp, Tick::from_seconds_f64(k)), adj, 1.0, false, false)
+        effectcraft_render::cache::footprint_key(
+            &Default::default(),
+            &effectcraft_render::EvalCtx::new(&s.p, s.cid, comp, Tick::from_seconds_f64(k)),
+            adj,
+            1.0,
+            false,
+            false,
+        )
     };
     assert!(key(0.0).is_some());
     assert_eq!(key(0.0), key(0.5), "the footprint key changes with time");
@@ -1993,7 +2001,7 @@ fn effect_calls_on_16_threads_keep_one_pool_budget() {
     let Some(g) = private_gpu(budget) else { return };
     let g = &g;
     let ctx = g.context();
-    let spec = effectcraft_effects::find("ec.blur.gaussian").unwrap();
+    let spec = effectcraft_effects::builtin("ec.blur.gaussian").unwrap();
     let size = [240.0, 240.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, size))).collect() };

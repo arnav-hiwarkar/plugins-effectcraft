@@ -19,7 +19,8 @@
 //!     [--keyint FRAMES] [--webm-codec vp9|av1] [--audio-bitrate KBPS] [--opus-app audio|voice]
 //!     [--exr-compression none|rle|zips|zip|piz|pxr24|b44|b44a|dwaa|dwab] [--exr-depth half|float]
 //!     (a relative --out is relative to the working directory; --queue outputs follow the project's own settings)
-//!     [--progress]  report progress on stderr when it is not a terminal, up to four lines a second:
+//!     [--progress]  report progress on stderr when it is not a terminal, up to four lines a second
+//!     and where the render got to when it ends:
 //!     `progress <frames done> <frames total> <seconds elapsed> <seconds left, or - when unknown>`
 //! effectcraft-cli render --template T.ectemplate [--values V.json] --out FILE
 //! effectcraft-cli render-frame --template T.ectemplate [--values V.json] [--time S] [--out F.png]
@@ -238,6 +239,7 @@ struct Args {
     opts: Vec<(String, Option<String>)>,
     /// `--project F` or a positional `*.ecproj`.
     project: Option<String>,
+    plugin_runs: std::sync::Mutex<Vec<std::sync::Arc<effectcraft_plugin::Plugins>>>,
 }
 
 impl Args {
@@ -270,7 +272,7 @@ impl Args {
             let s = if unknown.len() == 1 { "" } else { "s" };
             return Err(format!("unknown option{s} {}", unknown.join(", ")));
         }
-        let mut a = Args { pos, opts, project: None };
+        let mut a = Args { pos, opts, project: None, plugin_runs: Default::default() };
         a.project = match a.opt("--project") {
             Some(p) => Some(p.to_string()),
             None => a.pos.iter().position(|x| x.ends_with(".ecproj")).map(|i| a.pos.remove(i)),
@@ -348,7 +350,7 @@ fn main() {
     }
     let cmd = args.pos.remove(0);
     let result = run(&cmd, &args, json_out);
-    end_plugin_runs();
+    end_plugin_runs(&args);
     match result {
         Ok(()) if stdout_broken() => std::process::exit(1),
         Ok(()) => {}
@@ -485,11 +487,9 @@ fn backend(args: &Args, default_demo: bool) -> Result<Backend, Failure> {
     Ok(b)
 }
 
-static PLUGIN_RUNS: std::sync::Mutex<Vec<std::sync::Arc<effectcraft_plugin::Plugins>>> = std::sync::Mutex::new(Vec::new());
-
-/// Ends the plug-in run of every session this process opened, so the next launch does not take it for a crash.
-fn end_plugin_runs() {
-    let runs = std::mem::take(&mut *PLUGIN_RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+/// Ends the plug-in run of every session this command opened, so the next launch does not take it for a crash.
+fn end_plugin_runs(args: &Args) {
+    let runs = std::mem::take(&mut *args.plugin_runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
     runs.iter().for_each(|plugins| plugins.end_run());
 }
 
@@ -500,7 +500,7 @@ fn session(args: &Args) -> Result<effectcraft_engine::Session, Failure> {
     let mut s = effectcraft_host::headless_session();
     let plugins =
         effectcraft_plugin::install_shared(&mut s, effectcraft_host::config_dir().as_deref(), effectcraft_host::private_plugin_suite().as_deref(), false);
-    PLUGIN_RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(plugins);
+    args.plugin_runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(plugins);
     if args.flag("--autosave") {
         let dir = effectcraft_host::config_dir().ok_or_else(|| Failure::Error("--autosave: no config directory; set EFFECTCRAFT_CONFIG_DIR".into()))?;
         // Read only auto-save settings. Opting in must not change headless rendering or load
@@ -585,7 +585,7 @@ fn script_cmd(args: &Args, json_out: bool) -> Result<(), Failure> {
         };
         let msg = format!("{}{pos}: {}", e["file"].as_str().unwrap_or(&name), e["message"].as_str().unwrap_or("script error"));
         if json_out {
-            end_plugin_runs();
+            end_plugin_runs(args);
             std::process::exit(1);
         }
         return Err(Failure::Error(msg));
@@ -641,7 +641,7 @@ fn replay_cmd(args: &Args, json_out: bool) -> Result<(), Failure> {
     );
     if json_out {
         note!("effectcraft-cli replay: {msg}");
-        end_plugin_runs();
+        end_plugin_runs(args);
         std::process::exit(1);
     }
     Err(Failure::Error(msg))
@@ -925,6 +925,11 @@ fn from_cwd(path: &str) -> Result<String, Failure> {
     std::path::absolute(path).map(|p| p.to_string_lossy().into_owned()).map_err(|e| Failure::Error(format!("render: cannot resolve --out {path}: {e}")))
 }
 
+fn progress_line(p: &effectcraft_engine::JobState) {
+    let left = p.remaining.map_or_else(|| "-".to_string(), |r| format!("{r:.1}"));
+    note!("progress {} {} {:.1} {left}", p.done, p.total, p.item_elapsed);
+}
+
 /// `render`: queue `--comp` (or the active comp) with the given settings unless `--queue`, then
 /// render the queue with a progress line on stderr. Fails if any item fails.
 fn render(args: &Args, json_out: bool) -> Result<(), Failure> {
@@ -1021,19 +1026,18 @@ fn render(args: &Args, json_out: bool) -> Result<(), Failure> {
     let tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
     // `--progress`: one line per update for a program reading stderr (a terminal gets the live line).
     let lines = args.flag("--progress") && !tty;
-    let (mut last_line, mut last_done) = (std::time::Instant::now(), u64::MAX);
+    let (mut last_line, mut reported) = (std::time::Instant::now(), None);
     while s.is_rendering() {
         std::thread::sleep(std::time::Duration::from_millis(100));
         effectcraft_plugin::pump(&mut s);
         if lines
             && last_line.elapsed() >= std::time::Duration::from_millis(250)
             && let Some(p) = s.render_progress()
-            && p.done != last_done
+            && reported != Some((p.done, p.total))
         {
             last_line = std::time::Instant::now();
-            last_done = p.done;
-            let left = p.remaining.map_or_else(|| "-".to_string(), |r| format!("{r:.1}"));
-            note!("progress {} {} {:.1} {left}", p.done, p.total, p.item_elapsed);
+            reported = Some((p.done, p.total));
+            progress_line(&p);
         }
         if tty && let Some(p) = s.render_progress() {
             let left = p.remaining.map(|r| format!(", ~{r:.1}s left")).unwrap_or_default();
@@ -1051,6 +1055,13 @@ fn render(args: &Args, json_out: bool) -> Result<(), Failure> {
         s.poll_render();
     }
     s.poll_render();
+    if lines
+        && let Some(p) = &s.last_render
+        && p.total > 0
+        && reported != Some((p.done, p.total))
+    {
+        progress_line(p);
+    }
     if tty {
         note!();
     }
@@ -1320,6 +1331,7 @@ fn cpu_ms() -> f64 {
 fn render_timed(s: &Session, cid: ItemId, t: Tick, opts: RenderOpts, cache: Option<&LayerCache>) -> (f64, f64, Vec<LayerTiming>) {
     let prof = std::sync::Mutex::new(Vec::<LayerTiming>::new());
     let mut r = Renderer::new(&s.project, s.footage.as_ref(), opts);
+    r.effects = &s.effects;
     r.expr = s.expr.as_deref();
     r.cache = cache;
     r.profile = Some(&prof);
@@ -1456,9 +1468,9 @@ fn adjustment_bench_comp(p: &mut effectcraft_engine::project::Project) -> Option
         ("ec.color.vibrance", vec![("vibrance", Value::Scalar(40.0))]),
         ("ec.stylize.glow", vec![("threshold", Value::Scalar(55.0))]),
     ] {
-        let spec = effects::find(id)?;
+        let spec = effects::builtin(id)?;
         let mut next = p.next_id;
-        let mut g = effects::instantiate(spec, &mut Ids(&mut next), spec.name, [w as f64, h as f64]);
+        let mut g = effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [w as f64, h as f64]);
         p.next_id = next;
         for (k, v) in vals {
             g.prop_mut(k)?.value = v;
@@ -1620,6 +1632,7 @@ fn bench_gpu(s: &Session, args: &Args) -> Result<(), Failure> {
         for (label, scale) in [("Full", 1.0), ("Half", 0.5)] {
             let mk = |backend: Backend, cache: Option<&LayerCache>| {
                 let mut r = Renderer::new(project, s.footage.as_ref(), RenderOpts { scale, backend, ..Default::default() });
+                r.effects = &s.effects;
                 r.expr = s.expr.as_deref();
                 r.cache = cache;
                 r.accel = Some(&gpu);
@@ -1654,6 +1667,7 @@ fn bench_gpu(s: &Session, args: &Args) -> Result<(), Failure> {
             });
             let view = time_ms(n, || {
                 let mut r = Renderer::new(project, s.footage.as_ref(), RenderOpts { scale, backend: Backend::Gpu, ..Default::default() });
+                r.effects = &s.effects;
                 r.expr = s.expr.as_deref();
                 r.cache = Some(&gcache);
                 r.accel = Some(&gpu);

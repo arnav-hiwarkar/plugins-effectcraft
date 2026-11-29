@@ -75,7 +75,7 @@ fn browse_presets_clears_search_and_scrolls_to_the_visible_presets_list() {
 
     let mut h = harness();
     let ctx = h.ctx.clone();
-    let favorites: Vec<String> = effectcraft_engine::effects::all().iter().map(|effect| effect.id.to_string()).collect();
+    let favorites: Vec<String> = effectcraft_engine::effects::Effects::none().all().iter().map(|effect| effect.id.to_string()).collect();
     assert!(!favorites.is_empty(), "the test needs registered effects");
     let recent: Vec<String> = favorites.iter().take(8).cloned().collect();
 

@@ -257,6 +257,7 @@ pub struct FrameServer {
     pub footage: Arc<dyn FootageSource>,
     pub expr: Option<Arc<dyn ExprHost>>,
     pub cache: Arc<LayerCache>,
+    pub effects: Arc<effectcraft_effects::Effects>,
     /// The worker's own accelerator (a GPU device; see [`FrameServer::set_accel`]).
     accel: Option<Arc<dyn Accelerator>>,
     doc: Value,
@@ -290,11 +291,12 @@ pub const MAX_PASSES: u32 = 24;
 
 impl FrameServer {
     /// A frame server over `footage` and the optional expression host, with an empty layer cache.
-    pub fn new(footage: Arc<dyn FootageSource>, expr: Option<Arc<dyn ExprHost>>) -> FrameServer {
+    pub fn new(footage: Arc<dyn FootageSource>, expr: Option<Arc<dyn ExprHost>>, effects: Arc<effectcraft_effects::Effects>) -> FrameServer {
         FrameServer {
             footage,
             expr,
             cache: Arc::new(LayerCache::default()),
+            effects,
             accel: None,
             doc: Value::Null,
             project: None,
@@ -454,6 +456,7 @@ impl FrameServer {
         // (each pass renders the whole frame: the last one's files are the frame's)
         let reads = ReadLog::new();
         let mut r = Renderer::new(&pr.project, self.footage.as_ref(), pr.opts);
+        r.effects = &self.effects;
         r.expr = self.expr.as_deref();
         r.cache = Some(&self.cache);
         r.reads = Some(&reads);

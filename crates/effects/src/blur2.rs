@@ -793,10 +793,10 @@ pub fn specs() -> Vec<EffectSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Params, find};
+    use crate::{Params, builtin};
 
     fn run(id: &str, img: &Image, over: &[(&str, Value)]) -> Buf {
-        let s = find(id).unwrap();
+        let s = builtin(id).unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         for (k, v) in over {
             params.values.insert(k.to_string(), v.clone());
@@ -957,7 +957,7 @@ mod tests {
         // Its streak samples only the square: still opaque, so the content keeps its place.
         assert!((out.img.get(19 + o, 10 + d)[3] - 1.0).abs() < 1e-5, "{:?}", out.img.get(19 + o, 10 + d));
         // An adjustment layer is comp-sized already; its buffer is not grown.
-        let s = find("ec.blur.ccradialfast").unwrap();
+        let s = builtin("ec.blur.ccradialfast").unwrap();
         let params = Params { values: [("center".into(), Value::Vec2([-20.0, 10.0])), ("amount".into(), num(80.0))].into_iter().collect() };
         let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [20.0, 20.0], seed: 1, adjustment: true, env: Default::default() };
         assert_eq!((s.render)(&ctx, Buf { img, offset: [0.0, 0.0], scale: 1.0 }).img.width, 20);

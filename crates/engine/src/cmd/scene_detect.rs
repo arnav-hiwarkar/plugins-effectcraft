@@ -19,6 +19,7 @@ use crate::{EngineError, Result, Session, cmd};
 #[derive(Clone)]
 pub(crate) struct LayerFrames {
     pub project: Arc<Project>,
+    pub effects: Arc<effectcraft_effects::Effects>,
     pub footage: Arc<dyn FootageSource>,
     pub expr: Option<Arc<dyn ExprHost>>,
     pub cache: Arc<LayerCache>,
@@ -28,13 +29,15 @@ pub(crate) struct LayerFrames {
 
 impl LayerFrames {
     pub fn new(s: &Session, comp: ItemId, layer: LayerId) -> LayerFrames {
-        LayerFrames { project: s.project.clone(), footage: s.footage.clone(), expr: s.expr.clone(), cache: s.layer_cache.clone(), comp, layer }
+        let (project, effects, footage) = (s.project.clone(), s.effects.clone(), s.footage.clone());
+        LayerFrames { project, effects, footage, expr: s.expr.clone(), cache: s.layer_cache.clone(), comp, layer }
     }
     /// Run `f` with a frame getter: comp time → (layer source pixels, offset in layer space).
     pub fn with<R>(&self, f: impl FnOnce(&(dyn Fn(Tick) -> Option<(Arc<effectcraft_raster::Image>, [f64; 2])> + Sync)) -> R) -> Option<R> {
         let comp = self.project.comp(self.comp)?;
         let layer = comp.layer(self.layer)?;
         let mut r = Renderer::new(&self.project, self.footage.as_ref(), RenderOpts::default());
+        r.effects = &self.effects;
         r.expr = self.expr.as_deref();
         r.cache = Some(&self.cache);
         let r = &r;

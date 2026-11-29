@@ -111,12 +111,14 @@ pub fn draw_overlay(
                 comp,
                 time,
                 expr: app.session.expr.as_deref(),
+                effects: Some(&app.session.effects),
                 footage: None,
                 property_overrides: &[],
                 media_overrides: &[],
                 reads: None,
             };
             let mut r = Renderer::new(&app.session.project, &*app.session.footage, RenderOpts { scale, ..Default::default() });
+            r.effects = &app.session.effects;
             r.expr = app.session.expr.as_deref();
             r.cache = Some(&app.session.layer_cache);
             let (Some(inp), Some(out)) = (r.layer_input(&ectx, layer, idx), r.layer_input(&ectx, layer, idx + 1)) else { return };

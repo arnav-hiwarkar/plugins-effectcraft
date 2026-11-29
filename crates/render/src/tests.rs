@@ -293,9 +293,9 @@ fn precomp_and_3d_render() {
 fn effects_run_in_pipeline() {
     let (mut p, cid, comp) = setup();
     let mut l = solid(&mut p, &comp, [1.0, 1.0, 1.0], 50, 50);
-    let spec = effectcraft_effects::find("ec.color.tint").unwrap();
+    let spec = effectcraft_effects::builtin("ec.color.tint").unwrap();
     let mut next = p.next_id;
-    let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), "Tint", [50.0, 50.0]);
+    let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), "Tint", [50.0, 50.0]);
     p.next_id = next;
     if let Some(pr) = g.prop_mut("white") {
         pr.value = Value::Color([0.0, 1.0, 0.0, 1.0]);
@@ -305,6 +305,76 @@ fn effects_run_in_pipeline() {
     let img = render_frame(&p, cid, Tick::ZERO, 1.0);
     let c = img.get(100, 50);
     assert!(c[1] > 0.99 && c[0] < 0.01, "{c:?}");
+}
+
+#[test]
+fn a_plugin_effect_is_seen_only_through_the_frames_registry() {
+    let id = "test.render.own-registry";
+    let (one, other) = (crate::Effects::default(), crate::Effects::default());
+    one.register(painted_green(id));
+    let (mut p, cid, comp) = setup();
+    let mut l = solid(&mut p, &comp, [1.0, 0.0, 0.0], 200, 100);
+    add_plugin_effect(&one, &mut p, &mut l, id);
+    p.comp_mut(cid).unwrap().layers.push(l);
+    let cache = crate::LayerCache::default();
+    let seen = |effects: &crate::Effects| {
+        let new = crate::Renderer::new(&p, &crate::NoFootage, crate::RenderOpts::default());
+        crate::Renderer { effects, cache: Some(&cache), ..new }.comp_frame(cid, Tick::ZERO).get(100, 50)
+    };
+    assert_eq!(seen(&one), [0.0, 1.0, 0.0, 1.0]);
+    assert_eq!(seen(&other), [1.0, 0.0, 0.0, 1.0], "a renderer without the plug-in draws the solid, not the other renderer's cached buffer");
+}
+
+#[test]
+fn a_render_with_no_session_effects_draws_built_ins_and_refuses_a_plugin_effect() {
+    let id = "test.render.no-session";
+    let effects = crate::Effects::default();
+    effects.register(painted_green(id));
+    let (mut p, cid, comp) = setup();
+    let mut l = solid(&mut p, &comp, [1.0, 0.0, 0.0], 200, 100);
+    add_effect_200(&mut p, &mut l, "ec.channel.invert", &[]);
+    add_plugin_effect(&effects, &mut p, &mut l, id);
+    p.comp_mut(cid).unwrap().layers.push(l);
+    assert_eq!(render_frame(&p, cid, Tick::ZERO, 1.0).get(100, 50), [0.0, 1.0, 1.0, 1.0], "the solid inverted, the plug-in effect skipped");
+}
+
+fn painted_green(id: &str) -> effectcraft_effects::dynamic::DynamicEffect {
+    effectcraft_effects::dynamic::DynamicEffect {
+        owner: "test.render".into(),
+        owner_name: "Test Plug-in".into(),
+        version: "1.0.0".into(),
+        id: id.into(),
+        name: id.into(),
+        category: "Test".into(),
+        params: Vec::new(),
+        render: Box::new(|_, mut buf| {
+            buf.img.data.iter_mut().for_each(|px| *px = [0.0, 1.0, 0.0, 1.0]);
+            buf
+        }),
+        shader: None,
+        gpu: None,
+        time_dependent: false,
+        reads_other_frames: false,
+        reads_comp_scene: false,
+        reads_masks: false,
+        reads_param_history: false,
+        presets: Vec::new(),
+        revision: 1,
+        files: None,
+        margin: None,
+        state_version: 0,
+        migrate: None,
+        param_state: None,
+        aux: Vec::new(),
+        identity: None,
+    }
+}
+
+fn add_plugin_effect(effects: &crate::Effects, p: &mut Project, l: &mut effectcraft_project::Layer, id: &str) {
+    let mut next = p.next_id;
+    let effect = effects.instantiate(effects.find(id).unwrap(), &mut Ids(&mut next), id, [200.0, 100.0]);
+    p.next_id = next;
+    l.props.sub_mut("effects").unwrap().children.push(effect.into());
 }
 
 /// After Effects 2026, sRGB working space (not linearised), Tint at its defaults on full-frame
@@ -716,7 +786,8 @@ fn particle_playground_with_a_cannon_position_expression_is_not_layer_cached() {
     );
     p.comp_mut(cid).unwrap().layers.push(l);
     let c = p.comp(cid).unwrap();
-    let key = crate::cache::layer_key(&crate::eval::EvalCtx::new(&p, cid, c, Tick::from_seconds_f64(0.9)), &c.layers[0], 1.0, false, false);
+    let key =
+        crate::cache::layer_key(&Default::default(), &crate::eval::EvalCtx::new(&p, cid, c, Tick::from_seconds_f64(0.9)), &c.layers[0], 1.0, false, false);
     assert!(key.is_some(), "a static cannon position is cacheable");
 
     let fx = p.comp_mut(cid).unwrap().layers[0].props.sub_mut("effects").unwrap().children.iter_mut().find_map(|c| match c {
@@ -725,7 +796,8 @@ fn particle_playground_with_a_cannon_position_expression_is_not_layer_cached() {
     });
     fx.unwrap().prop_mut("cannon/cannonPosition").unwrap().expr = Some(effectcraft_project::Expression { text: "time * 10".into(), enabled: true });
     let c = p.comp(cid).unwrap();
-    let key = crate::cache::layer_key(&crate::eval::EvalCtx::new(&p, cid, c, Tick::from_seconds_f64(0.9)), &c.layers[0], 1.0, false, false);
+    let key =
+        crate::cache::layer_key(&Default::default(), &crate::eval::EvalCtx::new(&p, cid, c, Tick::from_seconds_f64(0.9)), &c.layers[0], 1.0, false, false);
     assert!(key.is_none(), "the cannon's parameter history is not cacheable");
 }
 
@@ -738,7 +810,7 @@ fn stepped_particle_layers_with_a_birth_rate_expression_are_not_layer_cached() {
         let (mut p, cid) = system_scene(id, Some(2.0));
         let key = |p: &Project| {
             let c = p.comp(cid).unwrap();
-            crate::cache::layer_key(&crate::eval::EvalCtx::new(p, cid, c, Tick::from_seconds_f64(0.9)), &c.layers[0], 1.0, false, false)
+            crate::cache::layer_key(&Default::default(), &crate::eval::EvalCtx::new(p, cid, c, Tick::from_seconds_f64(0.9)), &c.layers[0], 1.0, false, false)
         };
         assert!(key(&p).is_some(), "{id}: cached without an expression");
         let fx = p.comp_mut(cid).unwrap().layers[0].props.sub_mut("effects").unwrap().children.iter_mut().find_map(|c| match c {
@@ -781,9 +853,9 @@ fn add_effect_200(p: &mut Project, l: &mut effectcraft_project::Layer, id: &str,
 }
 
 fn add_effect(p: &mut Project, l: &mut effectcraft_project::Layer, id: &str, size: [f64; 2], vals: &[(&str, Value)]) {
-    let spec = effectcraft_effects::find(id).unwrap();
+    let spec = effectcraft_effects::builtin(id).unwrap();
     let mut next = p.next_id;
-    let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, size);
+    let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, size);
     p.next_id = next;
     for (k, v) in vals {
         g.prop_mut(k).unwrap().value = v.clone();
@@ -1064,7 +1136,7 @@ impl crate::Accelerator for ProbeAccel {
         self.0.store(true, std::sync::atomic::Ordering::SeqCst);
         None // fall back to the CPU result
     }
-    fn supports_effect(&self, _id: &str) -> bool {
+    fn supports_effect(&self, _: &crate::Effects, _id: &str) -> bool {
         false
     }
     fn effects(&self, _chain: &[crate::FxStep], _buf: &crate::Buf, _levels: Option<f32>) -> Option<crate::Buf> {
@@ -1087,7 +1159,7 @@ impl crate::Accelerator for EndAccel {
         }
         Some(crate::Image::new(1, 1))
     }
-    fn supports_effect(&self, _id: &str) -> bool {
+    fn supports_effect(&self, _: &crate::Effects, _id: &str) -> bool {
         false
     }
     fn effects(&self, _chain: &[crate::FxStep], _buf: &crate::Buf, _levels: Option<f32>) -> Option<crate::Buf> {
@@ -1240,7 +1312,7 @@ fn adjustment_footprint_key_ignores_the_effect_stack() {
     add_effect_200(&mut p, &mut adj, "ec.noise.noise", &[("amount", Value::Scalar(50.0))]);
     let key = |p: &Project, t: f64| {
         let c = p.comp(cid).unwrap();
-        crate::cache::footprint_key(&crate::EvalCtx::new(p, cid, c, Tick::from_seconds_f64(t)), &c.layers[0], 1.0, false, false).unwrap()
+        crate::cache::footprint_key(&Default::default(), &crate::EvalCtx::new(p, cid, c, Tick::from_seconds_f64(t)), &c.layers[0], 1.0, false, false).unwrap()
     };
     let mut next = p.next_id;
     let mut m = build::mask(&mut Ids(&mut next), "Mask 1", ShapePath::rect([50.0, 50.0], 40.0, 40.0), MaskMode::Add, [255, 255, 0]);
@@ -1440,8 +1512,8 @@ fn self_inputs_share_source_semantics_across_effects_and_times() {
     p.comp_mut(cid).unwrap().layers = vec![l].into();
     let c = p.comp(cid).unwrap();
     let ctx = crate::eval::EvalCtx::new(&p, cid, c, Tick::ZERO);
-    assert!(crate::cache::input_key(&ctx, &c.layers[0], 1.0, false, false, 1).is_some());
-    assert!(crate::cache::input_key(&ctx, &c.layers[0], 1.0, false, false, 2).is_some());
+    assert!(crate::cache::input_key(&Default::default(), &ctx, &c.layers[0], 1.0, false, false, 1).is_some());
+    assert!(crate::cache::input_key(&Default::default(), &ctx, &c.layers[0], 1.0, false, false, 2).is_some());
     assert_eq!(render_frame(&p, cid, Tick::ZERO, 1.0).get(50, 50), [1.0, 0.0, 0.0, 1.0]);
 }
 
@@ -1480,7 +1552,7 @@ fn layer_dependencies_remain_cacheable_and_invalidate_only_related_edits() {
     let key = |p: &Project, time: f64, limit| {
         let comp = p.comp(cid).unwrap();
         let ctx = crate::EvalCtx::new(p, cid, comp, Tick::from_seconds_f64(time));
-        crate::cache::input_key(&ctx, &comp.layers[0], 1.0, false, false, limit).unwrap()
+        crate::cache::input_key(&Default::default(), &ctx, &comp.layers[0], 1.0, false, false, limit).unwrap()
     };
     let initial = key(&p, 0.0, 1);
     let input = key(&p, 0.0, 0);
@@ -1506,7 +1578,7 @@ fn layer_dependencies_remain_cacheable_and_invalidate_only_related_edits() {
     p.comp_mut(cid).unwrap().layers[1].props.prop_mut("effects/#1/blendWithLayer").unwrap().value = Value::Layer(Some(owner_id.0));
     let comp = p.comp(cid).unwrap();
     let ctx = crate::EvalCtx::new(&p, cid, comp, Tick::ZERO);
-    assert!(crate::cache::layer_key(&ctx, &comp.layers[0], 1.0, false, false).is_none(), "cycles decline caching without recursion");
+    assert!(crate::cache::layer_key(&Default::default(), &ctx, &comp.layers[0], 1.0, false, false).is_none(), "cycles decline caching without recursion");
 }
 
 #[test]
@@ -1525,7 +1597,7 @@ fn precomp_dependencies_hash_nested_sources_and_evaluated_animation() {
     p.comp_mut(cid).unwrap().layers = vec![owner, pre].into();
     let key = |p: &Project, time| {
         let c = p.comp(cid).unwrap();
-        crate::cache::layer_key(&crate::EvalCtx::new(p, cid, c, time), &c.layers[0], 1.0, false, false).unwrap()
+        crate::cache::layer_key(&Default::default(), &crate::EvalCtx::new(p, cid, c, time), &c.layers[0], 1.0, false, false).unwrap()
     };
     let cache = crate::LayerCache::default();
     let before = render_cached(&p, cid, Tick::ZERO, Some(&cache));
@@ -1610,7 +1682,7 @@ fn a_selected_layer_reading_the_comp_scene_invalidates_its_owner() {
     let (q, _) = scene_reader_dependency(40.0);
     let key = |p: &Project| {
         let c = p.comp(cid).unwrap();
-        crate::cache::layer_key(&crate::EvalCtx::new(p, cid, c, t), &c.layers[1], 1.0, false, false).unwrap()
+        crate::cache::layer_key(&Default::default(), &crate::EvalCtx::new(p, cid, c, t), &c.layers[1], 1.0, false, false).unwrap()
     };
     assert_ne!(key(&p), key(&q), "moving the camera changes the owner's key");
     let cache = crate::LayerCache::default();
@@ -1742,7 +1814,7 @@ fn an_instance_of_a_model_is_cached_and_follows_the_camera() {
     let (q, _) = instance_scene(40.0);
     let key_at = |p: &Project, t: Tick| {
         let c = p.comp(cid).unwrap();
-        crate::cache::layer_key(&crate::EvalCtx::new(p, cid, c, t), &c.layers[1], 1.0, false, false).unwrap()
+        crate::cache::layer_key(&Default::default(), &crate::EvalCtx::new(p, cid, c, t), &c.layers[1], 1.0, false, false).unwrap()
     };
     assert_ne!(key_at(&p, t), key_at(&q, t), "moving the camera changes the copy's key");
     // The same layer at a later time, outside its in/out range: the read turns transparent.
@@ -1781,7 +1853,7 @@ fn the_copy_key_covers_the_cameras_depth_of_field() {
     };
     let key_at = |p: &Project| {
         let c = p.comp(cid).unwrap();
-        crate::cache::layer_key(&crate::EvalCtx::new(p, cid, c, t), &c.layers[1], 1.0, false, false).unwrap()
+        crate::cache::layer_key(&Default::default(), &crate::EvalCtx::new(p, cid, c, t), &c.layers[1], 1.0, false, false).unwrap()
     };
     let ka = key_at(&set_dof(&p, true, 500.0, 20.0));
     let kb = key_at(&set_dof(&p, true, 500.0, 40.0)); // aperture
@@ -1799,7 +1871,7 @@ fn the_copy_key_covers_an_animated_models_layer_time() {
     let (t0, t1) = (Tick::from_seconds_f64(0.5), Tick::from_seconds_f64(1.0));
     let key_at = |p: &Project, t: Tick| {
         let c = p.comp(cid).unwrap();
-        crate::cache::layer_key(&crate::EvalCtx::new(p, cid, c, t), &c.layers[1], 1.0, false, false).unwrap()
+        crate::cache::layer_key(&Default::default(), &crate::EvalCtx::new(p, cid, c, t), &c.layers[1], 1.0, false, false).unwrap()
     };
     assert_eq!(key_at(&p, t0), key_at(&p, t1), "a model without a clip keeps one key across times");
     let mut q = p.clone();
@@ -1828,7 +1900,7 @@ fn an_environment_light_makes_the_copy_uncached() {
     let t = Tick::from_seconds_f64(1.0);
     let key_at = |p: &Project| {
         let c = p.comp(cid).unwrap();
-        crate::cache::layer_key(&crate::EvalCtx::new(p, cid, c, t), &c.layers[2], 1.0, false, false)
+        crate::cache::layer_key(&Default::default(), &crate::EvalCtx::new(p, cid, c, t), &c.layers[2], 1.0, false, false)
     };
     assert!(key_at(&q).is_none(), "with an Environment light the read is not cached");
     let cache = crate::LayerCache::default();

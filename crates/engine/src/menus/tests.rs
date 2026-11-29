@@ -334,3 +334,122 @@ fn a_plugin_entry_in_a_built_in_menu_follows_a_separator_after_the_last_built_in
     assert_eq!([hover("a"), hover("b")], [Some("From plug-in ONE".to_string()), Some("From plug-in TWO".to_string())]);
     assert_eq!(plugin_hover(&s, &dyn_entry("x".into(), "file.save", serde_json::json!({}))), None);
 }
+
+const PROBE_OWNER: &str = "test.menu";
+const PROBE_EFFECT: &str = "test.menu.probe";
+
+fn probe_effect() -> effectcraft_effects::dynamic::DynamicEffect {
+    effectcraft_effects::dynamic::DynamicEffect {
+        owner: PROBE_OWNER.into(),
+        owner_name: "Menu Kit".into(),
+        version: "1.0.0".into(),
+        id: PROBE_EFFECT.into(),
+        name: "Menu Probe".into(),
+        category: "Test Kit".into(),
+        params: Vec::new(),
+        render: Box::new(|ctx, buf| ctx.unchanged(buf)),
+        shader: None,
+        gpu: None,
+        time_dependent: false,
+        reads_other_frames: false,
+        reads_comp_scene: false,
+        reads_masks: false,
+        reads_param_history: false,
+        presets: Vec::new(),
+        revision: 1,
+        files: None,
+        margin: None,
+        state_version: 0,
+        migrate: None,
+        param_state: None,
+        aux: Vec::new(),
+        identity: None,
+    }
+}
+
+/// A session with an effect registry of its own, as every session has once no registry is shared.
+fn own_effects() -> Session {
+    Session { effects: Arc::new(effectcraft_effects::Effects::default()), ..Default::default() }
+}
+
+fn applies(entry: &MenuEntry, effect: &str) -> bool {
+    entry.command == "effect.apply" && entry.params["effect"] == effect
+}
+
+/// The Effect menu's category of `effect` in `nodes`, when it is listed.
+fn category_of(nodes: &[MenuNode], effect: &str) -> Option<String> {
+    nodes.iter().find_map(|node| match node {
+        MenuNode::Submenu { label, children } => {
+            children.iter().any(|child| matches!(child, MenuNode::Item(entry) if applies(entry, effect))).then(|| label.clone())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn the_effect_menu_lists_a_plugin_effect_registered_on_this_session_only() {
+    let (with, without) = (own_effects(), own_effects());
+    with.effects.register(probe_effect());
+    let cx = DynCtx::default();
+    let menu = |s: &Session| dynamic_nodes(s, "effects", &cx).0;
+    assert_eq!(category_of(&menu(&with), PROBE_EFFECT).as_deref(), Some("Test Kit"));
+    assert_eq!(category_of(&menu(&without), PROBE_EFFECT), None, "another session's plugin effect is not in this one's menu");
+    for s in [&with, &without] {
+        assert!(category_of(&menu(s), "ec.blur.gaussian").is_some(), "the app's own effects are in every session's menu");
+    }
+
+    let effect_menu = menu_bar().iter().find_map(|node| match node {
+        MenuNode::Submenu { label, children } if label == "Effect" => Some(shown(children)),
+        _ => None,
+    });
+    assert!(effect_menu.is_some_and(|shown| shown.contains(&"@effects".to_string())), "the bar holds a place for the effects, not the effects");
+    assert!(!entries().iter().any(|(_, entry)| entry.command == "effect.apply" && !entry.params["effect"].is_null()));
+
+    let placed = |s: &Session| entries_in(s).into_iter().find(|(_, entry)| applies(entry, PROBE_EFFECT)).map(|(path, _)| path);
+    assert_eq!(placed(&with), Some(vec!["Effect".to_string(), "Test Kit".to_string()]));
+    assert_eq!(placed(&without), None);
+    assert!(entries_in(&without).len() > entries().len(), "the session's entries are the bar's and its effects");
+    let bindable = |s: &Session| s.shortcuts().bindables.iter().any(|bound| bound.command == "effect.apply" && bound.params["effect"] == PROBE_EFFECT);
+    assert!(bindable(&with) && !bindable(&without), "a session's own effects can be given a shortcut");
+}
+
+#[test]
+fn the_effect_menu_is_rebuilt_only_when_the_registry_generation_changes() {
+    let s = own_effects();
+    let first = effect_menu(&s);
+    assert!(Arc::ptr_eq(&first, &effect_menu(&s)), "asked again with the same effects, the menu is the one already built");
+    assert_eq!(category_of(&first, PROBE_EFFECT), None);
+
+    s.effects.register(probe_effect());
+    let second = effect_menu(&s);
+    assert!(!Arc::ptr_eq(&first, &second) && category_of(&second, PROBE_EFFECT).is_some(), "a registered effect gives a new menu with it");
+    assert!(Arc::ptr_eq(&second, &effect_menu(&s)));
+
+    s.effects.unregister(PROBE_OWNER);
+    assert_eq!(category_of(&effect_menu(&s), PROBE_EFFECT), None, "and it leaves the menu with its plugin");
+}
+
+#[test]
+fn the_effect_menu_follows_a_swapped_registry_at_the_same_generation() {
+    let mut s = own_effects();
+    s.effects.register(probe_effect());
+    assert_eq!(category_of(&effect_menu(&s), PROBE_EFFECT).as_deref(), Some("Test Kit"));
+
+    let other = Arc::new(effectcraft_effects::Effects::default());
+    other.register(effectcraft_effects::dynamic::DynamicEffect { id: "test.menu.other".into(), ..probe_effect() });
+    assert_eq!(other.generation(), s.effects.generation());
+    s.effects = other;
+    let menu = effect_menu(&s);
+    assert_eq!(category_of(&menu, PROBE_EFFECT), None, "the menu of the registry the session no longer has");
+    assert!(category_of(&menu, "test.menu.other").is_some());
+}
+
+#[test]
+fn a_plugin_that_brings_only_effects_is_bindable_once_the_plugins_are_listed_again() {
+    let mut s = own_effects();
+    let bindable = |s: &Session| s.shortcuts().bindables.iter().any(|bound| bound.command == "effect.apply" && bound.params["effect"] == PROBE_EFFECT);
+    assert!(!bindable(&s));
+    s.effects.register(probe_effect());
+    s.set_plugin_items(Vec::new());
+    assert!(bindable(&s), "the table was built before the effect was registered");
+}

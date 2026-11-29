@@ -1,3 +1,5 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use craft_plugin_wgpu::{EffectKey, Inputs, Ran};
 use effectcraft_effects::EffectCtx;
 use effectcraft_effects::dynamic::{Grid, Planning, Registered};
@@ -12,13 +14,14 @@ pub(crate) fn apply(e: &mut Enc, registered: &Registered, ctx: &EffectCtx, mut b
     }
     let effect = &registered.effect;
     let (Some(wgsl), Some(plan)) = (effect.shader.as_deref(), effect.gpu.as_ref()) else { return None };
-    let key = EffectKey { id: registered.spec.id, revision: effect.revision, wgsl };
+    let effects = ctx.env.plugins();
+    let key = EffectKey { id: registered.spec.id, revision: program_revision(effect.revision, wgsl), wgsl };
     let g = e.g;
     let declined = || {
         registered.decline_gpu(ctx);
         None
     };
-    let Ok(gpu) = g.plugin_gpu() else { return declined() };
+    let Ok(gpu) = g.plugin_gpu_for(effects) else { return declined() };
     let program = plan(ctx, Grid { width: b.img.width, height: b.img.height, offset: b.offset, scale: b.scale }, Planning::Frame)?;
     let builds = gpu.warm(key, &program, &mut |event| g.counters.plugin(event)).is_ok();
     let inputs = if builds {
@@ -50,6 +53,12 @@ pub(crate) fn apply(e: &mut Enc, registered: &Registered, ctx: &EffectCtx, mut b
     }
 }
 
+pub(crate) fn program_revision(revision: u64, wgsl: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (revision, wgsl).hash(&mut hasher);
+    hasher.finish()
+}
+
 pub(crate) fn warm(g: &GpuContext, registered: &Registered) {
     let effect = &registered.effect;
     let (Some(plan), Some(wgsl)) = (effect.gpu.as_ref(), effect.shader.as_deref()) else { return };
@@ -60,7 +69,7 @@ pub(crate) fn warm(g: &GpuContext, registered: &Registered) {
     };
     let ctx = EffectCtx { params: &params, time: 0.0, layer_size, seed: 0, adjustment: false, env: Default::default() };
     let Some(program) = plan(&ctx, Grid { width: size[0], height: size[1], offset: [0.0, 0.0], scale: 1.0 }, Planning::WarmUp) else { return };
-    let key = EffectKey { id: registered.spec.id, revision: effect.revision, wgsl };
+    let key = EffectKey { id: registered.spec.id, revision: program_revision(effect.revision, wgsl), wgsl };
     if g.plugin_gpu().is_ok_and(|gpu| gpu.warm(key, &program, &mut |event| g.counters.plugin(event)).is_ok()) {
         registered.gpu_planned.store(true, std::sync::atomic::Ordering::Relaxed);
     }

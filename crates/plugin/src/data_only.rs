@@ -1,7 +1,7 @@
 use std::path::{Component, Path};
 
 use craft_plugin_host::{Bundle, Value as Wire};
-use effectcraft_engine::effects::{self, contributed};
+use effectcraft_engine::effects::{self, Effects, contributed};
 use effectcraft_engine::keyframe::Value;
 use effectcraft_engine::project::ParamUi;
 
@@ -12,29 +12,30 @@ pub(crate) struct Checked {
     luts: Vec<(String, String, String)>,
 }
 
-pub(crate) fn check(bundle: &Bundle) -> Result<Checked, String> {
+pub(crate) fn check(bundle: &Bundle, effects: &Effects) -> Result<Checked, String> {
     let manifest = &bundle.manifest;
     let presets = manifest
         .contributes
         .presets
         .iter()
-        .map(|preset| Ok((preset.effect.clone(), preset.name.clone(), preset_values(bundle, preset)?)))
+        .map(|preset| Ok((preset.effect.clone(), preset.name.clone(), preset_values(effects, bundle, preset)?)))
         .collect::<Result<_, String>>()?;
     let luts = manifest.contributes.luts.iter().map(|file| lut(bundle, file)).collect::<Result<_, String>>()?;
     Ok(Checked { presets, luts })
 }
 
-pub(crate) fn register(owner: &str, checked: Checked) {
-    contributed::replace(owner, checked.presets, checked.luts);
+pub(crate) fn register(effects: &Effects, owner: &str, checked: Checked) {
+    effects.replace(owner, checked.presets, checked.luts);
 }
 
-pub(crate) fn unregister(owner: &str) {
-    contributed::remove(owner);
+pub(crate) fn unregister(effects: &Effects, owner: &str) {
+    effects.remove(owner);
 }
 
-fn preset_values(bundle: &Bundle, preset: &craft_plugin_host::ContributedPreset) -> Result<contributed::PresetValues, String> {
+fn preset_values(registry: &Effects, bundle: &Bundle, preset: &craft_plugin_host::ContributedPreset) -> Result<contributed::PresetValues, String> {
     let (effect, name) = (&preset.effect, &preset.name);
-    let spec = effects::find(effect)
+    let spec = registry
+        .find(effect)
         .ok_or_else(|| format!("preset `{name}` is for effect `{effect}`, which is not a built-in effect or an installed plugin's effect"))?;
     preset
         .values

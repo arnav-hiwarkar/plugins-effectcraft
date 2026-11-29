@@ -28,8 +28,8 @@ fn scene(fx: Option<(&str, &[(&str, Value)])>) -> (Project, ItemId) {
     }
     l.props.sub_mut("masks").unwrap().children.push(m.into());
     if let Some((id, vals)) = fx {
-        let spec = effectcraft_effects::find(id).unwrap();
-        let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [200.0, 100.0]);
+        let spec = effectcraft_effects::builtin(id).unwrap();
+        let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [200.0, 100.0]);
         for (k, v) in vals {
             g.prop_mut(k).unwrap().value = v.clone();
         }
@@ -70,9 +70,9 @@ fn echo_blends_neighbouring_frames() {
 #[test]
 fn time_effects_see_the_effects_before_them() {
     let (mut p, cid) = scene(Some(("ec.generate.fill", &[])));
-    let spec = effectcraft_effects::find("ec.time.echo").unwrap();
+    let spec = effectcraft_effects::builtin("ec.time.echo").unwrap();
     let mut next = p.next_id;
-    let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [200.0, 100.0]);
+    let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [200.0, 100.0]);
     g.prop_mut("numberOfEchoes").unwrap().value = Value::Scalar(0.0);
     p.next_id = next;
     p.comp_mut(cid).unwrap().layers[0].props.sub_mut("effects").unwrap().children.push(g.into());
@@ -87,9 +87,9 @@ fn time_difference_of_static_layer_is_black() {
     let cid = p.add_item("Comp", Label::Sandstone, None, ItemKind::Comp(comp.clone().into()));
     let sid = p.add_item("Solid", Label::Red, None, ItemKind::Solid(Solid { color: [0.8, 0.4, 0.2], width: 64, height: 32, pixel_aspect: 1.0 }));
     let mut l = build::layer(&mut p, &comp, "Solid", LayerSource::Solid { item: sid }, (64, 32), None);
-    let spec = effectcraft_effects::find("ec.time.timedifference").unwrap();
+    let spec = effectcraft_effects::builtin("ec.time.timedifference").unwrap();
     let mut next = p.next_id;
-    let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [64.0, 32.0]);
+    let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [64.0, 32.0]);
     g.prop_mut("timeOffset").unwrap().value = Value::Scalar(-0.5);
     p.next_id = next;
     l.props.sub_mut("effects").unwrap().children.push(g.into());
@@ -126,9 +126,9 @@ fn cache_correct_while_scrubbing() {
 fn input_keys_ignore_later_effects() {
     let (mut p, cid) = scene(Some(("ec.blur.gaussian", &[("blurriness", Value::Scalar(4.0))])));
     {
-        let spec = effectcraft_effects::find("ec.stylize.mosaic").unwrap();
+        let spec = effectcraft_effects::builtin("ec.stylize.mosaic").unwrap();
         let mut next = p.next_id;
-        let g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [200.0, 100.0]);
+        let g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [200.0, 100.0]);
         p.next_id = next;
         p.comp_mut(cid).unwrap().layers[0].props.sub_mut("effects").unwrap().children.push(g.into());
     }
@@ -140,13 +140,17 @@ fn input_keys_ignore_later_effects() {
             comp,
             time: Tick::from_seconds_f64(0.5),
             expr: None,
+            effects: None,
             footage: None,
             property_overrides: &[],
             media_overrides: &[],
             reads: None,
         };
         let l = &comp.layers[0];
-        (crate::cache::input_key(&ctx, l, 1.0, false, false, 1), crate::cache::input_key(&ctx, l, 1.0, false, false, 2))
+        (
+            crate::cache::input_key(&Default::default(), &ctx, l, 1.0, false, false, 1),
+            crate::cache::input_key(&Default::default(), &ctx, l, 1.0, false, false, 2),
+        )
     };
     let (one, two) = key(&p);
     assert!(one.is_some() && one != two);
@@ -167,7 +171,7 @@ fn a_static_input_under_an_animated_effect_is_built_once() {
     let input_key = |p: &Project, t: f64, effects| {
         let comp = p.comp(cid).unwrap();
         let ctx = crate::EvalCtx::new(p, cid, comp, Tick::from_seconds_f64(t));
-        crate::cache::input_key(&ctx, &comp.layers[0], 1.0, false, false, effects).unwrap()
+        crate::cache::input_key(&Default::default(), &ctx, &comp.layers[0], 1.0, false, false, effects).unwrap()
     };
     assert_ne!(input_key(&p, 0.2, 0), input_key(&p, 0.3, 0), "an animated mask keys the input per frame");
     assert_ne!(input_key(&p, 1.2, 1), input_key(&p, 1.3, 1), "a time-dependent effect in the prefix keys it per frame");

@@ -446,6 +446,7 @@ fn analyze(s: &mut Session, p: &V) -> Result<V> {
     }
     let work = Work {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: s.footage.clone(),
         expr: s.expr.clone(),
         cache: s.layer_cache.clone(),

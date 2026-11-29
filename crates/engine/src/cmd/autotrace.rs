@@ -108,6 +108,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     // Trace every frame (in parallel).
     let frames: Vec<Vec<Traced>> = {
         let mut r = Renderer::new(&s.project, s.footage.as_ref(), RenderOpts::default());
+        r.effects = &s.effects;
         r.expr = s.expr.as_deref();
         let r = &r;
         let (project, expr) = (&s.project, s.expr.as_deref());

@@ -23,14 +23,12 @@ runs:
   using: composite
   steps:
     - name: Install system packages
-      uses: awalsh128/cache-apt-pkgs-action@v1.6.3
-      with:
-        packages: >-
-          pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev
-          libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers
-          libgl1-mesa-dev libasound2-dev fonts-noto-cjk
-        version: "1"
-        execute_install_scripts: true
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
+          libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev \
+          mesa-vulkan-drivers libgl1-mesa-dev libasound2-dev fonts-noto-cjk
     - name: Install Rust targets and components
       shell: bash
       env:

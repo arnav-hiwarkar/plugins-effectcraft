@@ -111,26 +111,26 @@ fn comp_content_keys_come_from_memory() {
     })
     .unwrap();
     let cid = project(&mut s);
-    let k1 = effectcraft_render::disk_cache::comp_content_key(&s.project, cid);
+    let k1 = effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, cid);
     std::fs::write(&foot, b"two, longer").unwrap();
-    assert_eq!(effectcraft_render::disk_cache::comp_content_key(&s.project, cid), k1, "no file is looked at");
+    assert_eq!(effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, cid), k1, "no file is looked at");
     s.execute("prop.set", json!({"layer": "#1", "path": "transform/opacity", "value": 50})).unwrap();
-    let k2 = effectcraft_render::disk_cache::comp_content_key(&s.project, cid);
+    let k2 = effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, cid);
     assert_ne!(k1, k2);
     // Switches that don't change pixels (Audio, Lock, Shy, Hide Shy Layers) don't change it (#103).
     for sw in ["audio", "lock", "shy"] {
         s.execute("layer.setSwitch", json!({"layers": ["#1"], "switch": sw, "value": sw != "audio"})).unwrap();
     }
     s.execute("comp.setSwitch", json!({"switch": "hideShy", "value": true})).unwrap();
-    assert_eq!(effectcraft_render::disk_cache::comp_content_key(&s.project, cid), k2);
+    assert_eq!(effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, cid), k2);
     // Unrelated comps do not change it.
     s.execute("comp.new", json!({"name": "Other", "width": 10, "height": 10, "frameRate": 30, "duration": 1})).unwrap();
-    assert_eq!(effectcraft_render::disk_cache::comp_content_key(&s.project, cid), k2);
+    assert_eq!(effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, cid), k2);
     // A proxy, and its Use Proxy switch, change the pixels.
     let set_proxy = |s: &mut Session, enabled: bool| {
         let it = std::sync::Arc::make_mut(&mut s.project).items.get_mut(&cid).unwrap();
         it.proxy = Some(Box::new(effectcraft_project::Proxy { footage: effectcraft_project::Footage::default(), enabled }));
-        effectcraft_render::disk_cache::comp_content_key(&s.project, cid)
+        effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, cid)
     };
     let k3 = set_proxy(&mut s, true);
     assert_ne!(k3, k2);
@@ -192,7 +192,7 @@ fn markers_keep_the_content_key_unless_an_expression_reads_them() {
     s.execute("comp.new", json!({"name": "M", "width": 8, "height": 8, "frameRate": 30, "duration": 2})).unwrap();
     let cid = s.active_comp_id().unwrap();
     let l = s.execute("layer.newSolid", json!({"color": "#ff0000"})).unwrap()["layer"].as_u64().unwrap();
-    let key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.project, cid);
+    let key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, cid);
     let k0 = key(&s);
     s.execute("comp.addMarker", json!({"time": 0.5, "comment": "beat"})).unwrap();
     s.execute("markers.set", json!({"layer": l, "new": true, "time": 0.25})).unwrap();
@@ -211,7 +211,7 @@ fn a_lone_comp_marker_keeps_the_content_key() {
     s.execute("comp.new", json!({"name": "M", "width": 8, "height": 8, "frameRate": 30, "duration": 2})).unwrap();
     let cid = s.active_comp_id().unwrap();
     s.execute("layer.newSolid", json!({"color": "#ff0000"})).unwrap();
-    let key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.project, cid);
+    let key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, cid);
     let k0 = key(&s);
     s.execute("comp.addMarker", json!({"time": 0.5, "comment": "beat"})).unwrap();
     assert_eq!(key(&s), k0);
@@ -230,7 +230,7 @@ fn protected_markers_with_a_duration_change_the_content_key() {
     let l = s.execute("layer.addItem", json!({"item": inner.0})).unwrap()["layer"].as_u64().unwrap();
     s.execute("layer.select", json!({"layers": [l]})).unwrap();
     s.execute("layer.timeStretch", json!({"percent": 200})).unwrap();
-    let key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.project, outer);
+    let key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, outer);
     let k0 = key(&s);
     s.execute("comp.addMarker", json!({"comp": inner.0, "time": 2.0, "comment": "beat"})).unwrap();
     assert_eq!(key(&s), k0, "a plain marker");
@@ -263,7 +263,7 @@ fn expressions_reach_only_what_they_name() {
         Ok(p.add_item("a.png", effectcraft_color::Label::None, None, effectcraft_project::ItemKind::Footage(f)))
     });
     let unused = unused.unwrap();
-    let key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.project, main);
+    let key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, main);
     let expr = |s: &mut Session, (comp, layer): (u64, u64), text: &str| {
         s.execute("prop.setExpression", json!({"comp": comp, "layer": layer, "path": "transform/opacity", "expression": text})).unwrap();
     };
@@ -327,12 +327,12 @@ fn markers_count_only_where_an_expression_can_read_them() {
     let other = s.execute("comp.new", json!({"name": "N", "width": 8, "height": 8, "frameRate": 30, "duration": 2})).unwrap()["comp"].as_u64().unwrap();
     let ol = s.execute("layer.newSolid", json!({"comp": other, "color": "#ff0000"})).unwrap()["layer"].as_u64().unwrap();
     s.execute("prop.setExpression", json!({"comp": other, "layer": ol, "path": "transform/opacity", "expression": "thisComp.marker.numKeys"})).unwrap();
-    let key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.project, cid);
+    let key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, cid);
     let k0 = key(&s);
     s.execute("comp.addMarker", json!({"comp": cid.0, "time": 0.5, "comment": "beat"})).unwrap();
     assert_eq!(key(&s), k0, "no expression of M reads its markers");
     s.execute("prop.setExpression", json!({"comp": other, "layer": ol, "path": "transform/opacity", "expression": "comp(\"M\").marker.numKeys"})).unwrap();
-    let other_key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.project, effectcraft_project::ItemId(other));
+    let other_key = |s: &Session| effectcraft_render::disk_cache::comp_content_key(&s.effects, &s.project, effectcraft_project::ItemId(other));
     let n0 = other_key(&s);
     s.execute("comp.addMarker", json!({"comp": cid.0, "time": 1.0})).unwrap();
     assert_ne!(other_key(&s), n0, "N reads M's markers");

@@ -276,7 +276,7 @@ fn a_frame_blended_dependency_keys_how_far_its_source_runs() {
     p.comp_mut(cid).unwrap().layers.push(owner);
     let key = |k: i64| {
         let c = p.comp(cid).unwrap();
-        crate::cache::layer_key(&crate::EvalCtx::new(&p, cid, c, at(k)), &c.layers[1], 1.0, false, false).unwrap()
+        crate::cache::layer_key(&Default::default(), &crate::EvalCtx::new(&p, cid, c, at(k)), &c.layers[1], 1.0, false, false).unwrap()
     };
     assert_ne!(key(0), key(1));
 }

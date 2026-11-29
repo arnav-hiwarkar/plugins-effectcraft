@@ -527,7 +527,7 @@ fn an_ocio_transform_file_is_read_again_once_it_changes() {
     let dir = std::env::temp_dir().join(format!("ec-fx-3538-file-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let at = |src: &str| load_file(src).map(|x| x.apply([0.5; 3], 1, false, ""));
+    let at = |src: &str| crate::Effects::none().load_file(src).map(|x| x.apply([0.5; 3], 1, false, ""));
     let edited = write_dated(dir.as_path(), "edited.cube", BLACK, 1_000);
     assert_eq!(at(&edited), Some([0.0; 3]));
     write_dated(dir.as_path(), "edited.cube", WHITE, 2_000);
@@ -543,8 +543,8 @@ fn an_ocio_transform_file_is_read_again_once_it_changes() {
     std::fs::remove_file(&repaired).unwrap();
     assert_eq!(at(&repaired), None, "a deleted file");
     // Inline text is its own content: the same text is the same transform.
-    let inline = load_file(BLACK).unwrap();
-    assert!(Arc::ptr_eq(&inline, &load_file(BLACK).unwrap()));
+    let inline = crate::Effects::none().load_file(BLACK).unwrap();
+    assert!(Arc::ptr_eq(&inline, &crate::Effects::none().load_file(BLACK).unwrap()));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

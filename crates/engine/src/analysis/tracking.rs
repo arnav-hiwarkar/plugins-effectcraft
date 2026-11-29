@@ -185,6 +185,7 @@ impl TrackJob {
 /// What the worker needs, detached from the session.
 pub(crate) struct Work {
     pub project: Arc<Project>,
+    pub effects: Arc<effectcraft_effects::Effects>,
     pub footage: Arc<dyn FootageSource>,
     pub expr: Option<Arc<dyn ExprHost>>,
     pub cache: Arc<LayerCache>,
@@ -208,7 +209,18 @@ pub(crate) fn source_frame(
     t: Tick,
     expr: Option<&dyn ExprHost>,
 ) -> Option<(Arc<Image>, [f64; 2])> {
-    let ctx = EvalCtx { project, comp_id: cid, comp, time: t, expr, footage: None, property_overrides: &[], media_overrides: &[], reads: None };
+    let ctx = EvalCtx {
+        project,
+        comp_id: cid,
+        comp,
+        time: t,
+        expr,
+        effects: Some(r.effects),
+        footage: None,
+        property_overrides: &[],
+        media_overrides: &[],
+        reads: None,
+    };
     if let effectcraft_project::LayerSource::Footage { item } = &layer.source
         && let Some(effectcraft_project::ItemKind::Footage(f)) = project.item(*item).map(|i| &i.kind)
         && f.has_video
@@ -242,6 +254,7 @@ pub(crate) async fn run_work(w: Work, shared: &TrackShared) {
     let Some(comp) = w.project.comp(w.comp) else { return fail("composition missing") };
     let Some(layer) = comp.layer(w.layer) else { return fail("layer missing") };
     let mut r = Renderer::new(&w.project, w.footage.as_ref(), crate::offload::analysis_opts(accel));
+    r.effects = &w.effects;
     r.expr = w.expr.as_deref();
     r.cache = Some(&w.cache);
     let r = &r;
@@ -569,11 +582,11 @@ pub fn apply(p: &mut Project, cid: ItemId, src: LayerId, tracker: Uid, dims: Dim
     let mut ids_next = p.next_id;
     let layer = p.comp_mut(cid).and_then(|c| c.layer_mut(target_id)).ok_or("no target layer")?;
     if !corner_keys.is_empty() {
-        let spec = effectcraft_effects::find("ec.distort.cornerpin").ok_or("Corner Pin is not available")?;
+        let spec = effectcraft_effects::builtin("ec.distort.cornerpin").ok_or("Corner Pin is not available")?;
         let fx = layer.props.sub_mut("effects").ok_or("the target layer can't have effects")?;
         let same = fx.groups().filter(|g| g.match_id == spec.id).count();
         let name = if same == 0 { spec.name.to_string() } else { format!("{} {}", spec.name, same + 1) };
-        let mut g = effectcraft_effects::instantiate(spec, &mut effectcraft_project::build::Ids(&mut ids_next), &name, size);
+        let mut g = effectcraft_effects::builtin_instance(spec, &mut effectcraft_project::build::Ids(&mut ids_next), &name, size);
         for (t, c) in &corner_keys {
             for (m, v) in ["ul", "ur", "ll", "lr"].iter().zip(c) {
                 key(&mut g, m, *t, Value::Vec2(*v));

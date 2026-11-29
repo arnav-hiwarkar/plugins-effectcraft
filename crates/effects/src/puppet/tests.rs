@@ -1,6 +1,6 @@
 use super::mesh::*;
 use super::*;
-use crate::{EffectEnv, flatten_params, instantiate};
+use crate::{EffectEnv, builtin_instance, flatten_params};
 
 fn disc_alpha(w: usize, h: usize, c: [f64; 2], r: f64) -> Vec<f32> {
     let mut a = vec![0.0; w * h];
@@ -246,7 +246,7 @@ fn overlap_pins_set_depth() {
 fn puppet_fx(pins: &[(PinKind, [f64; 2], [f64; 2])]) -> PropGroup {
     let mut next = 5000;
     let mut ids = Ids(&mut next);
-    let mut fx = instantiate(crate::find(ID).unwrap(), &mut ids, "Puppet", [64.0, 64.0]);
+    let mut fx = builtin_instance(crate::builtin(ID).unwrap(), &mut ids, "Puppet", [64.0, 64.0]);
     let mut mesh = mesh_group(&mut ids, "Mesh 1", pins.first().map(|p| p.1).unwrap_or([32.0; 2]), &MeshOpts::default());
     for (k, (kind, rest, pos)) in pins.iter().enumerate() {
         let mut g = pin_group(&mut ids, &format!("Puppet Pin {}", k + 1), *kind, *rest);
@@ -263,7 +263,7 @@ fn run(fx: &PropGroup, img: Image) -> Buf {
     let params = flatten_params(fx, &mut |p| p.value.clone());
     let ctx =
         EffectCtx { params: &params, time: 0.0, layer_size: [img.width as f64, img.height as f64], seed: 1, adjustment: false, env: EffectEnv::default() };
-    crate::apply(crate::find(ID).unwrap(), &ctx, Buf { img, offset: [0.0; 2], scale: 1.0 })
+    crate::apply(crate::builtin(ID).unwrap(), &ctx, Buf { img, offset: [0.0; 2], scale: 1.0 })
 }
 
 fn test_image() -> Image {
