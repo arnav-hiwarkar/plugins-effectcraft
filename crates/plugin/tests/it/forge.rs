@@ -410,7 +410,7 @@ fn a_mesh_dropped_from_the_plugin_cache_is_stored_again_on_the_next_frame() {
     let drawn = |image: &Image| image.data.iter().filter(|pixel| pixel[3] > 0.5).count();
     let before = drawn(&comp.frame(gpu));
     let forge = effectcraft_plugin::plugins().and_then(|plugins| plugins.get("org.craftkit.forge-3d")).expect("Forge 3D is loaded");
-    let key = "forge-3d/mesh/0/vertices";
+    let key = "forge-3d/mesh/cube/vertices";
     assert!(forge.plugin.cached(key).is_some(), "the cube's vertices are cached after a frame");
     forge.plugin.uncache(key);
     let after = drawn(&comp.frame(gpu));
