@@ -45,6 +45,7 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(autosave_of) = p.get("autosaveOf") else {
         let opened = open_file(s, path, |_| Some(path.to_string()))?;
         s.note_project_path(path);
+        relink_plugin_files(s, path);
         s.plugins_after_open();
         return Ok(opened);
     };
@@ -60,6 +61,17 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.plugins_after_open();
     Ok(opened)
+}
+
+/// Finds again, in the project's folder, the files plugin file params name that moved since the project was saved.
+fn relink_plugin_files(s: &mut Session, path: &str) {
+    let Some(folder) = std::path::Path::new(path).parent() else { return };
+    let mut project = (*s.project).clone();
+    let found = crate::plugin_refs::relink_files(&mut project, folder);
+    if found > 0 {
+        s.project = std::sync::Arc::new(project);
+        s.toast(format!("Found {found} moved plugin file(s) in the project folder"));
+    }
 }
 
 fn open_file(s: &mut Session, path: &str, home: impl FnOnce(&str) -> Option<String>) -> Result<Value> {
@@ -122,10 +134,11 @@ pub(crate) fn file_text(s: &Session, path: &str) -> Result<String> {
 pub(crate) fn project_json(project: &Project, view: &effectcraft_project::SavedView, compact: bool) -> Result<String> {
     let plugins = crate::plugin_refs::record(project);
     let plugin_refs = crate::plugin_refs::record_refs(project);
-    let project = if plugins == project.plugins && plugin_refs == project.plugin_refs {
+    let plugin_files = crate::plugin_refs::record_files(project, |path| std::fs::read(path).ok());
+    let project = if plugins == project.plugins && plugin_refs == project.plugin_refs && plugin_files == project.plugin_files {
         std::borrow::Cow::Borrowed(project)
     } else {
-        std::borrow::Cow::Owned(Project { plugins, plugin_refs, ..project.clone() })
+        std::borrow::Cow::Owned(Project { plugins, plugin_refs, plugin_files, ..project.clone() })
     };
     Ok(project.to_file_json_with_view(view, compact)?)
 }

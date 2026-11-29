@@ -200,3 +200,35 @@ fn a_reordered_choice_keeps_saved_projects() {
         assert_eq!(mode(&mut app), json!(id), "a choice saved as index {index} before API 3 loads as the id at that index");
     }
 }
+
+fn centre(app: &App) -> [f32; 4] {
+    let session = &app.session;
+    let comp = session.active_comp_id().unwrap();
+    let image = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default()).comp_frame(comp, Tick::ZERO);
+    image.data[(image.height / 2 * image.width + image.width / 2) as usize]
+}
+
+#[test]
+fn a_file_param_is_read_at_render_and_relinked_on_open() {
+    let mut app = app("test.params-file", &[]);
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(folder.path().join("tables")).unwrap();
+    let table = folder.path().join("tables/warm.txt");
+    std::fs::write(&table, "hello").unwrap();
+    app.session.execute("layer.newSolid", json!({"name": "S", "color": "#000000", "width": 64, "height": 36})).unwrap();
+    app.session.execute("effect.apply", json!({"layer": "S", "effect": format!("{}.reads-file", app.id)})).unwrap();
+    app.session.execute("prop.set", json!({"layer": "S", "path": "effects/#1/table", "value": table.to_string_lossy()})).unwrap();
+    let read = centre(&app);
+    assert!((read[0] - 5.0 / 255.0).abs() < 1e-3 && (read[1] - f32::from(b'h') / 255.0).abs() < 1e-3, "the effect read the file: {read:?}");
+
+    let project = folder.path().join("look.ecproj");
+    app.session.execute("file.saveAs", json!({"path": project.to_string_lossy()})).unwrap();
+    std::fs::create_dir_all(folder.path().join("moved")).unwrap();
+    let moved = folder.path().join("moved/renamed.txt");
+    std::fs::rename(&table, &moved).unwrap();
+
+    app.session.execute("file.open", json!({"path": project.to_string_lossy()})).unwrap();
+    let path = app.session.execute("prop.get", json!({"layer": "S", "path": "effects/#1/table"})).unwrap()["value"].clone();
+    assert_eq!(path, json!(moved.to_string_lossy()), "the file param was found again by its digest");
+    assert_eq!(centre(&app), read, "it renders the same from the moved file");
+}

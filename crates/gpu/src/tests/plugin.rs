@@ -57,6 +57,7 @@ fn effect(id: &str, wgsl: &str, program: GpuProgram) -> DynamicEffect {
         time_dependent: false,
         reads_other_frames: false,
         reads_comp_scene: false,
+        reads_masks: false,
         reads_param_history: false,
         presets: Vec::new(),
         revision: 1,

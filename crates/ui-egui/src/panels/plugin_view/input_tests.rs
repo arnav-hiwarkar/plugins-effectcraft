@@ -198,8 +198,7 @@ fn a_panel_chord_works_in_a_floating_plugin_panel() {
     assert_eq!(names(&harness), ["Keep"], "the key went to the floating panel, not to the app's Clear");
 }
 
-#[test]
-fn tab_moves_into_and_out_of_a_docked_plugin_panel() {
+fn tab_walks_through_the_app_panel(back: bool) {
     use super::app_tests::with_app_panel;
     let mut harness = with_app_panel();
     let kind = crate::dock::PanelKind::plugin(PROBE, "app");
@@ -210,7 +209,8 @@ fn tab_moves_into_and_out_of_a_docked_plugin_panel() {
     assert!(controls > 0);
     let mut walk = Vec::new();
     for _ in 0..600 {
-        harness.key_press(egui::Key::Tab);
+        let held = if back { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+        harness.key_press_modifiers(held, egui::Key::Tab);
         harness.run_steps(2);
         walk.push(focused_in(&harness, kind));
         let entered = walk.iter().position(|at| *at == Some(true));
@@ -222,6 +222,16 @@ fn tab_moves_into_and_out_of_a_docked_plugin_panel() {
     let inside = walk[entered..].iter().take_while(|at| **at == Some(true)).count();
     assert!(inside < walk.len() - entered, "Tab leaves the panel again: {walk:?}");
     assert!(inside <= controls, "Tab visits each control of the panel at most once before leaving: {inside} stops for {controls} controls");
+}
+
+#[test]
+fn tab_moves_into_and_out_of_a_docked_plugin_panel() {
+    tab_walks_through_the_app_panel(false);
+}
+
+#[test]
+fn shift_tab_moves_back_into_and_out_of_a_docked_plugin_panel() {
+    tab_walks_through_the_app_panel(true);
 }
 
 #[test]

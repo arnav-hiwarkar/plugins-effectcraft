@@ -16,6 +16,7 @@ mod panels;
 mod params;
 #[path = "../support/process_dir.rs"]
 mod process_dir;
+mod reference;
 mod render;
 mod state;
 mod trust;

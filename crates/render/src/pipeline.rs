@@ -1536,7 +1536,7 @@ impl<'a> Renderer<'a> {
         Some(Arc::new(img))
     }
 
-    /// Source → masks, clamped/quantised to the project depth.
+    /// Source → masks (unless an effect applies them itself), clamped/quantised to the project depth.
     fn masked_source(&self, ctx: &EvalCtx, layer: &Layer) -> Option<Buf> {
         let (mut buf, quantized) = match self.content_times(ctx, layer) {
             Some(times) => (self.blurred_source(ctx, layer, &times)?, false),
@@ -1545,7 +1545,8 @@ impl<'a> Renderer<'a> {
         // A solid is filled with a quantised colour, and plain footage comes quantised: only
         // masks can take them off the grid.
         let solid = matches!(layer.source, LayerSource::Solid { .. });
-        if masks::apply(ctx, layer, &mut buf, self.mask_blur(ctx, layer)) || !(solid || quantized) {
+        let masked = !effects_mask_themselves(layer) && masks::apply(ctx, layer, &mut buf, self.mask_blur(ctx, layer));
+        if masked || !(solid || quantized) {
             self.pipe.quantize(&mut buf.img);
         }
         Some(buf)
@@ -1814,4 +1815,13 @@ fn comp_reads_pixels(ctx: &EvalCtx) -> bool {
 /// clips cannot collide with another cell or the empty behind-camera raster.
 pub(crate) fn raster_clip_key(key: u64, clip: kurbo::Rect) -> u64 {
     [clip.x0, clip.y0, clip.x1, clip.y1].iter().fold(cache::derive(key, 0xc11b), |key, coordinate| cache::derive(key, coordinate.to_bits()))
+}
+
+/// Whether an effect the layer runs reads its masks and applies them itself, so the layer's own masking is skipped and
+/// the masks are not applied twice.
+fn effects_mask_themselves(layer: &Layer) -> bool {
+    layer.switches.effects
+        && layer.effects().is_some_and(|fx| {
+            fx.groups().any(|g| g.enabled && matches!(&g.kind, effectcraft_project::GroupKind::Effect { effect } if effectcraft_effects::reads_masks(effect)))
+        })
 }

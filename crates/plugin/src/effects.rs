@@ -35,7 +35,7 @@ pub(crate) struct Engine;
 /// What EffectCraft answers of what an effect may read.
 impl Offer for Engine {
     fn offers(&self, read: &Read) -> bool {
-        matches!(read, Read::OtherFrames | Read::Scene | Read::Aux(_) | Read::Masks | Read::ParamHistory)
+        matches!(read, Read::OtherFrames | Read::Scene | Read::Aux(_) | Read::Masks | Read::ParamHistory | Read::File(_))
     }
 }
 
@@ -78,6 +78,7 @@ fn register(loaded: &Arc<Loaded>) {
             time_dependent: spec.time_dependent,
             reads_other_frames: spec.reads.contains(&Read::OtherFrames),
             reads_comp_scene: spec.reads.contains(&Read::Scene),
+            reads_masks: spec.reads.contains(&Read::Masks),
             reads_param_history: spec.reads.contains(&Read::ParamHistory),
             presets: spec.presets.iter().map(|preset| (preset.name.clone(), preset_values(spec, &preset.values))).collect(),
             revision: loaded.revision,
@@ -190,7 +191,7 @@ fn declare(param: &Param) -> DynamicParam {
             let (min, max) = (*min as f64, *max as f64);
             (Value::Scalar(*default as f64), ParamUi::Slider { min, max, slider_min: min, slider_max: max, decimals: 0 })
         }
-        ParamKind::File { .. } => (Value::Str(String::new()), ParamUi::Text),
+        ParamKind::File { extensions, .. } => (Value::Str(String::new()), ParamUi::File { filters: extensions.clone() }),
         ParamKind::Point { default } => (Value::Vec2(*default), ParamUi::Point),
         ParamKind::Point3 { default } => (Value::Vec3(*default), ParamUi::Point3),
         ParamKind::Color { default } => (Value::Color(*default), ParamUi::Color),
@@ -482,14 +483,51 @@ impl RenderHost<'_, '_> {
 
     fn host_masks(&mut self) -> Vec<MaskPath> {
         let grid = self.grid;
-        let convert = |mask: &MaskShape| MaskPath {
-            name: mask.name.clone(),
-            points: mask.points.iter().map(|p| to_px(grid, *p)).collect(),
-            closed: mask.closed,
-            inverted: mask.inverted,
-            ..MaskPath::default()
+        let outlines = self.ctx.env.host.map(|host| host.mask_outlines()).unwrap_or_default();
+        let placed = |points: &[[f64; 2]]| points.iter().map(|point| to_px(grid, *point)).collect::<Vec<_>>();
+        let scaled = |tangents: &[[f64; 2]]| tangents.iter().map(|tangent| [tangent[0] * grid.scale, tangent[1] * grid.scale]).collect::<Vec<_>>();
+        let convert = |(place, mask): (usize, &MaskShape)| {
+            let flat = MaskPath { name: mask.name.clone(), points: placed(&mask.points), closed: mask.closed, inverted: mask.inverted, ..MaskPath::default() };
+            let Some(outline) = outlines.get(place) else { return flat };
+            MaskPath {
+                vertices: placed(&outline.path.vertices),
+                ins: scaled(&outline.path.in_tangents),
+                outs: scaled(&outline.path.out_tangents),
+                mode: match outline.mode {
+                    effectcraft_engine::project::MaskMode::None => craft_plugin::MaskMode::None,
+                    effectcraft_engine::project::MaskMode::Add => craft_plugin::MaskMode::Add,
+                    effectcraft_engine::project::MaskMode::Subtract => craft_plugin::MaskMode::Subtract,
+                    effectcraft_engine::project::MaskMode::Intersect => craft_plugin::MaskMode::Intersect,
+                    effectcraft_engine::project::MaskMode::Lighten => craft_plugin::MaskMode::Lighten,
+                    effectcraft_engine::project::MaskMode::Darken => craft_plugin::MaskMode::Darken,
+                    effectcraft_engine::project::MaskMode::Difference => craft_plugin::MaskMode::Difference,
+                },
+                feather: outline.feather.map(|side| side * grid.scale),
+                expansion: outline.expansion * grid.scale,
+                opacity: outline.opacity,
+                ..flat
+            }
         };
-        self.ctx.env.masks.iter().map(convert).collect()
+        self.ctx.env.masks.iter().enumerate().map(convert).collect()
+    }
+
+    fn host_mask_coverage(&mut self, mask: Option<u32>, rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<craft_plugin_host::Coverage>, String> {
+        let Some(host) = self.ctx.env.host else { return Ok(None) };
+        let Grid { width: frame_width, height: frame_height, offset, scale } = self.grid;
+        let [width, height] = size.unwrap_or([frame_width, frame_height]);
+        if width > frame_width || height > frame_height {
+            return Err(format!("mask coverage is given up to the frame's {frame_width}x{frame_height}, not at {width}x{height}"));
+        }
+        let fit = f64::from(width) / f64::from(frame_width.max(1));
+        if (f64::from(frame_height) * fit - f64::from(height)).abs() > 1.0 {
+            return Err(format!("mask coverage keeps the frame's proportions; {width}x{height} does not fit {frame_width}x{frame_height}"));
+        }
+        let [first, count] = rows.unwrap_or([0, height]);
+        let rows = first.min(height)..first.saturating_add(count).min(height);
+        let size = [width, rows.len() as u32];
+        let offset = [offset[0] * fit, offset[1] * fit - f64::from(rows.start)];
+        let values = host.mask_coverage(mask.map(|place| place as usize), size, scale * fit, offset);
+        Ok(values.map(|values| craft_plugin_host::Coverage { width, height: size[1], values }))
     }
 
     fn host_aux(&mut self, channels: &[Channel], rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<AuxPlanes>, String> {
@@ -610,8 +648,12 @@ impl craft_plugin_host::CoreHost for RenderHost<'_, '_> {
 }
 
 impl craft_plugin_host::RasterHost for RenderHost<'_, '_> {
+    /// The file the param names now: the project relinks a moved file on open, so its path is the file's.
     fn file(&mut self, param: &str) -> Result<Vec<u8>, String> {
-        Err(format!("EffectCraft does not keep file params yet, so `{param}` has no file"))
+        match self.ctx.params.get(param) {
+            Some(Value::Str(path)) if !path.is_empty() => std::fs::read(path).map_err(|error| format!("{path}: {error}")),
+            _ => Err(format!("`{param}` names no file")),
+        }
     }
 
     fn effect(&self) -> &craft_plugin::EffectSpec {
@@ -632,7 +674,7 @@ impl craft_plugin_host::RasterHost for RenderHost<'_, '_> {
         _a_rows: Option<[u32; 2]>,
         _a_size: Option<[u32; 2]>,
     ) -> Result<Option<craft_plugin_host::Coverage>, String> {
-        Ok(None)
+        self.host_mask_coverage(_a_mask, _a_rows, _a_size)
     }
 
     fn aux(
@@ -955,6 +997,7 @@ fn planned(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid, memo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft_plugin_host::RasterHost as _;
 
     fn ctx_with<'a>(params: &'a Params) -> EffectCtx<'a> {
         EffectCtx { params, time: 0.0, layer_size: [64.0, 36.0], seed: 0, adjustment: false, env: Default::default() }
@@ -983,5 +1026,64 @@ mod tests {
             _ => None,
         };
         assert_eq!((decimals(&slider), decimals(&slider.clone().integer())), (Some(2), Some(0)));
+    }
+
+    struct Masked(Vec<effectcraft_engine::effects::MaskOutline>);
+
+    impl effectcraft_engine::effects::EffectHost for Masked {
+        fn layer(&self, _id: u64, _masks_and_effects: bool) -> Option<LayerPixels> {
+            None
+        }
+
+        fn audio(&self, _id: u64, _start: f64, _frames: usize, _rate: u32) -> Option<Vec<f32>> {
+            None
+        }
+
+        fn mask_outlines(&self) -> Vec<effectcraft_engine::effects::MaskOutline> {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn a_curved_masks_tangents_and_how_it_cuts_reach_the_plugin_on_the_frame_grid() {
+        let corners = vec![[10.0, 10.0], [30.0, 10.0], [20.0, 30.0]];
+        let path = effectcraft_engine::keyframe::ShapePath {
+            vertices: corners.clone(),
+            in_tangents: vec![[-4.0, 0.0], [0.0, -4.0], [4.0, 0.0]],
+            out_tangents: vec![[4.0, 0.0], [0.0, 4.0], [-4.0, 0.0]],
+            closed: true,
+            feather: Vec::new(),
+        };
+        let outline = effectcraft_engine::effects::MaskOutline {
+            name: "Curve".into(),
+            path,
+            mode: effectcraft_engine::project::MaskMode::Subtract,
+            inverted: true,
+            feather: [6.0, 2.0],
+            expansion: -3.0,
+            opacity: 0.5,
+        };
+        let shapes = [MaskShape { name: "Curve".into(), points: corners, closed: true, inverted: true }];
+        let host = Masked(vec![outline]);
+        let params = Params { values: Default::default() };
+        let spec = EffectSpec::new("fx", "Fx", "Test");
+        let grid = Grid { width: 32, height: 18, offset: [1.0, 2.0], scale: 0.5 };
+        let read = |host: Option<&dyn effectcraft_engine::effects::EffectHost>| {
+            let env = effectcraft_engine::effects::EffectEnv { masks: &shapes, host, ..Default::default() };
+            let ctx = EffectCtx { env, ..ctx_with(&params) };
+            RenderHost { ctx: &ctx, grid, spec: &spec, aux: &SourceAux::new() }.masks()
+        };
+
+        let on_grid = vec![[6.0, 7.0], [16.0, 7.0], [11.0, 17.0]];
+        let masks = read(Some(&host));
+        let [mask] = masks.as_slice() else { panic!("one mask, got {masks:?}") };
+        assert_eq!((mask.name.as_str(), &mask.points, &mask.vertices), ("Curve", &on_grid, &on_grid));
+        assert_eq!(mask.ins, [[-2.0, 0.0], [0.0, -2.0], [2.0, 0.0]], "a tangent keeps its direction and takes the grid's scale, not its offset");
+        assert_eq!(mask.outs, [[2.0, 0.0], [0.0, 2.0], [-2.0, 0.0]]);
+        assert_eq!((mask.mode, mask.inverted, mask.closed), (craft_plugin::MaskMode::Subtract, true, true));
+        assert_eq!((mask.feather, mask.expansion, mask.opacity), ([3.0, 1.0], -1.5, 0.5));
+
+        let flat = read(None);
+        assert_eq!((&flat[0].points, flat[0].vertices.len(), flat[0].inverted), (&on_grid, 0, true), "without the renderer the polyline is all there is");
     }
 }
