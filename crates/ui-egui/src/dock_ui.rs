@@ -82,7 +82,6 @@ pub(crate) fn route(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, par
                     }
                 }
             }
-            // A plug-in panel named inside an `action` or a `placement`.
             dock::slots_for_names(&mut params, &mut app.ui.plugin_panels);
             let command = DockCommand::parse(id, &params).map_err(|error| format!("invalid docking command: {error}"))?;
             app.run_dock_command(ctx, command)?;

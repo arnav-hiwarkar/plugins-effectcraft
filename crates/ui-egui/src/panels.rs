@@ -318,8 +318,6 @@ pub fn panel_menu_popup(app: &mut EffectcraftApp, ui: &mut egui::Ui) {
     panel_menu_area(app, ui);
 }
 
-/// Moves `panel` into an OS window of its own (`window`) or back into the main window, as the panel menu does.
-/// The command reads a plug-in panel by its name, so that is how the panel goes into its parameters.
 pub(crate) fn move_to_window(app: &mut EffectcraftApp, ctx: &egui::Context, panel: PanelKind, window: bool) -> Result<serde_json::Value, String> {
     let panel = crate::dock::named(&panel, &app.ui.plugin_panels);
     crate::menus::invoke(app, ctx, "window.panelWindow", serde_json::json!({"panel": panel, "window": window}))
@@ -450,17 +448,29 @@ mod panel_window_tests {
 
     #[test]
     fn the_panel_menu_moves_a_plugin_panel_to_a_new_window_and_back() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
         let mut app = EffectcraftApp::new(Session::default());
-        let ctx = egui::Context::default();
         let counter = PanelKind::plugin(&mut app.ui.plugin_panels, "test.probe", "counter");
         app.apply_dock(Action::open(counter, None)).unwrap();
         assert!(app.ui.dock.is_docked(counter) && !app.in_panel_window(counter));
-        assert_eq!(move_to_window(&mut app, &ctx, counter, true), Ok(serde_json::json!({"window": true})));
-        assert!(app.in_panel_window(counter), "the plug-in panel is in a window of its own");
-        assert_eq!(move_to_window(&mut app, &ctx, counter, false), Ok(serde_json::json!({"window": false})));
-        assert!(app.ui.dock.is_docked(counter) && !app.in_panel_window(counter));
-        let viewer = PanelKind::Composition;
-        assert_eq!(move_to_window(&mut app, &ctx, viewer, true), Ok(serde_json::json!({"window": true})), "one of the app's own still moves");
+        let mut harness = Harness::new_ui_state(|ui, app: &mut EffectcraftApp| panel_menu_popup(app, ui), app);
+        harness.ctx.set_embed_viewports(false);
+        let pick = |harness: &mut Harness<'_, EffectcraftApp>, item: &str| {
+            let menu = (counter, egui::pos2(20.0, 20.0), egui::ViewportId::ROOT);
+            harness.ctx.data_mut(|d| d.insert_temp::<OpenPanelMenu>(egui::Id::unique("panel-menu"), menu));
+            harness.run();
+            harness.get_by_label(item).click();
+            harness.run();
+        };
+
+        pick(&mut harness, "Move Panel to New Window");
+        let app = harness.state();
+        assert!(app.in_panel_window(counter), "the plug-in panel is in a window of its own; status `{}`", app.ui.status);
+        pick(&mut harness, "Move Panel to Main Window");
+        let app = harness.state();
+        assert!(app.ui.dock.is_docked(counter) && !app.in_panel_window(counter), "and back in the main window; status `{}`", app.ui.status);
     }
 }
 

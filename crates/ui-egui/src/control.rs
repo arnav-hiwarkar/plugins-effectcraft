@@ -849,7 +849,6 @@ pub fn inspect(app: &EffectcraftApp, ctx: &egui::Context) -> Value {
         let automation_id = automation.map(|e| e.id.as_str());
         json!({"id": format!("{:016x}", id.value()), "rect": rect, "automationId": automation_id, "registryCandidates": candidates})
     });
-    // A plug-in panel leaves the app as its name, never as its slot of this run.
     let mut ui = crate::dock::named(&app.ui, &app.ui.plugin_panels);
     // The viewer's Resolution is the active comp's (kept in the project).
     if let Some(v) = ui.get_mut("viewer").and_then(Value::as_object_mut) {
