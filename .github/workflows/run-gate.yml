@@ -1,0 +1,145 @@
+name: Run gate
+
+# Tier 1 (run/**): fmt, clippy and nextest on the unit's crates. Tier 2 (integ/**, plugins): the
+# whole workspace, with the UI crate's tests in their own job. Only plugins saves the build cache;
+# every other branch restores it.
+on:
+  push:
+    branches: [plugins, "run/**", "integ/**"]
+    paths-ignore: ["docs/**", "**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run-gate-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/plugins' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - &scope
+        name: Scope from the head commit's trailers
+        id: scope
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          msg=$(git log -1 --format=%B)
+          packages=$(printf '%s\n' "$msg" | sed -n 's/^packages: *//p' | head -1)
+          filter=$(printf '%s\n' "$msg" | sed -n 's/^filter: *//p' | head -1)
+          case "$REF" in
+            refs/heads/run/*) tier=1 ;;
+            *) tier=2 packages= filter= ;;
+          esac
+          {
+            echo "tier=$tier"
+            echo "packages=$packages"
+            echo "filter=$filter"
+          } >> "$GITHUB_OUTPUT"
+      - uses: rui314/setup-mold@v1
+      - uses: ./.github/actions/rust
+        with:
+          shared-key: lint
+          save-if: ${{ github.ref == 'refs/heads/plugins' }}
+          cache-workspace-crates: true
+      - &crates
+        name: Crates to check
+        id: crates
+        env:
+          TIER: ${{ steps.scope.outputs.tier }}
+          PACKAGES: ${{ steps.scope.outputs.packages }}
+        run: |
+          if [ "$TIER" = 2 ]; then
+            args=--workspace
+          elif [ -n "$PACKAGES" ]; then
+            args=$(printf -- '-p %s ' $(printf '%s' "$PACKAGES" | tr ',' ' '))
+          else
+            out=$(cargo xtask ci --affected --base "$(git merge-base HEAD origin/plugins)" --dry-run)
+            printf '%s\n' "$out"
+            if printf '%s\n' "$out" | grep -q '^  full CI:'; then
+              args=--workspace
+            else
+              names=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name')
+              args=
+              for s in $(printf '%s\n' "$out" | sed -n 's/^  affected: \(.*\) ([0-9]* of [0-9]* crates)$/\1/p' | tr -d ','); do
+                [ "$s" = none ] && continue
+                if printf '%s\n' "$names" | grep -qx "effectcraft-$s"; then s="effectcraft-$s"; fi
+                args="$args-p $s "
+              done
+            fi
+          fi
+          echo "scope: ${args:-none}"
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+      - run: cargo fmt --all --check
+      - name: Clippy
+        if: steps.crates.outputs.args != ''
+        env:
+          ARGS: ${{ steps.crates.outputs.args }}
+        run: cargo clippy $ARGS --all-targets --locked --keep-going -- -D warnings
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - *scope
+      - uses: rui314/setup-mold@v1
+      - uses: ./.github/actions/rust
+        with:
+          shared-key: ${{ steps.scope.outputs.tier == '1' && contains(steps.scope.outputs.packages, 'effectcraft-ui-egui') && 'test-ui' || 'test' }}
+          save-if: ${{ github.ref == 'refs/heads/plugins' }}
+          cache-workspace-crates: true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.150
+      - *crates
+      - name: Tests
+        if: steps.crates.outputs.args != ''
+        env:
+          ARGS: ${{ steps.crates.outputs.args }}
+          TIER: ${{ steps.scope.outputs.tier }}
+          FILTER: ${{ steps.scope.outputs.filter }}
+        run: |
+          args=($ARGS)
+          if [ "$TIER" = 2 ]; then args+=(--exclude effectcraft-ui-egui); fi
+          if [ -n "$FILTER" ]; then args+=(-E "$FILTER"); fi
+          cargo nextest run --profile ci "${args[@]}" --locked --no-fail-fast
+      - &junit
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-${{ github.job }}
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+
+  test-ui:
+    if: ${{ !startsWith(github.ref, 'refs/heads/run/') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rui314/setup-mold@v1
+      - uses: ./.github/actions/rust
+        with:
+          shared-key: test-ui
+          save-if: ${{ github.ref == 'refs/heads/plugins' }}
+          cache-workspace-crates: true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.150
+      - run: cargo nextest run --profile ci -p effectcraft-ui-egui --locked --no-fail-fast
+      - *junit
