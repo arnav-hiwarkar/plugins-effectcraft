@@ -484,8 +484,9 @@ fn pulse_writes_the_band_energy_as_one_undoable_keyframe_per_frame_and_can_be_ca
         let found = slider(&mut app, time);
         assert!((found - expected).abs() < 3.0, "at {time} s the slider is {found}, the tone's level is {expected}");
     }
-    assert_eq!(run(&mut app, "edit.undo", json!({})), json!({"undone": format!("{target}: Keyframes")}));
-    assert_eq!(slider(&mut app, 30), 0.0, "one undo removes every keyframe");
+    assert_eq!(run(&mut app, "edit.undo", json!({})), json!({"undone": target}));
+    let gone = app.session.execute("prop.get", json!({"layer": target, "path": "effects/#1/slider", "time": 30}));
+    assert!(gone.is_err(), "one undo removes the layer Pulse made and every keyframe on it: {gone:?}");
 
     let task = analyse(&mut app, false);
     run(&mut app, "plugin.cancelTask", json!({"plugin": PULSE, "id": task}));

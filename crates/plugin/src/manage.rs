@@ -148,7 +148,7 @@ impl Plugins {
         self.lifecycle.end_run();
     }
 
-    pub fn list(&self) -> Vec<PluginInfo> {
+    pub fn list(&self) -> Result<Vec<PluginInfo>, String> {
         self.lifecycle.list()
     }
 
