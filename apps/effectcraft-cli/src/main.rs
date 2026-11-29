@@ -348,7 +348,7 @@ fn main() {
     }
     let cmd = args.pos.remove(0);
     let result = run(&cmd, &args, json_out);
-    effectcraft_plugin::end_run();
+    end_plugin_runs();
     match result {
         Ok(()) if stdout_broken() => std::process::exit(1),
         Ok(()) => {}
@@ -485,12 +485,22 @@ fn backend(args: &Args, default_demo: bool) -> Result<Backend, Failure> {
     Ok(b)
 }
 
+static PLUGIN_RUNS: std::sync::Mutex<Vec<std::sync::Arc<effectcraft_plugin::Plugins>>> = std::sync::Mutex::new(Vec::new());
+
+/// Ends the plug-in run of every session this process opened, so the next launch does not take it for a crash.
+fn end_plugin_runs() {
+    let runs = std::mem::take(&mut *PLUGIN_RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    runs.iter().for_each(|plugins| plugins.end_run());
+}
+
 /// A wired session whose caches share the budget of the installed RAM (#3941); `--gpu` attaches
 /// the GPU compositor (renders then follow the project's renderer setting, GPU Acceleration by
 /// default).
 fn session(args: &Args) -> Result<effectcraft_engine::Session, Failure> {
     let mut s = effectcraft_host::headless_session();
-    effectcraft_plugin::install_shared(&mut s, effectcraft_host::config_dir().as_deref(), effectcraft_host::private_plugin_suite().as_deref(), false);
+    let plugins =
+        effectcraft_plugin::install_shared(&mut s, effectcraft_host::config_dir().as_deref(), effectcraft_host::private_plugin_suite().as_deref(), false);
+    PLUGIN_RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(plugins);
     if args.flag("--autosave") {
         let dir = effectcraft_host::config_dir().ok_or_else(|| Failure::Error("--autosave: no config directory; set EFFECTCRAFT_CONFIG_DIR".into()))?;
         // Read only auto-save settings. Opting in must not change headless rendering or load
@@ -575,7 +585,7 @@ fn script_cmd(args: &Args, json_out: bool) -> Result<(), Failure> {
         };
         let msg = format!("{}{pos}: {}", e["file"].as_str().unwrap_or(&name), e["message"].as_str().unwrap_or("script error"));
         if json_out {
-            effectcraft_plugin::end_run();
+            end_plugin_runs();
             std::process::exit(1);
         }
         return Err(Failure::Error(msg));
@@ -631,7 +641,7 @@ fn replay_cmd(args: &Args, json_out: bool) -> Result<(), Failure> {
     );
     if json_out {
         note!("effectcraft-cli replay: {msg}");
-        effectcraft_plugin::end_run();
+        end_plugin_runs();
         std::process::exit(1);
     }
     Err(Failure::Error(msg))

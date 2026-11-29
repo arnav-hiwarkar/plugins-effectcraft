@@ -289,6 +289,10 @@ impl crate::plugin_hooks::PluginSide for Build {
         let digest = Some(self.0.to_string());
         (id == OWNER).then(|| effectcraft_project::PluginUse { id: OWNER.into(), version: "2.1.0".into(), digest, name: Some("Refs Glow Pack".into()) })
     }
+
+    fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync> {
+        self
+    }
 }
 
 #[test]

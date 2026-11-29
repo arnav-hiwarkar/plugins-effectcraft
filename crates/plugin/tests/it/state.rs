@@ -65,3 +65,25 @@ fn a_renamed_parameter_moves_on_open_and_state_from_a_newer_plugin_is_kept_and_r
     let (_, mut kept) = saved(&mut app, "kept.ecproj");
     assert_eq!(effect_group(&mut kept, "test.state.renamed").unwrap(), &written);
 }
+
+#[test]
+fn two_sessions_in_one_process_keep_their_own_plugins() {
+    let mut first = crate::app("test.sessions-first", &[]);
+    let mut second = crate::app("test.sessions-second", &[]);
+    assert!(!std::sync::Arc::ptr_eq(&first.plugins, &second.plugins));
+    let listed = |app: &mut crate::App| {
+        let list = app.session.execute("plugin.list", serde_json::json!({})).unwrap();
+        let ids: Vec<String> = list.as_array().unwrap().iter().filter_map(|plugin| plugin["id"].as_str().map(str::to_string)).collect();
+        ids
+    };
+    let (in_first, in_second) = (listed(&mut first), listed(&mut second));
+    assert!(in_first.contains(&first.id) && !in_first.contains(&second.id), "{in_first:?}");
+    assert!(in_second.contains(&second.id) && !in_second.contains(&first.id), "{in_second:?}");
+    let greeted = |app: &crate::App| {
+        app.session.events.iter().any(|event| matches!(event, effectcraft_engine::Event::Toast { message, .. } if message.ends_with("3 layers renamed")))
+    };
+    let elsewhere = second.session.execute("plugin.run", serde_json::json!({"plugin": first.id, "command": "greet"})).unwrap_err().to_string();
+    assert!(elsewhere.contains("is not running"), "{elsewhere}");
+    first.run("greet").unwrap();
+    assert!(greeted(&first) && !greeted(&second), "a command of the first session's plugin spoke in the second");
+}

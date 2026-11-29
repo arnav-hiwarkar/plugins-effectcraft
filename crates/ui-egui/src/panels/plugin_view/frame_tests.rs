@@ -67,7 +67,7 @@ fn a_plugin_frame_shows_the_red_comp_rendered_by_the_app_and_redraws_on_an_edit_
         calls,
         "the app redrew the frame without asking the plugin"
     );
-    assert!(effectcraft_plugin::image(PROBE, "view").is_none(), "the plugin uploaded no image for its frame");
+    assert!(effectcraft_plugin::image(&harness.state().session, PROBE, "view").is_none(), "the plugin uploaded no image for its frame");
     let centre = frame_centre(&harness).unwrap();
     harness.input_mut().events.push(egui::Event::PointerMoved(centre));
     for pressed in [true, false] {

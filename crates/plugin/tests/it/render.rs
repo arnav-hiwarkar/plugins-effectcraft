@@ -564,7 +564,7 @@ pub(crate) fn native_probe(app: &App) -> &'static str {
         let manifest = json!({"id": native, "name": "Probe", "version": "1.0.0", "api": 3, "entry": entry});
         std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
         let shown = app.plugins.install(source.path()).unwrap();
-        super::approve(app.plugins, &shown);
+        super::approve(&app.plugins, &shown);
         app.plugins.set_sandboxed(native, false).unwrap();
         assert!(app.plugins.get(native).is_some(), "the native probe runs");
         native.to_string()

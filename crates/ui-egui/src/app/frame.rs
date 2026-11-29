@@ -544,7 +544,7 @@ impl EffectcraftApp {
         let header_h = 40.0;
         let header = egui::Rect::from_min_size(egui::pos2(full.min.x, top), egui::vec2(full.width(), header_h));
         header::show(self, ui, header);
-        let status = panels::plugin_view::status_items();
+        let status = panels::plugin_view::status_items(&self.session);
         let status_h = if status.is_empty() { 0.0 } else { panels::plugin_view::STATUS_H };
         let body = egui::Rect::from_min_max(egui::pos2(full.min.x + 4.0, header.max.y + 2.0), egui::pos2(full.max.x - 4.0, full.max.y - 4.0 - status_h));
         crate::color_picker::note_dialog(&ctx, self.dialog);

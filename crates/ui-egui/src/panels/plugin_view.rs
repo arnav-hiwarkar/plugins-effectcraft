@@ -87,7 +87,7 @@ fn project_state(session: &Session) -> u64 {
 }
 
 fn owner_of(session: &Session, plugin: &str) -> Option<(Drawer, Arc<effectcraft_plugin::Loaded>)> {
-    let loaded = effectcraft_plugin::plugins()?.get(plugin)?;
+    let loaded = effectcraft_plugin::plugins(session)?.get(plugin)?;
     Some(((Arc::downgrade(&session.project_closed), Arc::downgrade(&loaded)), loaded))
 }
 
@@ -120,12 +120,14 @@ fn rendered(job: effectcraft_plugin::Job<effectcraft_plugin::Pixels>, fit: [usiz
 }
 
 impl Images {
-    fn texture(&mut self, ctx: &egui::Context, plugin: &str, key: &str) -> Option<egui::TextureId> {
-        self.textures.texture(ctx, plugin, key, effectcraft_plugin::image(plugin, key).as_deref())
+    fn texture(&mut self, session: Option<&Session>, ctx: &egui::Context, plugin: &str, key: &str) -> Option<egui::TextureId> {
+        let image = session.and_then(|session| effectcraft_plugin::image(session, plugin, key));
+        self.textures.texture(ctx, plugin, key, image.as_deref())
     }
 
-    pub fn prune(&mut self) {
-        self.textures.prune(|plugin| effectcraft_plugin::plugins().is_some_and(|plugins| plugins.get(plugin).is_some()));
+    pub fn prune(&mut self, session: &Session) {
+        let plugins = effectcraft_plugin::plugins(session);
+        self.textures.prune(|plugin| plugins.as_ref().is_some_and(|plugins| plugins.get(plugin).is_some()));
     }
 
     fn frame(
@@ -289,7 +291,7 @@ pub fn panel(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, kind: Pane
     app.auto.add(&scope, rect, &title);
     let mut body = ui.new_child(UiBuilder::new().max_rect(rect.shrink(8.0)));
     let surface = Surface::Panel { plugin: &item.plugin, panel: &item.id, instance: instance.as_deref() };
-    app.plugin_ui.images.prune();
+    app.plugin_ui.images.prune(&app.session);
     let first_widget = app.auto.elements.len();
     let events = shown(app, &mut body, &scope, surface, rect, Some(key));
     for widget in &mut app.auto.elements[first_widget..] {
@@ -318,14 +320,14 @@ pub(crate) fn key_target(app: &EffectcraftApp, ctx: &egui::Context) -> Option<(O
     {
         return None;
     }
-    let keys = effectcraft_plugin::panel_spec(&item.plugin, &item.id)?.keys;
+    let keys = effectcraft_plugin::panel_spec(&app.session, &item.plugin, &item.id)?.keys;
     Some((owner, keys))
 }
 
 pub(crate) fn panel_menu(app: &mut EffectcraftApp, ui: &mut egui::Ui, kind: PanelKind) -> bool {
     let Some(Scoped { item, owner, scope, .. }) = scoped(app, kind) else { return false };
     let items = app.plugin_ui.panels.menu(&owner).to_vec();
-    let help = effectcraft_plugin::panel_spec(&item.plugin, &item.id).and_then(|spec| spec.help);
+    let help = effectcraft_plugin::panel_spec(&app.session, &item.plugin, &item.id).and_then(|spec| spec.help);
     let tokens = app.tokens;
     let source = Source { plugin: &item.plugin, images: &mut app.plugin_ui.images, session: None };
     let mut host = AppHost { source, auto: &mut app.auto, tokens, unanswered: &|_| false };
@@ -389,8 +391,8 @@ fn row(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, plugin: &str, sp
     submit(app, ui, &owner, events, "");
 }
 
-pub(crate) fn status_items() -> Vec<(String, PanelSpec)> {
-    effectcraft_plugin::placed_panels(PanelPlace::Status)
+pub(crate) fn status_items(session: &Session) -> Vec<(String, PanelSpec)> {
+    effectcraft_plugin::placed_panels(session, PanelPlace::Status)
 }
 
 pub(crate) fn status_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, items: &[(String, PanelSpec)]) {
@@ -409,9 +411,10 @@ pub(crate) fn status_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect
 
 pub(crate) fn option_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, x: f32, cy: f32) -> f32 {
     let Some(tool) = super::plugin_tools::active(app).cloned() else { return x };
-    let tools = effectcraft_plugin::viewer::tools();
+    let tools = effectcraft_plugin::viewer::tools(&app.session);
     let options = tools.into_iter().find(|(plugin, spec)| *plugin == tool.plugin && spec.id == tool.tool).and_then(|(_, spec)| spec.options);
-    let Some(spec) = options.and_then(|panel| effectcraft_plugin::panel_spec(&tool.plugin, &panel)).filter(|spec| spec.place == PanelPlace::Bar) else {
+    let Some(spec) = options.and_then(|panel| effectcraft_plugin::panel_spec(&app.session, &tool.plugin, &panel)).filter(|spec| spec.place == PanelPlace::Bar)
+    else {
         return x;
     };
     let width = craft_plugin_ui::row_width(spec.size);
@@ -437,7 +440,7 @@ pub(crate) fn open(
     use crate::dock::WorkspaceExt;
     use craft_behavior::dock::Action;
     let close = request == Request::Close;
-    let spec = effectcraft_plugin::panel_request(plugin, panel, instance, close)?;
+    let spec = effectcraft_plugin::panel_request(&app.session, plugin, panel, instance, close)?;
     let instance = match (spec.multiple, instance) {
         (true, Some(key)) => Some(key.to_string()),
         (true, None) => (1..).map(|n: u32| n.to_string()).find(|key| !app.ui.plugin_instances.iter().any(|open| open.named(plugin, panel, key))),
@@ -479,7 +482,7 @@ pub(crate) fn open(
 
 pub(crate) fn paint_icon(app: &mut EffectcraftApp, painter: &egui::Painter, rect: Rect, kind: PanelKind, color: egui::Color32) -> bool {
     let Some(item) = running_panel(app, kind) else { return false };
-    let Some(icon) = effectcraft_plugin::panel_spec(&item.plugin, &item.id).and_then(|spec| spec.icon) else { return false };
+    let Some(icon) = effectcraft_plugin::panel_spec(&app.session, &item.plugin, &item.id).and_then(|spec| spec.icon) else { return false };
     let (plugin, title) = (item.plugin.clone(), item.title.clone());
     let source = Source { plugin: &plugin, images: &mut app.plugin_ui.images, session: Some(&app.session) };
     let mut host = AppHost { source, auto: &mut app.auto, tokens: app.tokens, unanswered: &|_| false };
@@ -734,7 +737,7 @@ impl craft_plugin_ui::Host for AppHost<'_> {
     }
 
     fn texture(&mut self, ctx: &egui::Context, key: &str) -> Option<egui::TextureId> {
-        self.source.images.texture(ctx, self.source.plugin, key)
+        self.source.images.texture(self.source.session, ctx, self.source.plugin, key)
     }
 
     fn triangulate(&self) -> craft_plugin_ui::Triangulate {
@@ -743,7 +746,11 @@ impl craft_plugin_ui::Host for AppHost<'_> {
 
     fn drag(&self, drag: &Drag) -> Option<super::DragPayload> {
         match drag {
-            Drag::File { root, path } => effectcraft_plugin::drag_path(self.source.plugin, *root, path).map(|path| super::DragPayload::Files(vec![path])),
+            Drag::File { root, path } => self
+                .source
+                .session
+                .and_then(|session| effectcraft_plugin::drag_path(session, self.source.plugin, *root, path))
+                .map(|path| super::DragPayload::Files(vec![path])),
             Drag::Data { data } => Some(super::DragPayload::Plugin { plugin: self.source.plugin.to_string(), data: data.clone() }),
         }
     }
@@ -758,7 +765,9 @@ impl craft_plugin_ui::Host for AppHost<'_> {
     }
 
     fn accept_files(&mut self, paths: &[String]) {
-        effectcraft_plugin::accept_drop(self.source.plugin, paths);
+        if let Some(session) = self.source.session {
+            effectcraft_plugin::accept_drop(session, self.source.plugin, paths);
+        }
     }
 
     fn icon(&mut self, painter: &egui::Painter, rect: Rect, name: &str, color: egui::Color32) -> bool {
@@ -910,8 +919,8 @@ mod tests {
         let dropped = outside.path().join("footage.txt");
         std::fs::write(&dropped, "dropped footage").unwrap();
         let mut session = super::glide_tests::session_with(&[]);
-        load_probe();
-        let data = effectcraft_plugin::plugins().unwrap().get(PROBE).unwrap().data_dir.clone();
+        load_probe(&session);
+        let data = effectcraft_plugin::plugins(&session).unwrap().get(PROBE).unwrap().data_dir.clone();
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("user-target.txt"), dropped.to_str().unwrap()).unwrap();
         let refused = effectcraft_plugin::run_command(&mut session, PROBE, "read-user").unwrap_err();

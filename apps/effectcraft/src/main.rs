@@ -766,7 +766,7 @@ impl eframe::App for Desktop {
             nightly_session::finish_once(&self.nightly_session, shown);
             // Scripts in Scripts/Shutdown run with the project closed.
             let _ = self.app.session.execute("file.runShutdownScripts", json!({}));
-            effectcraft_plugin::end_run();
+            effectcraft_plugin::end_run(&self.app.session);
         }) {
             log::warn!("could not mark crash reporter clean after teardown: {error}");
         }

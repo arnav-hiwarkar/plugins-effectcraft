@@ -137,6 +137,10 @@ impl<'a> SessionHost<'a> {
         SessionHost { session, plugin, schema: effectcraft_engine::docs::schema() }
     }
 
+    fn plugins(&self) -> Result<Arc<crate::manage::Plugins>, String> {
+        crate::manage::plugins(self.session).ok_or_else(|| "plugins are not available".to_string())
+    }
+
     fn confinement(&self) -> Result<Confinement, String> {
         let (mut read, mut write) = (vec![self.plugin.bundle.dir.clone()], vec![self.plugin.data_dir.clone()]);
         if self.holds_file_permissions() {
@@ -264,7 +268,7 @@ impl CoreHost for SessionHost<'_> {
 
     fn access(&self, id: &str, params: &Value) -> Access {
         let mut needs = BTreeSet::new();
-        match crate::manage::access().and_then(|access| needed(access, id, params, &mut needs)) {
+        match self.plugins().and_then(|plugins| needed(plugins.access()?, id, params, &mut needs)) {
             Ok(()) => Access::Needs(needs.into_iter().collect()),
             Err(why) => Access::Refused(why),
         }
@@ -281,7 +285,7 @@ impl CoreHost for SessionHost<'_> {
         if !self.plugin.plugin.contributions().panels.iter().any(|spec| spec.id == panel) {
             return Err(format!("this plugin has no panel `{panel}`; declare it with Plugin::panel"));
         }
-        crate::manage::panel_request(plugin, panel, instance, !open)?;
+        crate::manage::panel_request(self.session, plugin, panel, instance, !open)?;
         if open && !self.session.window_attached {
             return Err(format!("there is no app window to show panel `{panel}` in"));
         }
@@ -292,14 +296,14 @@ impl CoreHost for SessionHost<'_> {
 
     fn command_state(&mut self, command: &str, enabled: bool, checked: Option<bool>) -> Result<(), String> {
         self.plugin.set_command_state(command, enabled, checked)?;
-        if let Some(plugins) = crate::manage::plugins() {
+        if let Some(plugins) = crate::manage::plugins(self.session) {
             self.session.set_plugin_items(plugins.items());
         }
         Ok(())
     }
 
     fn command(&mut self, id: &str, params: Value) -> Answer<Value> {
-        Answer::from(crate::manage::access().and_then(|access| access.run(self, id, |host| host.run_command(id, params))))
+        Answer::from(self.plugins().and_then(|plugins| plugins.access()?.run(self, id, |host| host.run_command(id, params))))
     }
 
     fn form(&mut self, _form: &Form) -> Answer<Option<BTreeMap<String, craft_plugin::Value>>> {

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use effectcraft_engine::Session;
@@ -39,20 +39,15 @@ pub(crate) fn session() -> Session {
     session
 }
 
-fn load(slot: &'static OnceLock<ProcessDir>, make: impl FnOnce() -> ProcessDir) {
+fn load(session: &Session, slot: &'static OnceLock<ProcessDir>, make: impl FnOnce() -> ProcessDir) {
     let dir = slot.get_or_init(make);
-    static LOADED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-    let mut loaded = LOADED.lock().unwrap();
-    if !loaded.contains(&dir.path().to_path_buf()) {
-        effectcraft_plugin::plugins().expect("plugins are installed").load_for_session(dir.path()).expect("the plugin loads");
-        loaded.push(dir.path().to_path_buf());
-    }
+    effectcraft_plugin::plugins(session).expect("plugins are installed").load_for_session(dir.path()).expect("the plugin loads");
 }
 
 fn halo_session() -> Session {
     static HALO: OnceLock<ProcessDir> = OnceLock::new();
     let mut session = session();
-    load(&HALO, || {
+    load(&session, &HALO, || {
         let halo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/halo");
         let manifest: Value = serde_json::from_slice(&std::fs::read(halo.join("plugin.json")).unwrap()).unwrap();
         bundle(&wasm(&halo, "halo"), manifest)
@@ -263,9 +258,9 @@ pub(crate) static STAMP_TOOL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub(crate) const PROBE: &str = "test.viewer-tool-ui";
 
-pub(crate) fn load_probe() {
+pub(crate) fn load_probe(session: &Session) {
     static BUNDLE: OnceLock<ProcessDir> = OnceLock::new();
-    load(&BUNDLE, || {
+    load(session, &BUNDLE, || {
         let probe = craft_plugin_host::testing::probe_dir();
         let manifest = json!({"id": PROBE, "name": "Probe", "version": "1.0.0", "api": 3, "entry": {"wasm": "plugin.wasm"}, "permissions": ["document.read", "document.write"]});
         bundle(&wasm(probe, "probe"), manifest)
@@ -273,9 +268,8 @@ pub(crate) fn load_probe() {
 }
 
 pub(crate) fn probe_session() -> Session {
-    let mut session = session();
-    load_probe();
-    effectcraft_plugin::install(&mut session, Some(config()));
+    let session = session();
+    load_probe(&session);
     session
 }
 
@@ -284,7 +278,7 @@ pub(crate) const WORDS: &str = "test.words";
 pub(crate) fn words_session() -> Session {
     static BUNDLE: OnceLock<ProcessDir> = OnceLock::new();
     let mut session = session();
-    load(&BUNDLE, || {
+    load(&session, &BUNDLE, || {
         let manifest = json!({
             "id": WORDS,
             "name": "Words",
@@ -546,7 +540,7 @@ fn a_plugin_control_row_with_a_timer_draws_again_without_any_input() {
 fn a_control_row_of_a_plugin_built_against_the_sdk_before_row_events_still_draws_in_effect_controls() {
     static CURVES: OnceLock<ProcessDir> = OnceLock::new();
     let mut session = session();
-    load(&CURVES, || {
+    load(&session, &CURVES, || {
         let curves = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/curves");
         let manifest: Value = serde_json::from_slice(&std::fs::read(curves.join("plugin.json")).unwrap()).unwrap();
         bundle(&wasm(&curves, "curves"), manifest)
@@ -572,7 +566,7 @@ fn asked_title(harness: &Harness<'_, EffectcraftApp>) -> Option<String> {
 
 fn answered(harness: &mut Harness<'_, EffectcraftApp>) -> String {
     settle(harness, |h| asked_title(h).is_none() && h.state().plugin_ui.panels.idle());
-    let data = effectcraft_plugin::plugins().unwrap().get("test.viewer-tool-ui").unwrap().data_dir.join("form.json");
+    let data = effectcraft_plugin::plugins(&harness.state().session).unwrap().get("test.viewer-tool-ui").unwrap().data_dir.join("form.json");
     std::fs::read_to_string(data).unwrap()
 }
 

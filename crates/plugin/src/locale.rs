@@ -20,7 +20,7 @@ pub fn set_locale(session: &mut Session, language: &str) {
         *applied = locale.clone();
     }
     craft_plugin_host::set_locale(&locale);
-    if crate::plugins().is_some()
+    if crate::plugins(session).is_some()
         && let Err(error) = session.execute("plugin.reload", json!({}))
     {
         log::warn!("plug-ins were not restarted for the language {locale}: {error}");

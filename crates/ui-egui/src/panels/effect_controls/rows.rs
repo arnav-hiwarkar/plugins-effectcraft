@@ -793,7 +793,7 @@ fn custom_control(
 
 fn button_row(app: &mut EffectcraftApp, ui: &mut egui::Ui, layer: &Layer, prop: &Property, fx: &FxScope, r: Rect) {
     let param = format!("{}{}", fx.path, prop.match_id);
-    let Some(declared) = effectcraft_plugin::plugin_param(fx.effect, &param) else { return };
+    let Some(declared) = effectcraft_plugin::plugin_param(&app.session, fx.effect, &param) else { return };
     let mut row = ui.new_child(egui::UiBuilder::new().scope_id(ui.scope_id().with(("ec-button", prop.uid))).max_rect(r.shrink2(vec2(0.0, 1.0))));
     let enabled = row.is_enabled();
     let scope = format!("effectControls.prop.{}.button", prop.uid);

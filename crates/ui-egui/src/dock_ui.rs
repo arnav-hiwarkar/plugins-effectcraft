@@ -329,7 +329,8 @@ impl EffectcraftApp {
             .panels()
             .into_iter()
             .map(|panel| {
-                let plugin = panels::plugin_view::running_panel(self, panel).and_then(|item| effectcraft_plugin::panel_spec(&item.plugin, &item.id));
+                let plugin =
+                    panels::plugin_view::running_panel(self, panel).and_then(|item| effectcraft_plugin::panel_spec(&self.session, &item.plugin, &item.id));
                 SpecRow {
                     panel: panel.id(),
                     label: titles.iter().find(|(p, _)| *p == panel).map_or_else(|| Self::logical_label(panel), |(_, t)| t.clone()),

@@ -37,6 +37,9 @@ pub trait PluginSide: Send + Sync {
 
     /// The running plugin `id` as a project saves it: its version, the digest of its build and its name.
     fn installed(&self, id: &str) -> Option<effectcraft_project::PluginUse>;
+
+    /// This value as itself, for the host that set it to find its own type again.
+    fn into_any(self: std::sync::Arc<Self>) -> std::sync::Arc<dyn std::any::Any + Send + Sync>;
 }
 
 #[cfg(test)]
@@ -61,6 +64,10 @@ impl PluginSide for Asks {
 
     fn installed(&self, _: &str) -> Option<effectcraft_project::PluginUse> {
         None
+    }
+
+    fn into_any(self: std::sync::Arc<Self>) -> std::sync::Arc<dyn std::any::Any + Send + Sync> {
+        self
     }
 }
 

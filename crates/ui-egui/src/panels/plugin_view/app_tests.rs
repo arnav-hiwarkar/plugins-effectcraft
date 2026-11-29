@@ -76,7 +76,7 @@ fn a_panel_key_waits_while_a_file_dialog_is_up() {
         &wasm(&source, "modal-key-probe"),
         json!({"id": ID, "name": "Modal Shortcut Probe", "version": "1.0.0", "api": 3, "entry": {"wasm": "plugin.wasm"}}),
     );
-    let plugins = effectcraft_plugin::plugins().unwrap();
+    let plugins = effectcraft_plugin::plugins(&s).unwrap();
     plugins.load_for_session(probe.path()).unwrap();
     effectcraft_plugin::install(&mut s, None);
     let mut harness = harness(s);

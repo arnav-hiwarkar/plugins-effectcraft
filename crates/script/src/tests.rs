@@ -797,6 +797,9 @@ fn scripts_cant_install_approve_or_unsandbox_plugins() {
         fn installed(&self, _: &str) -> Option<effectcraft_engine::project::PluginUse> {
             None
         }
+        fn into_any(self: std::sync::Arc<Self>) -> std::sync::Arc<dyn std::any::Any + Send + Sync> {
+            self
+        }
     }
     let mut s = session();
     s.plugins = Some(std::sync::Arc::new(Reached));

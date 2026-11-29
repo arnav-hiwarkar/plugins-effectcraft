@@ -312,7 +312,8 @@ fn typed_text_in_a_plugin_panel_survives_a_slow_reply_that_echoes_older_text() {
         let input = h.query_all(egui_kittest::kittest::by().role(egui::accesskit::Role::TextInput)).find(|node| within.contains(node.rect().center()));
         input.and_then(|node| node.accesskit_node().value()).unwrap_or_default()
     };
-    let hold = effectcraft_plugin::plugins().expect("plugins are installed").get(PROBE).expect("the probe runs").bundle.dir.join("hold-notes");
+    let hold =
+        effectcraft_plugin::plugins(&harness.state().session).expect("plugins are installed").get(PROBE).expect("the probe runs").bundle.dir.join("hold-notes");
     std::fs::write(&hold, "").expect("hold the notes panel's call");
     type_note(&mut harness, "slow", "a");
     until(&mut harness, "the first call held by the plugin", |h| h.state().plugin_ui.panels.busy(&owner));
