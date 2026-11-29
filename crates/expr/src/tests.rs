@@ -52,8 +52,8 @@ fn fx() -> Fx {
     let mut a = solid(&mut p, &comp, "A", [1.0, 0.0, 0.0], 20, 20);
     a.props.prop_mut(POS).unwrap().value = Value::Vec3([50.0, 40.0, 0.0]);
     a.props.prop_mut(ROT).unwrap().keys = vec![Keyframe::new(Tick::ZERO, Value::Scalar(0.0)), Keyframe::new(secs(1.0), Value::Scalar(90.0))];
-    let spec = effectcraft_effects::find("ec.control.slider").unwrap();
-    let mut slider = group_push(&mut p, |ids| effectcraft_effects::instantiate(spec, ids, "Slider Control", [20.0, 20.0]));
+    let spec = effectcraft_effects::builtin("ec.control.slider").unwrap();
+    let mut slider = group_push(&mut p, |ids| effectcraft_effects::builtin_instance(spec, ids, "Slider Control", [20.0, 20.0]));
     slider.prop_mut("slider").unwrap().value = Value::Scalar(42.0);
     a.props.sub_mut("effects").unwrap().children.push(slider.into());
     let mask = group_push(&mut p, |ids| build::mask(ids, "Mask 1", ShapePath::rect([10.0, 10.0], 10.0, 10.0), MaskMode::Add, [255, 0, 0]));
@@ -1380,6 +1380,7 @@ fn source_dimensions_follow_media_replacement() {
         comp: c,
         time: Tick::ZERO,
         expr: Some(&Expressions),
+        effects: None,
         footage: None,
         property_overrides: &[],
         media_overrides: &[media],
@@ -1414,10 +1415,10 @@ fn colour_result_keeps_alpha() {
 #[test]
 fn checkbox_and_dropdown_results() {
     let mut f = fx();
-    let spec = effectcraft_effects::find("ec.control.checkbox").unwrap();
-    let cb = group_push(&mut f.p, |ids| effectcraft_effects::instantiate(spec, ids, "Checkbox Control", [20.0, 20.0]));
-    let spec = effectcraft_effects::find("ec.control.dropdown").unwrap();
-    let dd = group_push(&mut f.p, |ids| effectcraft_effects::instantiate(spec, ids, "Dropdown Menu Control", [20.0, 20.0]));
+    let spec = effectcraft_effects::builtin("ec.control.checkbox").unwrap();
+    let cb = group_push(&mut f.p, |ids| effectcraft_effects::builtin_instance(spec, ids, "Checkbox Control", [20.0, 20.0]));
+    let spec = effectcraft_effects::builtin("ec.control.dropdown").unwrap();
+    let dd = group_push(&mut f.p, |ids| effectcraft_effects::builtin_instance(spec, ids, "Dropdown Menu Control", [20.0, 20.0]));
     let fxg = f.layer_mut(f.b).props.sub_mut("effects").unwrap();
     fxg.children.push(cb.into());
     fxg.children.push(dd.into());
@@ -1625,6 +1626,7 @@ fn text_expression_selector_values() {
             comp: c,
             time: Tick::ZERO,
             expr: Some(&Expressions),
+            effects: None,
             footage: None,
             property_overrides: &[],
             media_overrides: &[],
@@ -1715,6 +1717,78 @@ fn sample_image_notes_the_files_it_reads() {
         let files = log.into_files();
         assert_eq!(files.files().iter().map(|f| &*f.path).collect::<Vec<_>>(), ["/clip.png"], "{pass}");
         assert!(files.is_complete(), "{pass}");
+    }
+}
+
+/// An Audio Levels expression that samples a layer sees the plug-in effects of the registry the
+/// mix is given.
+#[test]
+fn an_audio_expression_samples_a_layer_through_the_mix_registry() {
+    use effectcraft_effects::Effects;
+    use effectcraft_render::audio::{AudioSources, mix_comp};
+    /// Footage audio that is a constant half on both channels.
+    struct Hum;
+    impl effectcraft_render::FootageSource for Hum {
+        fn frame(&self, _: ItemId, _: &effectcraft_project::Footage, _: Tick) -> Option<std::sync::Arc<effectcraft_render::Image>> {
+            None
+        }
+        fn audio(&self, _: ItemId, _: &effectcraft_project::Footage, _: Tick, frames: usize, _: u32) -> Option<Vec<f32>> {
+            Some(vec![0.5; frames * 2])
+        }
+    }
+    let id = "test.expr.paint-green";
+    let effects = Effects::default();
+    effects.register(painted_green(id));
+    let mut p = Project::default();
+    let comp = Comp::new(20, 20, FrameRate::FPS_30, secs(1.0));
+    let mut probe = solid(&mut p, &comp, "Probe", [1.0, 0.0, 0.0], 20, 20);
+    let instance = group_push(&mut p, |ids| effects.instantiate(effects.find(id).unwrap(), ids, "Paint", [20.0, 20.0]));
+    probe.props.sub_mut("effects").unwrap().children.push(instance.into());
+    let footage = effectcraft_project::Footage { path: "/hum.wav".into(), has_audio: true, ..Default::default() };
+    let item = p.add_item("Hum", Label::SeaFoam, None, ItemKind::Footage(footage));
+    let mut hum = build::layer(&mut p, &comp, "Hum", LayerSource::Footage { item }, (0, 0), None);
+    hum.props.prop_mut("audio/levels").unwrap().expr =
+        Some(Expression { text: "thisComp.layer('Probe').sampleImage([10, 10])[1] > 0.5 ? [0, 0] : [-192, -192]".into(), enabled: true });
+    let mut comp = comp;
+    comp.layers = vec![probe, hum].into();
+    let cid = p.add_item("C", Label::Sandstone, None, ItemKind::Comp(comp.into()));
+    let loudest = |effects: &Effects| {
+        let sources = AudioSources { project: &p, footage: &Hum, effects, expr: Some(&Expressions), rate: 8000 };
+        mix_comp(&sources, cid, Tick::ZERO, 80).into_iter().fold(0.0f32, f32::max)
+    };
+    assert!(loudest(&effects) > 0.25, "the sample sees the plug-in effect: {}", loudest(&effects));
+    assert!(loudest(Effects::none()) < 1e-6, "without it the sampled layer stays red");
+}
+
+fn painted_green(id: &str) -> effectcraft_effects::dynamic::DynamicEffect {
+    effectcraft_effects::dynamic::DynamicEffect {
+        owner: "test.expr".into(),
+        owner_name: "Test Plug-in".into(),
+        version: "1.0.0".into(),
+        id: id.into(),
+        name: id.into(),
+        category: "Test".into(),
+        params: Vec::new(),
+        render: Box::new(|_, mut buf| {
+            buf.img.data.iter_mut().for_each(|px| *px = [0.0, 1.0, 0.0, 1.0]);
+            buf
+        }),
+        shader: None,
+        gpu: None,
+        time_dependent: false,
+        reads_other_frames: false,
+        reads_comp_scene: false,
+        reads_masks: false,
+        reads_param_history: false,
+        presets: Vec::new(),
+        revision: 1,
+        files: None,
+        margin: None,
+        state_version: 0,
+        migrate: None,
+        param_state: None,
+        aux: Vec::new(),
+        identity: None,
     }
 }
 
@@ -1916,8 +1990,8 @@ fn implicit_source_follows_the_current_layer() {
 fn layer_control_property_stands_for_its_layer() {
     let mut f = fx();
     // Layer A gets a Layer Control ("Map") that points at layer B (#809).
-    let spec = effectcraft_effects::find("ec.control.layer").unwrap();
-    let mut map = group_push(&mut f.p, |ids| effectcraft_effects::instantiate(spec, ids, "Map", [20.0, 20.0]));
+    let spec = effectcraft_effects::builtin("ec.control.layer").unwrap();
+    let mut map = group_push(&mut f.p, |ids| effectcraft_effects::builtin_instance(spec, ids, "Map", [20.0, 20.0]));
     map.prop_mut("layer").unwrap().value = Value::Layer(Some(f.b.0));
     f.p.comp_mut(f.cid).unwrap().layers[0].props.sub_mut("effects").unwrap().children.push(map.into());
     // effect("Map")(1) is the layer itself: its name, index, transform and value.
@@ -1933,8 +2007,8 @@ fn an_empty_layer_control_stands_for_its_own_layer() {
     // In After Effects a Layer Control set to None gives the layer the effect is on: truthy, named
     // and callable as that layer. Rigs test it with `L ? … : …` and then read `L.sourceRectAtTime`.
     let mut f = fx();
-    let spec = effectcraft_effects::find("ec.control.layer").unwrap();
-    let mut map = group_push(&mut f.p, |ids| effectcraft_effects::instantiate(spec, ids, "Map", [20.0, 20.0]));
+    let spec = effectcraft_effects::builtin("ec.control.layer").unwrap();
+    let mut map = group_push(&mut f.p, |ids| effectcraft_effects::builtin_instance(spec, ids, "Map", [20.0, 20.0]));
     map.prop_mut("layer").unwrap().value = Value::Layer(None);
     f.p.comp_mut(f.cid).unwrap().layers[0].props.sub_mut("effects").unwrap().children.push(map.into());
     assert_close!(f.num("effect('Map')(1) ? 1 : 0", 0.0), 1.0);
@@ -1949,10 +2023,10 @@ fn a_layer_parameters_own_expression_reads_its_layer() {
     // An expression on the layer parameter itself: `thisProperty.value` and
     // `thisProperty.valueAtTime(time)` give the layer, as reads from other properties do.
     let mut f = fx();
-    let spec = effectcraft_effects::find("ec.control.layer").unwrap();
-    let mut empty = group_push(&mut f.p, |ids| effectcraft_effects::instantiate(spec, ids, "Empty", [20.0, 20.0]));
+    let spec = effectcraft_effects::builtin("ec.control.layer").unwrap();
+    let mut empty = group_push(&mut f.p, |ids| effectcraft_effects::builtin_instance(spec, ids, "Empty", [20.0, 20.0]));
     empty.prop_mut("layer").unwrap().value = Value::Layer(None);
-    let mut set = group_push(&mut f.p, |ids| effectcraft_effects::instantiate(spec, ids, "Set", [20.0, 20.0]));
+    let mut set = group_push(&mut f.p, |ids| effectcraft_effects::builtin_instance(spec, ids, "Set", [20.0, 20.0]));
     set.prop_mut("layer").unwrap().value = Value::Layer(Some(f.b.0));
     let fx_group = f.p.comp_mut(f.cid).unwrap().layers[0].props.sub_mut("effects").unwrap();
     fx_group.children.push(empty.into());
@@ -2265,8 +2339,8 @@ fn bench_evaluation() {
 /// 10 at 0 s, 50 at 2 s.
 fn old_ball_action() -> Fx {
     let mut f = fx();
-    let spec = effectcraft_effects::find("ec.sim.ccballaction").unwrap();
-    let mut g = group_push(&mut f.p, |ids| effectcraft_effects::instantiate(spec, ids, "CC Ball Action", [20.0, 20.0]));
+    let spec = effectcraft_effects::builtin("ec.sim.ccballaction").unwrap();
+    let mut g = group_push(&mut f.p, |ids| effectcraft_effects::builtin_instance(spec, ids, "CC Ball Action", [20.0, 20.0]));
     let sm = g.prop_mut("scatterMotion").unwrap();
     sm.value = Value::Scalar(37.0);
     sm.keys = vec![Keyframe::new(Tick::ZERO, Value::Scalar(10.0)), Keyframe::new(secs(2.0), Value::Scalar(50.0))];
@@ -2323,9 +2397,9 @@ fn every_in_group_alias_resolves_by_its_old_name() {
         if old.contains('/') || new.contains('/') {
             continue;
         }
-        let Some(spec) = effectcraft_effects::find(effect) else { continue };
+        let Some(spec) = effectcraft_effects::builtin(effect) else { continue };
         let mut f = fx();
-        let g = group_push(&mut f.p, |ids| effectcraft_effects::instantiate(spec, ids, "Probe", [20.0, 20.0]));
+        let g = group_push(&mut f.p, |ids| effectcraft_effects::builtin_instance(spec, ids, "Probe", [20.0, 20.0]));
         f.p.comp_mut(f.cid).unwrap().layers[0].props.sub_mut("effects").unwrap().children.push(g.into());
         let (new_name, kind) = {
             let l = &f.p.comp(f.cid).unwrap().layers[0];

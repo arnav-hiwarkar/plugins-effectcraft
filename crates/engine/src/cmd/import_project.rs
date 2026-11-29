@@ -62,7 +62,7 @@ fn import_project(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_p(p, "path").ok_or_else(|| bad(C, "missing `path` (.ecproj)"))?.to_string();
     let (mut sub, saved_by) = read_project(s, &path)?;
     // (channel selection can't be animated, as in After Effects: said with the import's warnings)
-    let crate::Upgraded { lost, kept } = crate::upgrade_effects(&mut sub);
+    let crate::Upgraded { lost, kept } = crate::upgrade_effects(&s.effects, &mut sub);
     let file = std::path::Path::new(&path);
     // Existing freezes can have been created with the stored path or its resolved form.
     let mut freezes = crate::roto::imported_object_matte_freezes(&sub);
@@ -75,7 +75,7 @@ fn import_project(s: &mut Session, p: &Value) -> Result<Value> {
     }
     freezes.extend(crate::roto::imported_object_matte_freezes(&sub));
     essential::offset_ids(&mut sub, base);
-    let preserved = crate::roto::rekey_imported_object_mattes(&mut sub, base, freezes, s.expr.as_deref(), s.services.as_ref(), &s.stored_paths);
+    let preserved = crate::roto::rekey_imported_object_mattes(&mut sub, base, freezes, s.expr.as_deref(), &s.effects, s.services.as_ref(), &s.stored_paths);
     let roots: Vec<ItemId> = root_comps(&sub);
     let folder_name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Imported Project".into());
     let (folder, items) = s.edit("Import Project", None, |proj, st| {

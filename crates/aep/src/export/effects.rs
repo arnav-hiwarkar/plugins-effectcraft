@@ -619,7 +619,7 @@ fn plan_mesh(g: &PropGroup, pdefs: &HashMap<u16, ParDef>, size: (f64, f64), here
 fn report_unmapped(g: &PropGroup, (effect, spec): (&str, &EffectMap), size: (f64, f64), here: &str, col: &mut Collector) {
     let mut next = 1;
     let fresh = |size: [f64; 2], next: &mut u64| {
-        effectcraft_effects::find(effect).map(|s| effectcraft_effects::instantiate(s, &mut effectcraft_project::build::Ids(next), &g.name, size))
+        effectcraft_effects::builtin(effect).map(|s| effectcraft_effects::builtin_instance(s, &mut effectcraft_project::build::Ids(next), &g.name, size))
     };
     // A default that depends on the layer size (a centre point) is not compared: the size an
     // effect was added at is not known here.
@@ -1280,9 +1280,9 @@ mod tests {
     }
 
     fn group(effect: &str, text: (&str, &str)) -> PropGroup {
-        let spec = effectcraft_effects::find(effect).expect("the effect");
+        let spec = effectcraft_effects::builtin(effect).expect("the effect");
         let mut next = 1;
-        let mut g = effectcraft_effects::instantiate(spec, &mut effectcraft_project::build::Ids(&mut next), "fx", [100.0, 100.0]);
+        let mut g = effectcraft_effects::builtin_instance(spec, &mut effectcraft_project::build::Ids(&mut next), "fx", [100.0, 100.0]);
         g.prop_mut(text.0).expect("the text parameter").value = Value::Str(text.1.to_string());
         g
     }

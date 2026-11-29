@@ -6,6 +6,7 @@ use std::sync::Arc;
 use craft_lottie::model::{Asset, Effect, Layer as LottieLayer, LayerContent, Mask, Transform};
 use craft_lottie::{Animated, Animation, Json};
 use effectcraft_color::Label;
+use effectcraft_effects::Effects;
 use effectcraft_keyframe::{ShapePath, Value};
 use effectcraft_project::build::{self, Ids};
 use effectcraft_project::{
@@ -63,6 +64,7 @@ fn document(bytes: &[u8]) -> Result<Animation, LottieError> {
 }
 
 struct Ctx<'a> {
+    effects: &'a Effects,
     im: Im,
     assets: BTreeMap<String, (ItemId, Option<(u32, u32)>)>,
     fonts: Vec<(String, String, String)>,
@@ -106,6 +108,7 @@ fn external_image(stored: &str, base_dir: &str) -> Result<String, String> {
 /// composition. `store` saves embedded images and returns the file path to use;
 /// `base_dir` resolves external image references.
 pub fn import(
+    effects: &Effects,
     project: &mut Project,
     bytes: &[u8],
     fallback_name: &str,
@@ -120,8 +123,17 @@ pub fn import(
     let name = doc.name.as_deref().filter(|n| !n.is_empty()).unwrap_or(fallback_name).to_string();
     let ip = doc.in_point.unwrap_or(0.0);
     let op = doc.out_point.unwrap_or(ip + fr).max(ip + 1.0);
-    let mut cx =
-        Ctx { im: Im { tb, warnings: vec![] }, assets: BTreeMap::new(), fonts: vec![], store, base_dir, items: vec![], folder: None, name: name.clone() };
+    let mut cx = Ctx {
+        effects,
+        im: Im { tb, warnings: vec![] },
+        assets: BTreeMap::new(),
+        fonts: vec![],
+        store,
+        base_dir,
+        items: vec![],
+        folder: None,
+        name: name.clone(),
+    };
     for fo in doc.fonts.as_ref().and_then(|f| f.list.as_deref()).unwrap_or_default() {
         // Every text key referring to the font copies its family and style: keep them to
         // a font name's length.
@@ -326,7 +338,7 @@ fn masks(im: &Im, ids: &mut Ids, list: &[Mask], g: &mut PropGroup) {
     }
 }
 
-fn effects(im: &mut Im, ids: &mut Ids, list: &[Effect], g: &mut PropGroup, size: [f64; 2]) {
+fn effects(registry: &Effects, im: &mut Im, ids: &mut Ids, list: &[Effect], g: &mut PropGroup, size: [f64; 2]) {
     for e in list {
         let ty = e.kind.and_then(|t| u64::try_from(t).ok()).unwrap_or(0);
         let params: &[Effect] = e.values.as_deref().unwrap_or_default();
@@ -337,8 +349,8 @@ fn effects(im: &mut Im, ids: &mut Ids, list: &[Effect], g: &mut PropGroup, size:
             im.warn(format!("effect `{nm}` (type {ty}) is not supported (skipped)"));
             continue;
         };
-        let Some(spec) = effectcraft_effects::find(map.id) else { continue };
-        let mut fg = effectcraft_effects::instantiate(spec, ids, nm, size);
+        let Some(spec) = registry.find(map.id) else { continue };
+        let mut fg = registry.instantiate(spec, ids, nm, size);
         if e.enabled == Some(0) {
             fg.enabled = false;
         }
@@ -496,7 +508,7 @@ fn build_layers(cx: &mut Ctx, project: &mut Project, comp: &mut Comp, layers: &[
         if let Some(list) = &j.effects
             && let Some(g) = l.props.sub_mut("effects")
         {
-            effects(&mut cx.im, &mut ids, list, g, [size.0 as f64, size.1 as f64]);
+            effects(cx.effects, &mut cx.im, &mut ids, list, g, [size.0 as f64, size.1 as f64]);
         }
         if j.extra.get("sy").and_then(Json::as_array).is_some_and(|a| !a.is_empty()) {
             cx.im.warn(format!("{name}: layer styles are not imported"));

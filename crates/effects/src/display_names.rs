@@ -1,5 +1,5 @@
 //! Display naming must not change file, command or script identities.
-use crate::{find, instantiate, lookup, name_matches};
+use crate::{builtin, builtin_instance, name_matches};
 use effectcraft_project::build::Ids;
 
 const RENAMED: &[(&str, &str, &str)] = &[
@@ -80,16 +80,16 @@ const RENAMED: &[(&str, &str, &str)] = &[
 #[test]
 fn descriptive_names_keep_every_legacy_lookup_and_search() {
     for &(id, old, new) in RENAMED {
-        let spec = find(id).unwrap();
+        let spec = builtin(id).unwrap();
         assert_eq!(spec.name, new, "{id}");
         for query in [id.to_string(), old.to_string(), old.to_lowercase(), new.to_string()] {
-            assert_eq!(lookup(&query).map(|s| s.id), Some(id), "{query}");
+            assert_eq!(crate::Effects::none().lookup(&query).map(|s| s.id), Some(id), "{query}");
         }
         assert!(name_matches(spec, &old.to_lowercase()), "{old}");
         assert!(name_matches(spec, &new.to_lowercase()), "{new}");
     }
     for alias in ["Keylight", "Keylight (1.2)", "Key Light"] {
-        assert_eq!(lookup(alias).map(|s| s.id), Some("ec.keying.keylight"));
+        assert_eq!(crate::Effects::none().lookup(alias).map(|s| s.id), Some("ec.keying.keylight"));
     }
 }
 
@@ -109,11 +109,11 @@ fn descriptive_display_names_do_not_collide() {
 #[test]
 fn legacy_instance_names_and_parameter_data_survive_refresh() {
     for &(id, old, _) in RENAMED {
-        let spec = find(id).unwrap();
+        let spec = builtin(id).unwrap();
         for stored in [old.to_string(), format!("{old} 2"), "My custom instance".to_string()] {
             let mut next = 1;
             let mut ids = Ids(&mut next);
-            let mut instance = instantiate(spec, &mut ids, &stored, [128.0, 72.0]);
+            let mut instance = builtin_instance(spec, &mut ids, &stored, [128.0, 72.0]);
             let before = serde_json::to_value(&instance).unwrap();
             crate::migrate::upgrade_instance(spec, &mut instance, &mut ids, [128.0, 72.0]);
             assert_eq!(instance.name, stored, "{id}: never rewrite a stored instance name");

@@ -3,7 +3,7 @@ use crate::{EffectEnv, EffectHost, LayerPixels, MaskShape, Params};
 
 /// Run with point defaults scaled to the layer size.
 pub(crate) fn run_env(id: &str, set: &[(&str, Value)], img: Image, time: f64, env: EffectEnv) -> Buf {
-    let s = crate::find(id).unwrap();
+    let s = crate::builtin(id).unwrap();
     let ls = [img.width as f64, img.height as f64];
     let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
     for p in &s.params {
@@ -203,7 +203,7 @@ fn write_on_and_glue_gun_draw_at_brush() {
 #[test]
 fn brush_size_goes_up_to_200() {
     for id in ["ec.generate.writeon", "ec.generate.stroke"] {
-        let spec = crate::find(id).unwrap();
+        let spec = crate::builtin(id).unwrap();
         let size = spec.params.iter().find(|p| p.id == "brushSize").unwrap();
         assert!(matches!(size.ui, ParamUi::Slider { min, max, .. } if min == 0.0 && max == 200.0), "{id}: {:?}", size.ui);
     }
@@ -234,7 +234,7 @@ fn write_on_accumulates_a_stroke_along_the_animated_brush() {
             None
         }
         fn params_at(&self, t: f64) -> Option<Params> {
-            let s = crate::find("ec.generate.writeon").unwrap();
+            let s = crate::builtin("ec.generate.writeon").unwrap();
             let mut p = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
             for (k, v) in self.at(t) {
                 p.values.insert(k.to_string(), v);

@@ -9,7 +9,7 @@ fn installed(root: &Path, id: &str) -> (Plugins, tempfile::TempDir) {
     std::fs::copy(super::probe_wasm(), source.path().join("probe.wasm")).unwrap();
     let manifest = json!({"id": id, "name": "Trust", "version": "1.0.0", "api": 3, "entry": {"wasm": "probe.wasm"}});
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
-    let plugins = Plugins::open(root, false);
+    let plugins = Plugins::open(root, false, Default::default());
     let shown = plugins.install(source.path()).unwrap();
     super::approve(&plugins, &shown);
     assert!(plugins.get(id).is_some());
@@ -22,7 +22,6 @@ fn listed(plugins: &Plugins, id: &str) -> PluginInfo {
 
 #[test]
 fn plugins_that_were_live_when_the_app_closed_unexpectedly_stay_off_until_turned_back_on() {
-    let _exclusive = super::exclusive();
     let root = tempfile::tempdir().unwrap();
     let id = "test.trust-crash";
     let (first, _source) = installed(root.path(), id);
@@ -30,7 +29,7 @@ fn plugins_that_were_live_when_the_app_closed_unexpectedly_stay_off_until_turned
     drop(first);
     craft_plugin_host::Registry::open(root.path(), &effectcraft_plugin::app()).mark_running(&BTreeMap::from([(id.to_string(), running)])).unwrap();
 
-    let next = Plugins::open(root.path(), false);
+    let next = Plugins::open(root.path(), false, Default::default());
     assert!(next.get(id).is_none());
     let info = listed(&next, id);
     assert_eq!(info.state, PluginState::Quarantined);
@@ -41,7 +40,6 @@ fn plugins_that_were_live_when_the_app_closed_unexpectedly_stay_off_until_turned
 
 #[test]
 fn an_uninstalled_bundle_stays_on_disk_until_its_running_handle_is_dropped() {
-    let _exclusive = super::exclusive();
     let root = tempfile::tempdir().unwrap();
     let id = "test.trust-lease";
     let (plugins, source) = installed(root.path(), id);
@@ -65,7 +63,7 @@ fn an_uninstalled_bundle_stays_on_disk_until_its_running_handle_is_dropped() {
 
 #[test]
 fn approval_requires_the_reviewed_digest_and_installation() {
-    let app = super::app_exclusive("test.trust-approval", &[]);
+    let app = super::app("test.trust-approval", &[]);
     let mut session = app.session;
     let id = "test.trust-reviewed";
     let source = tempfile::tempdir().unwrap();
@@ -100,7 +98,6 @@ fn approval_requires_the_reviewed_digest_and_installation() {
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_native_run_marker_survives_refresh_and_quarantines_the_run_after_an_unclean_exit() {
-    let _exclusive = super::exclusive();
     super::native_helper::stage_helper();
     let root = tempfile::tempdir().unwrap();
     let source = tempfile::tempdir().unwrap();
@@ -111,31 +108,30 @@ fn a_native_run_marker_survives_refresh_and_quarantines_the_run_after_an_unclean
     let id = "test.trust-native-marker";
     let manifest = json!({"id": id, "name": "Native", "version": "1.0.0", "api": 3, "entry": {"native": {target: file.to_str().unwrap()}}});
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
-    let first = Plugins::open(root.path(), false);
+    let first = Plugins::open(root.path(), false, Default::default());
     let shown = first.install(source.path()).unwrap();
     assert_eq!(super::approve(&first, &shown).state, PluginState::Running);
 
     first.reload();
-    let concurrent = Plugins::open(root.path(), false);
+    let concurrent = Plugins::open(root.path(), false, Default::default());
     assert_eq!(listed(&concurrent, id).state, PluginState::Running);
     concurrent.end_run();
     drop(concurrent);
     drop(first);
 
-    let recovered = Plugins::open(root.path(), false);
+    let recovered = Plugins::open(root.path(), false, Default::default());
     assert_eq!(listed(&recovered, id).state, PluginState::Quarantined);
     assert!(recovered.get(id).is_none());
 }
 
 #[test]
 fn safe_mode_starts_no_plugin() {
-    let _exclusive = super::exclusive();
     let root = tempfile::tempdir().unwrap();
     let id = "test.trust-safe";
     let (first, _source) = installed(root.path(), id);
     drop(first);
 
-    let safe = Plugins::open(root.path(), true);
+    let safe = Plugins::open(root.path(), true, Default::default());
     assert!(safe.get(id).is_none());
     let info = listed(&safe, id);
     assert_eq!(info.state, PluginState::Disabled);
@@ -144,7 +140,6 @@ fn safe_mode_starts_no_plugin() {
 
 #[test]
 fn a_plugin_whose_files_changed_after_approval_waits_for_approval_again() {
-    let _exclusive = super::exclusive();
     let root = tempfile::tempdir().unwrap();
     let id = "test.trust-changed";
     let (plugins, _source) = installed(root.path(), id);
@@ -163,7 +158,6 @@ fn effect_ids(plugins: &Plugins, id: &str) -> Option<Vec<String>> {
 
 #[test]
 fn a_bundle_replaced_while_it_loads_never_runs_as_the_approved_one() {
-    let _exclusive = super::exclusive();
     let lumen = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/fixtures/lumen-glow-before-host-kernels.wasm")).unwrap();
     let id = "test.trust-replaced";
     for delay in 0..40u64 {
@@ -190,7 +184,6 @@ fn a_bundle_replaced_while_it_loads_never_runs_as_the_approved_one() {
 
 #[test]
 fn a_warm_start_runs_no_plugin_and_the_first_use_runs_only_the_one_used() {
-    let _exclusive = super::exclusive();
     struct NoHost;
     impl craft_plugin_host::CoreHost for NoHost {
         fn revision(&self) -> u64 {
@@ -354,7 +347,7 @@ fn a_warm_start_runs_no_plugin_and_the_first_use_runs_only_the_one_used() {
     let ids = ["test.lazy-a", "test.lazy-b", "test.lazy-c"];
     let sources: Vec<_> = ids.iter().map(|id| installed(root.path(), id).1).collect();
 
-    let warm = Plugins::open(root.path(), false);
+    let warm = Plugins::open(root.path(), false, Default::default());
     assert_eq!(ids.map(|id| warm.get(id).unwrap().plugin.started()), [false; 3]);
     assert_eq!(listed(&warm, ids[1]).state, PluginState::Running);
     assert!(listed(&warm, ids[1]).effects.iter().any(|effect| effect.id.ends_with("invert")));
@@ -371,8 +364,7 @@ fn a_warm_start_runs_no_plugin_and_the_first_use_runs_only_the_one_used() {
 
 #[test]
 fn a_session_plugin_reloads_the_entry_its_changed_manifest_names() {
-    let _exclusive = super::exclusive();
-    let plugins = Plugins::open(tempfile::tempdir().unwrap().path(), false);
+    let plugins = Plugins::open(tempfile::tempdir().unwrap().path(), false, Default::default());
     let source = tempfile::tempdir().unwrap();
     let id = "test.trust-session-entry";
     std::fs::copy(super::probe_wasm(), source.path().join("probe.wasm")).unwrap();
@@ -388,7 +380,6 @@ fn a_session_plugin_reloads_the_entry_its_changed_manifest_names() {
 
 #[test]
 fn a_first_use_that_cannot_load_its_module_shows_the_plugin_as_failed_with_the_reason() {
-    let _exclusive = super::exclusive();
     struct NoHost;
     impl craft_plugin_host::CoreHost for NoHost {
         fn revision(&self) -> u64 {
@@ -554,7 +545,7 @@ fn a_first_use_that_cannot_load_its_module_shows_the_plugin_as_failed_with_the_r
     drop(first);
     let compiled: Vec<_> = walk(root.path()).into_iter().filter(|path| path.extension().is_some_and(|extension| extension == "cwasm")).collect();
     compiled.iter().for_each(|path| std::fs::remove_file(path).unwrap());
-    let warm = Plugins::open(root.path(), false);
+    let warm = Plugins::open(root.path(), false, Default::default());
     std::fs::write(listed(&warm, id).path.join("notes.txt"), "added after start").unwrap();
     let used = warm.get(id).unwrap();
     let cx = craft_plugin_host::RasterCx { size: [1, 1], scale: 1.0, ..Default::default() };

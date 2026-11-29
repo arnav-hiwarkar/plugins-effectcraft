@@ -382,7 +382,7 @@ fn copy_properties(s: &mut Session) -> Result<Option<Value>> {
             keys.extend(pr.keys.iter().map(|k| KeyRef { layer: *lid, prop: *uid, time: k.time }));
         }
     }
-    let text = crate::keyframe_text::text(&s.project, comp, &keys, &statics);
+    let text = crate::keyframe_text::text(&s.effects, &s.project, comp, &keys, &statics);
     clear_clipboards(s);
     let mut n = 0;
     if !keys.is_empty() {

@@ -42,7 +42,7 @@ impl Accelerator for MockAccel {
             img
         })
     }
-    fn supports_effect(&self, _id: &str) -> bool {
+    fn supports_effect(&self, _: &crate::Effects, _id: &str) -> bool {
         self.effect_calls.fetch_add(1, Ordering::SeqCst);
         false
     }

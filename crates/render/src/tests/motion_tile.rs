@@ -31,9 +31,9 @@ fn tile_then_scale(p: &mut Project, l: &mut Layer, out: f64, scale: f64) {
         ("ec.stylize.motiontile", vec![("outputWidth", Value::Scalar(out)), ("outputHeight", Value::Scalar(out))]),
         ("ec.distort.transform", vec![("scaleHeight", Value::Scalar(scale)), ("scaleWidth", Value::Scalar(scale))]),
     ] {
-        let spec = effectcraft_effects::find(id).unwrap();
+        let spec = effectcraft_effects::builtin(id).unwrap();
         let mut next = p.next_id;
-        let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, size);
+        let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, size);
         p.next_id = next;
         for (k, v) in vals {
             g.prop_mut(k).unwrap().value = v;
@@ -142,9 +142,9 @@ fn adjustment_motion_tile_matches_the_after_effects_frames() {
                 vec![("scaleHeight", Value::Scalar(12.0)), ("scaleWidth", Value::Scalar(12.0)), ("position", Value::Vec2([1361.0, 540.0]))],
             ),
         ] {
-            let spec = effectcraft_effects::find(id).unwrap();
+            let spec = effectcraft_effects::builtin(id).unwrap();
             let mut next = p.next_id;
-            let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [1920.0, 1080.0]);
+            let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [1920.0, 1080.0]);
             p.next_id = next;
             for (k, v) in vals {
                 g.prop_mut(k).unwrap().value = v;

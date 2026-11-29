@@ -1,7 +1,7 @@
 //! GPU effects: the same steps as the CPU effects in `effectcraft-effects` (padding, blur
 //! radii, parameter conversions), with the pixel loops as compute kernels.
 
-use effectcraft_effects::{Buf, EffectCtx};
+use effectcraft_effects::{Buf, EffectCtx, Effects};
 use effectcraft_raster::Sampling;
 use effectcraft_render::FxStep;
 
@@ -10,11 +10,10 @@ use crate::ops;
 
 /// Effects with a GPU implementation (must equal `effectcraft_effects::GPU_EFFECTS`), plus the
 /// expression controls (pass-throughs) and plugin effects that ship WGSL kernels.
-pub fn supports(id: &str) -> bool {
+pub fn supports(effects: &Effects, id: &str) -> bool {
     effectcraft_effects::GPU_EFFECTS.contains(&id)
         || id.starts_with("ec.control.")
-        || effectcraft_effects::dynamic::get(id)
-            .is_some_and(|r| r.effect.shader.is_some() && r.effect.gpu.is_some() && r.gpu_planned.load(std::sync::atomic::Ordering::Relaxed))
+        || effects.get(id).is_some_and(|r| r.effect.shader.is_some() && r.effect.gpu.is_some() && r.gpu_planned.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// A layer buffer on the GPU (see [`Buf`]).
@@ -301,7 +300,7 @@ impl effectcraft_render::FxTarget for GpuFx<'_, '_> {
 }
 
 fn declined(steps: &[FxStep]) -> bool {
-    steps.iter().any(|step| effectcraft_effects::dynamic::get(step.spec.id).is_some_and(|registered| registered.gpu_declined(&step.ctx)))
+    steps.iter().any(|step| step.ctx.env.plugins().get(step.spec.id).is_some_and(|registered| registered.gpu_declined(&step.ctx)))
 }
 
 fn apply(e: &mut Enc, id: &str, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
@@ -309,7 +308,7 @@ fn apply(e: &mut Enc, id: &str, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
     if !effectcraft_effects::catalog::gpu_supported(id, ctx) {
         return None;
     }
-    if let Some(registered) = effectcraft_effects::dynamic::get(id) {
+    if let Some(registered) = ctx.env.plugins().get(id) {
         return crate::fx_plugin::apply(e, &registered, ctx, b);
     }
     match id {

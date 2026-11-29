@@ -250,10 +250,10 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
         let uid = match existing {
             Some(u) => u,
             None => {
-                let spec = effectcraft_effects::find(fx::ID).ok_or_else(|| EngineError::Other("Roto Brush effect missing".into()))?;
+                let spec = effectcraft_effects::builtin(fx::ID).ok_or_else(|| EngineError::Other("Roto Brush effect missing".into()))?;
                 let n = fxg.groups().filter(|g| is_roto(g)).count();
                 let name = if n == 0 { spec.name.to_string() } else { format!("{} {}", spec.name, n + 1) };
-                let g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), &name, size);
+                let g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), &name, size);
                 let u = g.uid;
                 fxg.children.push(g.into());
                 u
@@ -475,7 +475,8 @@ fn status(s: &mut Session, p: &Value) -> Result<Value> {
             Some(sg) => Some(sg),
             None if compute => {
                 let index = layer.effects().and_then(|f| f.groups().position(|x| x.uid == uid)).unwrap_or(0);
-                let mut src = rt::FrameSource::new(&s.project, s.footage.as_ref(), s.expr.as_deref(), &s.layer_cache, cid, &comp, &layer, index, size);
+                let mut src =
+                    rt::FrameSource::new(&s.project, &s.effects, s.footage.as_ref(), s.expr.as_deref(), &s.layer_cache, cid, &comp, &layer, index, size);
                 chain.ensure(frame, &mut |f| src.get(f), &|| false)
             }
             None => None,
@@ -581,7 +582,7 @@ fn object_matte_apply(s: &mut Session, p: &Value) -> Result<Value> {
         v.map(|v| v.round().clamp(0.0, om::MAX_REACH))
     };
     let (before, after) = (reach("before"), reach("after"));
-    let spec = effectcraft_effects::find(om::ID).ok_or_else(|| EngineError::Other("Object Matte effect missing".into()))?;
+    let spec = effectcraft_effects::builtin(om::ID).ok_or_else(|| EngineError::Other("Object Matte effect missing".into()))?;
     let label = if existing.is_some() { "Object Matte Prompt" } else { "Object Matte" };
     let uid = s.edit(label, None, |proj, _| {
         let mut next = proj.next_id;
@@ -593,7 +594,7 @@ fn object_matte_apply(s: &mut Session, p: &Value) -> Result<Value> {
             None => {
                 let n = fxg.groups().filter(|g| rt::is_object_matte(g)).count();
                 let name = if n == 0 { spec.name.to_string() } else { format!("{} {}", spec.name, n + 1) };
-                fresh.insert(effectcraft_effects::instantiate(spec, &mut Ids(&mut next), &name, size))
+                fresh.insert(effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), &name, size))
             }
         };
         let mut set = |path: &str, v: KV| {

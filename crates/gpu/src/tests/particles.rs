@@ -58,7 +58,7 @@ impl EffectHost for MovingProducer {
 }
 
 pub(crate) fn params(id: &str, vals: &[(&str, Value)]) -> Params {
-    let spec = effectcraft_effects::find(id).unwrap();
+    let spec = effectcraft_effects::builtin(id).unwrap();
     let size = [320.0, 240.0];
     let mut p = Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, size))).collect() };
     for (k, v) in vals {

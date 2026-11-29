@@ -23,7 +23,7 @@ fn on() -> Value {
 /// The effect alone on a buffer (`allow` = fraction of pixels allowed over 1e-3).
 fn direct(id: &str, vals: &[(&str, Value)], allow: f64) {
     let Some(g) = gpu() else { return };
-    let spec = effectcraft_effects::find(id).unwrap();
+    let spec = effectcraft_effects::builtin(id).unwrap();
     let size = [96.0, 48.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, size))).collect() };

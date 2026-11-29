@@ -59,8 +59,8 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
                     l.switches.solo = src.switches.solo;
                     // A 3D Layer Instance effect referencing the 3D layer: the solid shows its
                     // render (the 2D copy).
-                    let fx = effectcraft_effects::find("ec.3d.instance3d").ok_or_else(|| bad("layer.create", "the 3D Layer Instance effect is missing"))?;
-                    let mut g = effectcraft_effects::instantiate(fx, &mut Ids(&mut proj.next_id), fx.name, [comp.width as f64, comp.height as f64]);
+                    let fx = effectcraft_effects::builtin("ec.3d.instance3d").ok_or_else(|| bad("layer.create", "the 3D Layer Instance effect is missing"))?;
+                    let mut g = effectcraft_effects::builtin_instance(fx, &mut Ids(&mut proj.next_id), fx.name, [comp.width as f64, comp.height as f64]);
                     if let Some(pr) = g.get_mut("layer") {
                         pr.value = KV::Layer(Some(lid.0));
                     }

@@ -50,8 +50,8 @@ pub use effects::parse_looks;
 pub use effects::{color_stabilizer_maps, warning};
 #[cfg(test)]
 use effects::{tonemap, tonemap_inv};
+pub use lut::FileXform;
 pub(crate) use lut::cached_files;
-pub use lut::{FileXform, load_file};
 #[cfg(test)]
 pub use lut::{parse_file, parse_spi1d, parse_spi3d, parse_spimtx};
 pub use program::{ColorOp, Straight, color_program};

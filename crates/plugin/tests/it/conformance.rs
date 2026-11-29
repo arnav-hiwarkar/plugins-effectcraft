@@ -222,7 +222,8 @@ impl Subject for EcSubject {
 
     fn cache_key(&mut self, effect: &EffectSpec, _cx: &RasterCx) -> u64 {
         let _ = self.applied(effect);
-        let renderer = effectcraft_engine::render::Renderer::new(&self.session.project, self.session.footage.as_ref(), Default::default());
+        let mut renderer = effectcraft_engine::render::Renderer::new(&self.session.project, self.session.footage.as_ref(), Default::default());
+        renderer.effects = &self.session.effects;
         let time = self.session.time_of(effectcraft_engine::project::ItemId(self.comp));
         let Some(ctx) = renderer.eval_ctx(effectcraft_engine::project::ItemId(self.comp), time) else { return 0 };
         ctx.comp.layer(self.target).and_then(|layer| renderer.layer_cache_key(&ctx, layer)).unwrap_or_default()
@@ -399,7 +400,6 @@ fn every_pass_exr(path: &Path, shade: f32) -> Result<(), String> {
 
 #[test]
 fn effectcraft_passes_the_adapter_conformance_suite() {
-    let _hold = crate::exclusive();
     let scratch = tempfile::tempdir().expect("a scratch folder");
     let failures = conformance::run::<EcSubject>(crate::probe_wasm(), scratch.path());
     for failure in &failures {

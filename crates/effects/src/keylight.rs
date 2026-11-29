@@ -609,9 +609,9 @@ mod tests {
         // Screen gain above 100 % keys more of the strip.
         let g = run_fx("ec.keying.keylight", &[("screenColour", green()), ("screenGain", num(150.0))], plate(), 0.0, EffectEnv::default());
         assert!(g.img.get(27, 5)[3] < out.img.get(27, 5)[3]);
-        assert_eq!(crate::lookup("Keylight (1.2)").map(|s| s.id), Some("ec.keying.keylight"));
+        assert_eq!(crate::Effects::none().lookup("Keylight (1.2)").map(|s| s.id), Some("ec.keying.keylight"));
         // Searches find it by After Effects' name as well as its own.
-        let spec = crate::find("ec.keying.keylight").unwrap();
+        let spec = crate::builtin("ec.keying.keylight").unwrap();
         assert!(crate::name_matches(spec, "keylight") && crate::name_matches(spec, "key light") && !crate::name_matches(spec, "blur"));
     }
 
@@ -619,10 +619,10 @@ mod tests {
     #[test]
     fn flat_instances_move_into_twirl_downs() {
         use effectcraft_project::build::Ids;
-        let spec = crate::find("ec.keying.keylight").unwrap();
+        let spec = crate::builtin("ec.keying.keylight").unwrap();
         let mut next = 1;
         let mut ids = Ids(&mut next);
-        let mut g = crate::instantiate(spec, &mut ids, "Screen Color Key", [10.0, 10.0]);
+        let mut g = crate::builtin_instance(spec, &mut ids, "Screen Color Key", [10.0, 10.0]);
         // Flatten it the way older versions saved it.
         let mut flat = vec![];
         g.walk_mut(&mut |p| flat.push(p.clone()));

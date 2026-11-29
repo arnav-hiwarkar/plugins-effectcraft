@@ -435,6 +435,7 @@ fn active_cam(s: &Session) -> effectcraft_render::three_d::CameraState {
         comp,
         time: s.time(),
         expr: s.expr.as_deref(),
+        effects: Some(&s.effects),
         footage: None,
         property_overrides: &[],
         media_overrides: &[],

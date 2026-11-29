@@ -555,7 +555,7 @@ fn native_lanes_probe(app: &App) -> String {
 
 #[test]
 fn a_held_panel_call_lets_wasm_overlay_and_tool_calls_pass_but_holds_every_call_to_a_helper_process() {
-    let mut app = super::app_exclusive("test.panels-lanes", &["document.read"]);
+    let mut app = super::app("test.panels-lanes", &["document.read"]);
     let native = native_lanes_probe(&app);
     let mut arrivals = Vec::new();
     for (plugin, sandboxed) in [(app.id.clone(), true), (native, false)] {

@@ -51,7 +51,7 @@ fn ball_action_draws_balls() {
 /// Displace Property were missing.
 #[test]
 fn ball_action_has_after_effects_controls() {
-    let spec = crate::find("ec.sim.ccballaction").unwrap();
+    let spec = crate::builtin("ec.sim.ccballaction").unwrap();
     let names: Vec<&str> = spec.params.iter().map(|p| p.name).collect();
     assert_eq!(
         names,

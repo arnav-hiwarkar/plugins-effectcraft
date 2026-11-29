@@ -74,7 +74,7 @@ fn the_table_names_tint_gradient_ramp_and_exposure() {
     }
     assert_eq!(t.len(), 67);
     for (_, id) in t {
-        assert!(effectcraft_effects::find(id).is_some(), "{id}");
+        assert!(effectcraft_effects::builtin(id).is_some(), "{id}");
     }
 }
 
@@ -91,7 +91,7 @@ fn default_tint_equals_effectcrafts_default() {
     assert_eq!(value(&g, "white"), Value::Color([1.0, 1.0, 1.0, 1.0]));
     assert_eq!(value(&g, "amount"), Value::Scalar(100.0));
     // The file's pard defaults, converted, are EffectCraft's defaults.
-    let spec = effectcraft_effects::find("ec.color.tint").unwrap();
+    let spec = effectcraft_effects::builtin("ec.color.tint").unwrap();
     for ps in &spec.params {
         assert_eq!(value(&g, ps.id), effectcraft_effects::default_value(ps, [1920.0, 1080.0]), "{}", ps.id);
     }
@@ -150,7 +150,7 @@ fn default_ramp_equals_effectcrafts_default() {
     assert_eq!(value(&g, "shape"), Value::Enum(0));
     assert_eq!(value(&g, "scatter"), Value::Scalar(0.0));
     assert_eq!(value(&g, "blend"), Value::Scalar(0.0));
-    let spec = effectcraft_effects::find("ec.generate.gradientramp").unwrap();
+    let spec = effectcraft_effects::builtin("ec.generate.gradientramp").unwrap();
     for ps in &spec.params {
         assert_eq!(value(&g, ps.id), effectcraft_effects::default_value(ps, [1920.0, 1080.0]), "{}", ps.id);
     }
@@ -227,7 +227,7 @@ fn default_exposure_equals_effectcrafts_default() {
         assert_eq!([value(&g, ids[0]), value(&g, ids[1]), value(&g, ids[2])], [Value::Scalar(0.0), Value::Scalar(0.0), Value::Scalar(1.0)]);
     }
     assert_eq!(value(&g, "bypassLinearLight"), Value::Bool(false));
-    let spec = effectcraft_effects::find("ec.color.exposure").unwrap();
+    let spec = effectcraft_effects::builtin("ec.color.exposure").unwrap();
     for ps in &spec.params {
         assert_eq!(value(&g, ps.id), effectcraft_effects::default_value(ps, [1920.0, 1080.0]), "{}", ps.id);
     }

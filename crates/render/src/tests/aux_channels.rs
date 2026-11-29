@@ -41,9 +41,9 @@ fn scene(effect: Option<(&str, Vec<(&str, Value)>)>) -> (Project, ItemId, ItemId
     let oid = p.add_item("Outer", Label::Sandstone, None, ItemKind::Comp(outer.clone().into()));
     let mut pre = build::layer(&mut p, &outer, "Inner", LayerSource::Comp { item: iid }, (W, H), None);
     if let Some((id, vals)) = effect {
-        let spec = effectcraft_effects::find(id).unwrap();
+        let spec = effectcraft_effects::builtin(id).unwrap();
         let mut next = p.next_id;
-        let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [W as f64, H as f64]);
+        let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [W as f64, H as f64]);
         p.next_id = next;
         for (k, v) in vals {
             g.prop_mut(k).unwrap().value = v.clone();

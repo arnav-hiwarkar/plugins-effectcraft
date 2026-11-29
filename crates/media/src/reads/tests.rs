@@ -143,9 +143,9 @@ fn precomps_and_layers_read_by_effects_report_their_files() {
     matte.switches.video = false;
     let sid = p.add_item("S", Label::Red, None, ItemKind::Solid(Solid { color: [1.0, 0.0, 0.0], width: SIZE.0, height: SIZE.1, pixel_aspect: 1.0 }));
     let mut solid = build::layer(&mut p, &c, "S", LayerSource::Solid { item: sid }, SIZE, Some(c.duration));
-    let spec = effectcraft_effects::find("ec.channel.setmatte").unwrap();
+    let spec = effectcraft_effects::builtin("ec.channel.setmatte").unwrap();
     let mut next = p.next_id;
-    let mut fx = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [SIZE.0 as f64, SIZE.1 as f64]);
+    let mut fx = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [SIZE.0 as f64, SIZE.1 as f64]);
     p.next_id = next;
     fx.prop_mut("takeMatteFromLayer").unwrap().value = Value::Layer(Some(matte.id.0));
     solid.props.sub_mut("effects").unwrap().children.push(fx.into());

@@ -45,6 +45,7 @@ fn playback(footage: Arc<dyn FootageSource>) -> AudioPlayback {
     let cid = project.add_item("Comp", Label::Sandstone, None, ItemKind::Comp(comp.into()));
     let src = RenderSource {
         project: Arc::new(project),
+        effects: Default::default(),
         footage,
         expr: None,
         layer_cache: Arc::new(LayerCache::default()),

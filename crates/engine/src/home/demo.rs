@@ -59,9 +59,9 @@ fn anim(l: &mut Layer, path: &str, k: Vec<Keyframe>) {
 }
 
 fn effect(p: &mut Project, l: &mut Layer, id: &str, size: [f64; 2], params: &[(&str, Value)]) {
-    let Some(spec) = effectcraft_effects::find(id) else { return };
+    let Some(spec) = effectcraft_effects::builtin(id) else { return };
     let mut next = p.next_id;
-    let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, size);
+    let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, size);
     p.next_id = next;
     for (k, v) in params {
         if let Some(pr) = g.get_mut(k) {

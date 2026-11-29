@@ -1086,7 +1086,7 @@ mod tests {
     use crate::{EffectEnv, MaskShape, Params};
 
     fn run_env(id: &str, set: &[(&str, Value)], img: Image, time: f64, env: EffectEnv) -> Buf {
-        let s = crate::find(id).unwrap();
+        let s = crate::builtin(id).unwrap();
         let ls = [img.width as f64, img.height as f64];
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         for p in &s.params {
@@ -1125,7 +1125,7 @@ mod tests {
     #[test]
     fn numbers_formats() {
         let params = |vals: &[(&str, Value)]| {
-            let s = crate::find("ec.text.numbers").unwrap();
+            let s = crate::builtin("ec.text.numbers").unwrap();
             let mut p = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
             for (k, v) in vals {
                 p.values.insert(k.to_string(), v.clone());

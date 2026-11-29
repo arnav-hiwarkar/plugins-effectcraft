@@ -25,7 +25,10 @@ fn harness(s: Session) -> Harness<'static, EffectcraftApp> {
 
 /// A comp with one 320×180 solid carrying `effect`; returns the session, layer and effect uid.
 fn with_effect(effect: &str) -> (Session, u64, u64) {
-    let mut s = Session::default();
+    with_effect_in(Session::default(), effect)
+}
+
+fn with_effect_in(mut s: Session, effect: &str) -> (Session, u64, u64) {
     s.execute("comp.new", json!({"name": "Fx", "width": 320, "height": 180, "frameRate": 24, "duration": 4})).unwrap();
     let l = s.execute("layer.newSolid", json!({"name": "S", "color": "#6080a0"})).unwrap()["layer"].as_u64().unwrap();
     let fx = s.execute("effect.apply", json!({"layers": [l], "effect": effect})).unwrap()["effects"][0].as_u64().unwrap();
@@ -322,9 +325,10 @@ const DECLARED_CURVES: &str = "0,0 1,1 | 0,0 0.5,0.8 1,1 | 0,0 1,1 | 0,0 0.2,0.3
 
 #[test]
 fn a_plugin_curve_parameter_edits_one_channel_in_the_curves_graph_and_undoes() {
-    use effectcraft_engine::effects::dynamic::{self, DynamicEffect, DynamicParam};
+    use effectcraft_engine::effects::dynamic::{DynamicEffect, DynamicParam};
     use effectcraft_engine::project::ParamUi;
-    dynamic::register(DynamicEffect {
+    let plugins = Session::default();
+    plugins.effects.register(DynamicEffect {
         owner: "test.ui.curve".into(),
         owner_name: "Test Plug-in".into(),
         version: "1.0.0".into(),
@@ -355,7 +359,7 @@ fn a_plugin_curve_parameter_edits_one_channel_in_the_curves_graph_and_undoes() {
         aux: Vec::new(),
         identity: None,
     });
-    let (s0, l, fx) = with_effect("test.ui.curve.grade");
+    let (s0, l, fx) = with_effect_in(plugins, "test.ui.curve.grade");
     let mut h = harness(s0);
     let uid = group(&h, l, fx).get("grade").unwrap().uid;
     let pre = format!("effectControls.prop.{uid}.curve");
@@ -375,12 +379,13 @@ fn a_plugin_curve_parameter_edits_one_channel_in_the_curves_graph_and_undoes() {
 
 #[test]
 fn a_plugin_curve_at_the_point_limit_takes_no_more_points_from_a_click_or_a_drag() {
-    use effectcraft_engine::effects::dynamic::{self, DynamicEffect, DynamicParam};
+    use effectcraft_engine::effects::dynamic::{DynamicEffect, DynamicParam};
     use effectcraft_engine::project::ParamUi;
     let mut points: Vec<String> = (0..63).map(|i| format!("{},{}", f64::from(i) * 0.005, f64::from(i) * 0.005)).collect();
     points.push("1,1".into());
     let full = points.join(" ");
-    dynamic::register(DynamicEffect {
+    let plugins = Session::default();
+    plugins.effects.register(DynamicEffect {
         owner: "test.ui.curve-full".into(),
         owner_name: "Test Plug-in".into(),
         version: "1.0.0".into(),
@@ -406,7 +411,7 @@ fn a_plugin_curve_at_the_point_limit_takes_no_more_points_from_a_click_or_a_drag
         aux: Vec::new(),
         identity: None,
     });
-    let (s0, l, fx) = with_effect("test.ui.curve-full.grade");
+    let (s0, l, fx) = with_effect_in(plugins, "test.ui.curve-full.grade");
     let mut h = harness(s0);
     let uid = group(&h, l, fx).get("grade").unwrap().uid;
     let gr = rect(&h, &format!("effectControls.prop.{uid}.curve.graph"));

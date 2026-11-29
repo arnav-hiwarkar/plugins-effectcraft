@@ -1068,7 +1068,7 @@ mod tests {
     /// #3464: Softness takes After Effects' valid range, 0..30000; the slider still shows 0..250.
     #[test]
     fn drop_shadow_softness_takes_the_after_effects_range() {
-        let spec = crate::find("ec.perspective.dropshadow").unwrap();
+        let spec = crate::builtin("ec.perspective.dropshadow").unwrap();
         let ui = &spec.params.iter().find(|p| p.id == "softness").unwrap().ui;
         assert_eq!(*ui, slider(0.0, 30000.0, 0.0, 250.0, 1));
     }
@@ -1154,7 +1154,7 @@ mod tests {
     /// slider. `prop.set` and the value editors clamp to the hard range.
     #[test]
     fn sharpen_amount_takes_the_after_effects_range() {
-        let spec = crate::find("ec.blur.sharpen").unwrap();
+        let spec = crate::builtin("ec.blur.sharpen").unwrap();
         let ui = &spec.params.iter().find(|p| p.id == "amount").unwrap().ui;
         assert!(
             matches!(ui, ParamUi::Slider { min, max, slider_min, slider_max, .. }

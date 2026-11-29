@@ -556,6 +556,9 @@ impl<'a> Cx<'a> {
             proxy: s.proxy_use,
         };
         let mut r = Renderer::new(&self.project, self.job.footage, opts);
+        if let Some(effects) = self.job.options.effects {
+            r.effects = effects;
+        }
         r.expr = self.job.expr;
         r.accel = self.job.accel;
         r.cache = Some(self.caches.of(on));
@@ -1380,7 +1383,7 @@ mod tests {
         fn comp_frame(&self, _r: &Renderer, _comp: effectcraft_project::ItemId, _t: Tick) -> Option<Image> {
             None
         }
-        fn supports_effect(&self, _id: &str) -> bool {
+        fn supports_effect(&self, _: &effectcraft_effects::Effects, _id: &str) -> bool {
             false
         }
         fn effects(&self, _chain: &[effectcraft_render::FxStep], _buf: &effectcraft_effects::Buf, _levels: Option<f32>) -> Option<effectcraft_effects::Buf> {
@@ -1771,7 +1774,7 @@ mod tests {
         fn comp_frame(&self, _r: &Renderer, _comp: effectcraft_project::ItemId, _t: Tick) -> Option<Image> {
             None
         }
-        fn supports_effect(&self, _id: &str) -> bool {
+        fn supports_effect(&self, _: &effectcraft_effects::Effects, _id: &str) -> bool {
             false
         }
         fn effects(&self, _chain: &[effectcraft_render::FxStep], _buf: &effectcraft_effects::Buf, _levels: Option<f32>) -> Option<effectcraft_effects::Buf> {

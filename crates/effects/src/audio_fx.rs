@@ -748,7 +748,7 @@ mod tests {
     use super::*;
 
     fn defaults(id: &str) -> Params {
-        let s = crate::find(id).unwrap();
+        let s = crate::builtin(id).unwrap();
         Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() }
     }
 
@@ -783,7 +783,7 @@ mod tests {
             "ec.audio.stereomixer",
             "ec.audio.tone",
         ] {
-            let s = crate::find(id).unwrap_or_else(|| panic!("{id}"));
+            let s = crate::builtin(id).unwrap_or_else(|| panic!("{id}"));
             assert_eq!(s.category, "Audio");
             assert!(is_audio_effect(id));
         }

@@ -51,7 +51,7 @@ pub fn errors(s: &Session, cid: ItemId, t: Tick) -> Vec<ExprError> {
 /// #3231). `expr.errors`, `prop.get`, [`Session::expression_errors`] and the script value query
 /// all evaluate through this one context.
 pub fn eval_ctx<'a>(s: &'a Session, cid: ItemId, comp: &'a Comp, t: Tick) -> EvalCtx<'a> {
-    EvalCtx { footage: Some(s.footage.as_ref()), expr: s.expr.as_deref(), ..EvalCtx::new(&s.project, cid, comp, t) }
+    EvalCtx { footage: Some(s.footage.as_ref()), expr: s.expr.as_deref(), effects: Some(&s.effects), ..EvalCtx::new(&s.project, cid, comp, t) }
 }
 
 /// The effect instance holding property `uid` of `layer` and the parameter's spec id in it
@@ -69,12 +69,12 @@ pub fn effect_param(layer: &Layer, uid: Uid) -> Option<(&PropGroup, String)> {
 
 /// `[shown, enabled]` of parameter `param` of effect instance `root`, its conditions read from
 /// the instance's values evaluated in `ctx`.
-pub fn param_state(ctx: &EvalCtx, layer: &Layer, root: &PropGroup, param: &str) -> [bool; 2] {
+pub fn param_state_in(effects: &effectcraft_effects::Effects, ctx: &EvalCtx, layer: &Layer, root: &PropGroup, param: &str) -> [bool; 2] {
     let value = |id: &str| {
         let (group, leaf) = id.rsplit_once('/').map_or((Some(root), id), |(group, leaf)| (group.split('/').try_fold(root, |g, part| g.sub(part)), leaf));
         group?.get(leaf).map(|p| ctx.value(layer, p))
     };
-    effectcraft_effects::catalog::param_state(&root.match_id, param, &value)
+    effects.param_state(&root.match_id, param, &value)
 }
 
 /// Evaluate diagnostics against an immutable snapshot. Background callers can cancel between

@@ -9,17 +9,19 @@ use crate::{CATEGORIES, registry};
 /// as the public behaviour documentation describes it.
 pub const PARTIAL: &[(&str, &str)] = &[];
 
-/// Whether Effect Controls shows parameter (or twirl-down group) `param` (spec id path,
-/// `group/param`) of an instance of effect `effect`, given the instance's current values
-/// (`value(spec id)`). After Effects shows only the controls a popup selects: Levels' channel,
-/// Hue/Saturation's Channel Control, the camera system of the card effects, and so on. Every
-/// parameter stays animatable and addressable; this is presentation only.
-/// [`param_shown`] together with whether the parameter takes edits: `[shown, enabled]`. A plug-in
-/// effect adds its own conditions to both.
-pub fn param_state(effect: &str, param: &str, value: &dyn Fn(&str) -> Option<effectcraft_keyframe::Value>) -> [bool; 2] {
-    let declared = crate::dynamic::get(effect).and_then(|registered| registered.effect.param_state.as_ref().map(|state| state(param, value)));
-    let [visible, enabled] = declared.unwrap_or([true, true]);
-    [visible && param_shown(effect, param, value), enabled]
+impl crate::Effects {
+    /// Whether Effect Controls shows parameter (or twirl-down group) `param` (spec id path,
+    /// `group/param`) of an instance of effect `effect`, given the instance's current values
+    /// (`value(spec id)`). After Effects shows only the controls a popup selects: Levels' channel,
+    /// Hue/Saturation's Channel Control, the camera system of the card effects, and so on. Every
+    /// parameter stays animatable and addressable; this is presentation only.
+    /// [`param_shown`] together with whether the parameter takes edits: `[shown, enabled]`. A plug-in
+    /// effect adds its own conditions to both.
+    pub fn param_state(&self, effect: &str, param: &str, value: &dyn Fn(&str) -> Option<effectcraft_keyframe::Value>) -> [bool; 2] {
+        let declared = self.get(effect).and_then(|registered| registered.effect.param_state.as_ref().map(|state| state(param, value)));
+        let [visible, enabled] = declared.unwrap_or([true, true]);
+        [visible && param_shown(effect, param, value), enabled]
+    }
 }
 
 pub fn param_shown(effect: &str, param: &str, value: &dyn Fn(&str) -> Option<effectcraft_keyframe::Value>) -> bool {
@@ -114,7 +116,7 @@ pub fn gpu_supported(id: &str, ctx: &crate::EffectCtx) -> bool {
         _ => {}
     }
     let Some((_, controls)) = CPU_ONLY_CONTROLS.iter().find(|(e, _)| *e == id) else { return true };
-    let Some(spec) = crate::find(id) else { return true };
+    let Some(spec) = crate::builtin(id) else { return true };
     spec.params
         .iter()
         .filter(|ps| controls.iter().any(|c| if c.ends_with('/') { ps.id.starts_with(c) } else { ps.id == *c }))
@@ -211,7 +213,7 @@ mod tests {
     fn cpu_only_controls_keep_effects_off_the_gpu() {
         use effectcraft_keyframe::Value;
         let ctx_with = |id: &str, set: &[(&str, Value)]| {
-            let s = crate::find(id).unwrap();
+            let s = crate::builtin(id).unwrap();
             let mut values: std::collections::HashMap<String, Value> =
                 s.params.iter().map(|p| (p.id.to_string(), crate::default_value(p, [64.0, 64.0]))).collect();
             for (k, v) in set {
@@ -278,7 +280,7 @@ mod tests {
     #[test]
     fn partial_notes_name_registered_effects() {
         for (id, note) in super::PARTIAL {
-            assert!(crate::find(id).is_some(), "PARTIAL names unknown effect {id}");
+            assert!(crate::builtin(id).is_some(), "PARTIAL names unknown effect {id}");
             assert!(!note.trim().is_empty());
         }
     }

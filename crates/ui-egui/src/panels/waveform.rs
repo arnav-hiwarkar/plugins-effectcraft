@@ -161,7 +161,8 @@ mod tests {
     use super::*;
     use effectcraft_engine::color::Label;
     use effectcraft_engine::project::{Comp, Footage, FootageKind, Keyframe, Value, build};
-    use effectcraft_engine::render::{FootageSource, Image, audio::mix_comp};
+    use effectcraft_engine::render::audio::{AudioSources, mix_comp};
+    use effectcraft_engine::render::{Effects, FootageSource, Image};
     use effectcraft_engine::time::FrameRate;
 
     #[test]
@@ -221,7 +222,8 @@ mod tests {
             for s in [2.0, 2.25, 2.5, 3.0, 4.0, 6.0] {
                 let t = Tick::from_seconds_f64(s);
                 let drawn = level_gains(&l, levels, t);
-                let mixed = mix_comp(&p, &Half, None, cid, t, 1, 1000);
+                let sources = AudioSources { project: &p, footage: &Half, effects: Effects::none(), expr: None, rate: 1000 };
+                let mixed = mix_comp(&sources, cid, t, 1);
                 for c in 0..2 {
                     let heard = mixed.get(c).copied().unwrap_or(f32::NAN) / 0.5;
                     assert!((drawn[c] - heard).abs() < 2e-3, "stretch {stretch}, {s} s, channel {c}: drawn {} heard {heard}", drawn[c]);
@@ -238,8 +240,8 @@ mod played_tests {
     use super::*;
     use effectcraft_engine::color::Label;
     use effectcraft_engine::project::{Comp, Footage, FootageKind, GroupKind, build};
-    use effectcraft_engine::render::audio::{footage_peaks, mix_comp};
-    use effectcraft_engine::render::{FootageSource, Image};
+    use effectcraft_engine::render::audio::{AudioSources, footage_peaks, mix_comp};
+    use effectcraft_engine::render::{Effects, FootageSource, Image};
     use effectcraft_engine::time::FrameRate;
 
     /// Footage audio equal to its source time (seconds) on both channels over [0, 2) s.
@@ -300,7 +302,8 @@ mod played_tests {
 
     /// The left-channel sample the mix plays at comp time `t`.
     fn heard(p: &Project, cid: ItemId, t: f64) -> f32 {
-        mix_comp(p, &Ramp, None, cid, Tick::from_seconds_f64(t), 1, 8000).first().copied().unwrap_or(f32::NAN)
+        let sources = AudioSources { project: p, footage: &Ramp, effects: Effects::none(), expr: None, rate: 8000 };
+        mix_comp(&sources, cid, Tick::from_seconds_f64(t), 1).first().copied().unwrap_or(f32::NAN)
     }
 
     /// Columns of `l` over [0, 1) s: each drawn peak against what the mix plays at the column.

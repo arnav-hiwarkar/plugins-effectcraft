@@ -161,7 +161,7 @@ fn projects_saved_with_the_narrower_ranges_open_with_the_new_ones() {
     let _ = std::fs::remove_dir_all(dir);
     for (&(issue, e, p, lo, hi), v) in ROWS.iter().zip(&stored) {
         assert_eq!(read(&mut s2, low, e, p), *v, "#{issue} {e} {p}: the stored value is kept");
-        let spec = effectcraft_effects::find(e).unwrap().params.iter().find(|q| q.id == p).unwrap();
+        let spec = effectcraft_effects::builtin(e).unwrap().params.iter().find(|q| q.id == p).unwrap();
         let uid = s2.execute("prop.get", json!({"layer": low, "path": path(e, p)})).unwrap()["uid"].as_u64().unwrap();
         let layer = s2.project.comp(cid).unwrap().layer(LayerId(low)).unwrap();
         assert_eq!(layer.props.find(uid).unwrap().ui, spec.ui, "#{issue} {e} {p}: the range is refreshed");

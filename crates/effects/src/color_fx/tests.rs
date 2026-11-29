@@ -17,8 +17,8 @@ fn old_saves_get_legacy_values_for_added_params() {
     for (id, param, want) in
         [("ec.color.brightnesscontrast", "useLegacy", Value::Bool(true)), ("ec.color.photofilter", "filter", Value::Enum(PHOTO_FILTER_CUSTOM))]
     {
-        let spec = crate::find(id).unwrap();
-        let mut g = crate::instantiate(spec, &mut Ids(&mut next), spec.name, [10.0, 10.0]);
+        let spec = crate::builtin(id).unwrap();
+        let mut g = crate::builtin_instance(spec, &mut Ids(&mut next), spec.name, [10.0, 10.0]);
         g.children.retain(|c| c.match_id() != param);
         crate::migrate::upgrade_instance(spec, &mut g, &mut Ids(&mut next), [10.0, 10.0]);
         assert_eq!(g.get(param).unwrap().value, want, "{id}");
@@ -251,7 +251,7 @@ fn exposure_individual_channels_and_bypass() {
 #[test]
 fn exposure_has_after_effects_ranges_and_keeps_old_values() {
     use effectcraft_project::build::Ids;
-    let spec = crate::find("ec.color.exposure").unwrap();
+    let spec = crate::builtin("ec.color.exposure").unwrap();
     let want = [(-100.0, 100.0, -4.0, 4.0, 2), (-2.0, 2.0, -0.5, 0.5, 4), (0.1, 10.0, 0.1, 10.0, 2)];
     let sliders: Vec<_> = spec
         .params
@@ -266,7 +266,7 @@ fn exposure_has_after_effects_ranges_and_keeps_old_values() {
         assert_eq!(*r, want[i % 3], "{id}");
     }
     let mut next = 1;
-    let mut g = crate::instantiate(spec, &mut Ids(&mut next), spec.name, [10.0, 10.0]);
+    let mut g = crate::builtin_instance(spec, &mut Ids(&mut next), spec.name, [10.0, 10.0]);
     let gamma = g.prop_mut("master/gamma").unwrap();
     gamma.value = num(0.05);
     gamma.ui = slider(0.01, 9.99, 0.1, 3.0, 2);

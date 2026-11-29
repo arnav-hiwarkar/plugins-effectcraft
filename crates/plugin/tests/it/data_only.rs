@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use effectcraft_engine::effects::contributed;
+use effectcraft_engine::effects::Effects;
 use effectcraft_engine::render::{RenderOpts, Renderer};
 use effectcraft_engine::time::Tick;
 use effectcraft_plugin::{PluginState, Plugins};
@@ -22,7 +23,9 @@ fn pack(id: &str, luts: &[(&str, &str)], presets: Value) -> (tempfile::TempDir, 
 fn center(app: &super::App) -> [f32; 4] {
     let session = &app.session;
     let comp = session.active_comp_id().unwrap();
-    let image = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default()).comp_frame(comp, Tick::from_seconds_f64(0.0));
+    let mut renderer = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default());
+    renderer.effects = &session.effects;
+    let image = renderer.comp_frame(comp, Tick::from_seconds_f64(0.0));
     image.data[(image.height / 2 * image.width + image.width / 2) as usize]
 }
 
@@ -30,8 +33,8 @@ fn value(app: &mut super::App, path: &str) -> Value {
     app.session.execute_checked("prop.get", json!({"layer": "Solid", "path": path})).unwrap()["value"].clone()
 }
 
-fn lut_path(owner: &str) -> String {
-    contributed::luts().into_iter().find(|lut| lut.owner == owner).unwrap().path
+fn lut_path(effects: &Effects, owner: &str) -> String {
+    effects.luts().into_iter().find(|lut| lut.owner == owner).unwrap().path
 }
 
 #[test]
@@ -54,10 +57,10 @@ fn a_bundle_with_presets_and_a_lut_and_no_code_installs_runs_nothing_and_needs_n
     app.session.execute_checked("effect.applyPreset", json!({"layer": "Solid", "effect": 1, "preset": "Warm"})).unwrap();
     assert_eq!((value(&mut app, "effects/#1/amount"), value(&mut app, "effects/#1/black")), (json!(35.0), json!([0.1, 0.0, 0.0, 1.0])));
 
-    let luts = contributed::luts();
+    let luts = app.session.effects.luts();
     let lut = luts.iter().find(|lut| lut.owner == id).unwrap();
     assert_eq!((lut.name.as_str(), lut.path.as_str()), ("Looks / swap", dir_of(&info.path, "swap.cube").as_str()));
-    assert_eq!(effectcraft_engine::effects::load_lut(&lut.path).unwrap().apply([1.0, 0.0, 0.0]), [0.0, 0.0, 1.0]);
+    assert_eq!(app.session.effects.load_lut(&lut.path).unwrap().apply([1.0, 0.0, 0.0]), [0.0, 0.0, 1.0]);
 
     app.session.execute("effect.remove", json!({"layer": "Solid", "effect": 1})).unwrap();
     app.session.execute("effect.apply", json!({"layer": "Solid", "effect": "ec.utility.applylut"})).unwrap();
@@ -66,8 +69,8 @@ fn a_bundle_with_presets_and_a_lut_and_no_code_installs_runs_nothing_and_needs_n
     assert!(r < 0.02 && g < 0.02 && b > 0.98, "{r} {g} {b}");
 
     app.plugins.uninstall(id).unwrap();
-    assert!(contributed::luts().iter().all(|lut| lut.owner != id));
-    assert!(effectcraft_engine::effects::presets("ec.color.tint").is_empty());
+    assert!(app.session.effects.luts().iter().all(|lut| lut.owner != id));
+    assert!(app.session.effects.effect_presets("ec.color.tint").is_empty());
 }
 
 fn dir_of(dir: &Path, file: &str) -> String {
@@ -76,15 +79,15 @@ fn dir_of(dir: &Path, file: &str) -> String {
 
 #[test]
 fn stable_and_legacy_lut_values_resolve_against_the_approved_release_after_collection() {
-    let _exclusive = super::exclusive();
     let root = tempfile::tempdir().unwrap();
-    let plugins = Plugins::open(&root.path().join("Plugins"), false);
+    let effects = Arc::<Effects>::default();
+    let plugins = Plugins::open(&root.path().join("Plugins"), false, effects.clone());
     let id = "test.data-lut-update";
     let (_source, dir) = pack(id, &[("look.cube", SWAP_RED_AND_BLUE)], json!([]));
     let old = plugins.install(&dir).unwrap();
     let legacy = dir_of(&old.path, "look.cube");
-    let stable = contributed::luts().into_iter().find(|lut| lut.owner == id).unwrap().reference();
-    let load = |src| effectcraft_engine::effects::load_lut(src).map(|lut| lut.apply([1.0, 0.0, 0.0]));
+    let stable = effects.luts().into_iter().find(|lut| lut.owner == id).unwrap().reference();
+    let load = |src| effects.load_lut(src).map(|lut| lut.apply([1.0, 0.0, 0.0]));
     assert_eq!(load(&stable), Some([0.0, 0.0, 1.0]));
 
     let manifest = dir.join("plugin.json");
@@ -107,14 +110,13 @@ fn stable_and_legacy_lut_values_resolve_against_the_approved_release_after_colle
 
 #[test]
 fn a_data_only_bundle_survives_a_restart_without_asking_again() {
-    let _exclusive = super::exclusive();
     let id = "test.data-restart";
     let root = tempfile::tempdir().unwrap();
     let (_source, dir) = pack(id, &[("swap.cube", SWAP_RED_AND_BLUE)], json!([]));
-    Plugins::open(root.path(), false).install(&dir).unwrap();
-    contributed::remove(id);
-    let restarted = Plugins::open(root.path(), false);
-    assert!(lut_path(id).ends_with("swap.cube"));
+    Plugins::open(root.path(), false, Default::default()).install(&dir).unwrap();
+    let effects = Arc::<Effects>::default();
+    let restarted = Plugins::open(root.path(), false, effects.clone());
+    assert!(lut_path(&effects, id).ends_with("swap.cube"));
     restarted.uninstall(id).unwrap();
 }
 
@@ -156,7 +158,7 @@ fn a_preset_may_name_only_files_inside_its_own_bundle() {
     }
     let (_source, dir) = pack("test.preset-file-inside", &[("swap.cube", SWAP_RED_AND_BLUE)], lut("swap.cube"));
     app.plugins.install(&dir).unwrap();
-    let presets = effectcraft_engine::effects::presets("ec.utility.applylut");
+    let presets = app.session.effects.effect_presets("ec.utility.applylut");
     let (_, values) = presets.iter().find(|(name, _)| name == "Look").unwrap();
     assert_eq!(values[0].1, effectcraft_engine::keyframe::Value::Str("craft-lut:test.preset-file-inside/swap.cube".into()));
     app.plugins.uninstall("test.preset-file-inside").unwrap();
@@ -165,13 +167,27 @@ fn a_preset_may_name_only_files_inside_its_own_bundle() {
 #[test]
 fn reload_removes_a_pack_deleted_from_disk_from_the_menus() {
     let id = "test.data-removed";
-    let app = super::app_exclusive("test.data-removed-host", &[]);
+    let app = super::app("test.data-removed-host", &[]);
     let (_source, dir) =
         pack(id, &[("swap.cube", SWAP_RED_AND_BLUE)], json!([{"effect": "ec.color.brightnesscontrast", "name": "Gone", "values": {"brightness": 1.0}}]));
     let info = app.plugins.install(&dir).unwrap();
-    assert!(effectcraft_engine::effects::presets("ec.color.brightnesscontrast").iter().any(|(name, _)| name == "Gone"));
+    assert!(app.session.effects.effect_presets("ec.color.brightnesscontrast").iter().any(|(name, _)| name == "Gone"));
     std::fs::remove_dir_all(&info.path).unwrap();
     app.plugins.reload();
-    assert!(effectcraft_engine::effects::presets("ec.color.brightnesscontrast").iter().all(|(name, _)| name != "Gone"));
-    assert!(contributed::luts().iter().all(|lut| lut.owner != id));
+    assert!(app.session.effects.effect_presets("ec.color.brightnesscontrast").iter().all(|(name, _)| name != "Gone"));
+    assert!(app.session.effects.luts().iter().all(|lut| lut.owner != id));
+}
+
+#[test]
+fn a_data_only_preset_for_an_effect_only_another_session_has_is_refused() {
+    let first = super::app("test.preset-owner", &[]);
+    let second = super::app("test.preset-stranger", &[]);
+    let effect = format!("{}.invert", first.id);
+    let look = |id: &str| pack(id, &[], json!([{"effect": effect, "name": "Look", "values": {}}]));
+    let (_source, dir) = look("test.preset-elsewhere");
+    let refused = second.plugins.install(&dir).unwrap_err();
+    assert!(refused.contains("is not a built-in effect or an installed plugin's effect"), "{refused}");
+    let (_source, dir) = look("test.preset-at-home");
+    first.plugins.install(&dir).unwrap();
+    first.plugins.uninstall("test.preset-at-home").unwrap();
 }

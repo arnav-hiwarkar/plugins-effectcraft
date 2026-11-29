@@ -10,6 +10,7 @@ fn render_at(app: &App, time: f64) {
     let session = &app.session;
     let comp = session.active_comp_id().expect("an active comp");
     let mut renderer = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default());
+    renderer.effects = &session.effects;
     renderer.expr = session.expr.as_deref();
     renderer.comp_frame(comp, Tick::from_seconds_f64(time));
 }
@@ -43,7 +44,7 @@ fn layer_key(app: &App, name: &str, time: f64) -> Option<u64> {
     let comp = session.active_comp().expect("an active comp");
     let ctx = EvalCtx::new(&session.project, session.active_comp_id().unwrap(), comp, Tick::from_seconds_f64(time));
     let layer = comp.layers.iter().find(|layer| layer.name == name).expect("the layer");
-    effectcraft_engine::render::cache::layer_key(&ctx, layer, 1.0, false, false)
+    effectcraft_engine::render::cache::layer_key(&app.session.effects, &ctx, layer, 1.0, false, false)
 }
 
 fn report_layer(app: &mut App, name: &str) {
@@ -204,7 +205,9 @@ fn a_reordered_choice_keeps_saved_projects() {
 fn centre(app: &App) -> [f32; 4] {
     let session = &app.session;
     let comp = session.active_comp_id().unwrap();
-    let image = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default()).comp_frame(comp, Tick::ZERO);
+    let mut renderer = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default());
+    renderer.effects = &session.effects;
+    let image = renderer.comp_frame(comp, Tick::ZERO);
     image.data[(image.height / 2 * image.width + image.width / 2) as usize]
 }
 

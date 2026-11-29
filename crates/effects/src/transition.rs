@@ -644,11 +644,11 @@ pub fn specs() -> Vec<EffectSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Params, find};
+    use crate::{Params, builtin};
     use effectcraft_raster::Image;
 
     fn run(id: &str, img: &Image, set: &[(&str, Value)]) -> Image {
-        let s = find(id).unwrap();
+        let s = builtin(id).unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         for ps in &s.params {
             if let (ParamUi::Point, Value::Vec2(f)) = (&ps.ui, &ps.default) {
@@ -836,7 +836,7 @@ mod tests {
         // A flat layer wiped by a 10-px left-to-right ramp layer.
         let img = Image::filled(40, 4, [1.0, 1.0, 1.0, 1.0]);
         let host = Host(ramp(10, 4));
-        let s = find("ec.transition.gradientwipe").unwrap();
+        let s = builtin("ec.transition.gradientwipe").unwrap();
         let wipe = |placement: u32| {
             let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
             params.values.insert("completion".into(), num(50.0));
@@ -866,7 +866,7 @@ mod tests {
     }
 
     fn run_t(img: &Image, set: &[(&str, Value)], time: f64, host: Option<&dyn crate::EffectHost>) -> Image {
-        let s = find("ec.transition.cardwipe").unwrap();
+        let s = builtin("ec.transition.cardwipe").unwrap();
         let size = [img.width as f64, img.height as f64];
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), crate::default_value(p, size))).collect() };
         for (k, v) in set {

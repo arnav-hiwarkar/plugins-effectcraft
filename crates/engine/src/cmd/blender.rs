@@ -87,7 +87,7 @@ pub(super) fn export(s: &mut Session, p: &Value, cid: ItemId, lid: LayerId, uid:
         .and_then(|id| comp.layer(LayerId(id as u64)))
         .filter(|l| l.is_camera());
     let warnings = scene_warnings(camera, &solve, footage);
-    let ctx = EvalCtx { expr: s.expr.as_deref(), ..EvalCtx::new(&s.project, cid, comp, lo) };
+    let ctx = EvalCtx { expr: s.expr.as_deref(), effects: Some(&s.effects), ..EvalCtx::new(&s.project, cid, comp, lo) };
     let (frames, world) = bake_frames(&ctx, layer, &solve, camera, &options, footage, source_count)?;
     let mut points = Vec::new();
     for point in &solve.points {

@@ -1,6 +1,7 @@
 use super::item::{ItemId, LayerId};
 use super::settings::Marker;
 use super::{BlendMode, Deserialize, GroupKind, Label, Node, ParamUi, PropGroup, Property, Serialize, Tick, Value};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LightKind {
@@ -196,24 +197,11 @@ pub fn is_audio_effect(id: &str) -> bool {
 /// itself): the time effects (Echo, Posterize Time, Timewarp…), simulations, temporal smoothing
 /// and analysis (Remove Grain, Auto Levels, Color Stabilizer's reference frame, Warp Stabilizer,
 /// Roto Brush…) and Clone strokes with a time offset? On a precomp layer, a change at one nested
-/// time then reaches frames of the layer far from where it shows.
+/// time then reaches frames of the layer far from where it shows. `declared` holds the plug-in
+/// effects that say they do.
 // ponytail: hand-kept list of the effects that call `self_at`; a new one must be added here.
-pub fn reads_other_frames(id: &str) -> bool {
-    id.starts_with("ec.time.")
-        || id.starts_with("ec.sim.")
-        || READS_OTHER_FRAMES.contains(&id)
-        || DECLARED_FRAME_READERS.read().is_ok_and(|declared| declared.contains(id))
-}
-
-static DECLARED_FRAME_READERS: std::sync::RwLock<std::collections::BTreeSet<String>> = std::sync::RwLock::new(std::collections::BTreeSet::new());
-
-pub fn declare_reads_other_frames(id: &str, reads: bool) {
-    let Ok(mut declared) = DECLARED_FRAME_READERS.write() else { return };
-    if reads {
-        declared.insert(id.to_string());
-    } else {
-        declared.remove(id);
-    }
+pub fn reads_other_frames(id: &str, declared: &BTreeSet<String>) -> bool {
+    id.starts_with("ec.time.") || id.starts_with("ec.sim.") || READS_OTHER_FRAMES.contains(&id) || declared.contains(id)
 }
 
 /// The effects outside `ec.time.` and `ec.sim.` that read their own layer at other times.
@@ -468,11 +456,13 @@ impl Layer {
     /// other times), a property read at other times (an effect reading its own parameters
     /// elsewhen, the Essential Properties, audio something draws, see [`changed_props`]; Position
     /// under Auto-Orient Along Path; a model's animation clip): those reach the layer's whole span.
-    pub fn keyframe_spans(&self, o: &Layer, with_markers: bool, heard: bool) -> Option<Vec<(Tick, Tick)>> {
+    pub fn keyframe_spans(&self, o: &Layer, with_markers: bool, heard: bool, declared: &BTreeSet<String>) -> Option<Vec<(Tick, Tick)>> {
         let reads_time = |l: &Layer| {
             l.props.get("timeRemap").is_some()
                 || l.props.group("effects").is_some_and(|e| {
-                    e.children.iter().any(|n| matches!(n, Node::Group(f) if matches!(&f.kind, GroupKind::Effect { effect } if reads_other_frames(effect))))
+                    e.children
+                        .iter()
+                        .any(|n| matches!(n, Node::Group(f) if matches!(&f.kind, GroupKind::Effect { effect } if reads_other_frames(effect, declared))))
                 })
         };
         let has_expr = |l: &Layer| {

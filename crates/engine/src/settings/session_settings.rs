@@ -306,7 +306,7 @@ impl Session {
     pub fn shortcuts(&self) -> &ShortcutTable {
         self.shortcut_table.get_or_init(|| {
             let scripts: Vec<String> = crate::commands::scripts::scripts(self).into_iter().filter(|e| !e.panel).map(|e| e.name).collect();
-            let mut table = ShortcutTable::build_with_scripts(&self.keymaps, &self.ui_commands, &scripts);
+            let mut table = ShortcutTable::build_in(self, &scripts);
             table.add_plugin_commands(&self.keymaps, &self.plugin_items);
             table
         })
@@ -315,7 +315,9 @@ impl Session {
     /// The running plug-ins' panels and commands changed: list their commands again in the
     /// shortcut table.
     pub fn set_plugin_items(&mut self, items: Vec<crate::PluginItem>) {
-        if self.plugin_items != items {
+        let effects = Some((self.effects.id(), self.effects.generation()));
+        let effects_changed = self.shortcut_table.get().is_some_and(|table| table.listed_effects != effects);
+        if effects_changed || self.plugin_items != items {
             self.plugin_items = items;
             self.shortcut_table = std::sync::OnceLock::new();
         }
@@ -393,12 +395,13 @@ impl Session {
         if self.autosave.background && !cfg!(target_arch = "wasm32") {
             let project = self.project.clone();
             let plugins = self.plugins.clone();
+            let effects = self.effects.clone();
             let view = self.autosave_view();
             let config = self.config.clone();
             let job = plan.clone();
             let pending =
                 autosave::PendingWrite::spawn(plan.path.clone(), plan.slot, self.revision, self.path.clone(), self.script_ui.project_epoch, move || {
-                    let json = crate::commands::project_json(&project, &view, true, plugins.as_deref()).map_err(std::io::Error::other)?;
+                    let json = crate::commands::project_json(&effects, &project, &view, true, plugins.as_deref()).map_err(std::io::Error::other)?;
                     match &config {
                         Some(c) => job.write(c.files(), json.as_bytes()),
                         None => job.write(&crate::config::StdFiles, json.as_bytes()),
@@ -407,7 +410,7 @@ impl Session {
                 .map_err(fail)?;
             self.autosave.pending = Some(pending);
         } else {
-            let json = crate::commands::project_json(&self.project, &self.autosave_view(), true, self.plugins.as_deref())
+            let json = crate::commands::project_json(&self.effects, &self.project, &self.autosave_view(), true, self.plugins.as_deref())
                 .map_err(|e| fail(std::io::Error::other(e)))?;
             plan.write(self.file_ops(), json.as_bytes()).map_err(fail)?;
             self.commit_autosave(path.clone(), plan.slot, self.revision);

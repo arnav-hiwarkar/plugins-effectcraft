@@ -25,7 +25,7 @@ mod trust;
 mod viewer;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 
 use effectcraft_engine::Session;
 use effectcraft_plugin::Plugins;
@@ -36,65 +36,16 @@ fn probe_wasm() -> &'static Path {
     BUILT.get_or_init(|| build_plugin::wasm(craft_plugin_host::testing::probe_dir(), "probe"))
 }
 
-static SHARED_PLUGINS: Gate = Gate { readers: Mutex::new(Some(0)), changed: Condvar::new() };
-
-struct Gate {
-    readers: Mutex<Option<usize>>,
-    changed: Condvar,
-}
-
-struct Hold(bool);
-
-impl Gate {
-    fn enter(&'static self, exclusive: bool) -> Hold {
-        let mut readers = self.readers.lock().unwrap_or_else(PoisonError::into_inner);
-        loop {
-            match (*readers, exclusive) {
-                (Some(_), false) => break,
-                (Some(0), true) => break,
-                _ => readers = self.changed.wait(readers).unwrap_or_else(PoisonError::into_inner),
-            }
-        }
-        *readers = if exclusive { None } else { readers.map(|count| count + 1) };
-        Hold(exclusive)
-    }
-}
-
-impl Drop for Hold {
-    fn drop(&mut self) {
-        let mut readers = SHARED_PLUGINS.readers.lock().unwrap_or_else(PoisonError::into_inner);
-        *readers = if self.0 { Some(0) } else { readers.map(|count| count - 1) };
-        SHARED_PLUGINS.changed.notify_all();
-    }
-}
-
-fn shared() -> Hold {
-    SHARED_PLUGINS.enter(false)
-}
-
-fn exclusive() -> Hold {
-    SHARED_PLUGINS.enter(true)
-}
-
 struct App {
     session: Session,
     plugins: std::sync::Arc<Plugins>,
     bundle: tempfile::TempDir,
     id: String,
-    _hold: Hold,
+    _config: process_dir::ProcessDir,
 }
 
 fn app(id: &str, permissions: &[&str]) -> App {
-    open(shared(), id, permissions)
-}
-
-fn app_exclusive(id: &str, permissions: &[&str]) -> App {
-    open(exclusive(), id, permissions)
-}
-
-fn open(hold: Hold, id: &str, permissions: &[&str]) -> App {
-    static CONFIG: OnceLock<process_dir::ProcessDir> = OnceLock::new();
-    let config = CONFIG.get_or_init(process_dir::ProcessDir::new);
+    let config = process_dir::ProcessDir::new();
     let mut session = effectcraft_host::session();
     let plugins = effectcraft_plugin::install(&mut session, Some(config.path()));
 
@@ -105,7 +56,7 @@ fn open(hold: Hold, id: &str, permissions: &[&str]) -> App {
     plugins.load_for_session(bundle.path()).expect("the probe loads");
 
     session.execute("comp.new", json!({"name": "Test", "width": 64, "height": 36, "frameRate": 24, "duration": 2})).expect("comp.new");
-    App { session, plugins, bundle, id: id.to_string(), _hold: hold }
+    App { session, plugins, bundle, id: id.to_string(), _config: config }
 }
 
 fn approve(plugins: &Plugins, shown: &effectcraft_plugin::PluginInfo) -> effectcraft_plugin::PluginInfo {

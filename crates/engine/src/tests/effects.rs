@@ -590,7 +590,7 @@ fn opening_an_old_project_upgrades_effect_instances() {
     let _ = std::fs::remove_dir_all(dir);
     let l = s2.project.comp(cid).unwrap().layer(LayerId(a)).unwrap().clone();
     let fx = l.effects().unwrap();
-    let spec = effectcraft_effects::find("ec.blur.gaussian").unwrap();
+    let spec = effectcraft_effects::builtin("ec.blur.gaussian").unwrap();
     let sp = |id: &str| spec.params.iter().find(|p| p.id == id).unwrap();
     let blur = fx.groups().find(|g| g.match_id == "ec.blur.gaussian").unwrap();
     assert_eq!(blur.get("blurriness").unwrap().name, sp("blurriness").name);
@@ -875,7 +875,7 @@ fn a_project_saved_now_opens_in_an_older_build_as_documented() {
     }
     let mut saved_groups = vec![];
     groups(&saved, &mut saved_groups);
-    let spec = effectcraft_effects::find("ec.utility.cineon").unwrap();
+    let spec = effectcraft_effects::builtin("ec.utility.cineon").unwrap();
     let older = effectcraft_effects::EffectSpec {
         params: spec
             .params

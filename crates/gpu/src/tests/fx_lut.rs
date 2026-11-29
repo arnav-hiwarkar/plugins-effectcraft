@@ -150,7 +150,7 @@ fn ocio_cdl_space_display_look() {
     effect_case("ec.color.ociocdl", &[cdl.as_slice(), &[("style", e(1)), ("offsetRed", n(-0.1))]].concat());
     effect_case("ec.color.ociocdl", &[cdl.as_slice(), &[("direction", e(1))]].concat());
     effect_case("ec.color.ociocdl", &[cdl.as_slice(), &[("direction", e(1)), ("style", e(1))]].concat());
-    let spaces = effectcraft_effects::find("ec.color.ociocolorspace").unwrap();
+    let spaces = effectcraft_effects::builtin("ec.color.ociocolorspace").unwrap();
     let names = match &spaces.params.iter().find(|p| p.id == "source").unwrap().ui {
         effectcraft_project::ParamUi::Popup { options } => options.clone(),
         _ => vec![],

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use craft_plugin::{PluginRef, Saved};
 use craft_plugin_adapter::{Missing, SavedRefs};
-use effectcraft_effects::dynamic;
+use effectcraft_effects::Effects;
 use effectcraft_project::{GroupKind, ItemId, Node, ParamUi, PluginFile, PluginUse, Project, PropGroup, Property};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -35,18 +35,18 @@ fn saved(p: &Project) -> SavedRefs {
 }
 
 /// Plugin `id` as it runs now: what the app's plugins say, else what its registered effects say.
-fn installed(plugins: Option<&dyn PluginSide>, id: &str) -> Option<craft_plugin_adapter::PluginUse> {
+fn installed(effects: &Effects, plugins: Option<&dyn PluginSide>, id: &str) -> Option<craft_plugin_adapter::PluginUse> {
     let registered =
-        || Some(craft_plugin_adapter::PluginUse { id: id.to_string(), version: dynamic::plugin_version(id)?, digest: None, name: dynamic::plugin_name(id) });
+        || Some(craft_plugin_adapter::PluginUse { id: id.to_string(), version: effects.plugin_version(id)?, digest: None, name: effects.plugin_name(id) });
     plugins.and_then(|plugins| plugins.installed(id)).as_ref().map(kit).or_else(registered)
 }
 
 /// What a save writes as [`Project::plugins`] and [`Project::plugin_refs`]: the plug-ins in use as they run now,
 /// or as they were saved while they are missing, one reference per plugin effect in use, and every saved
 /// reference this version could not read, unchanged.
-pub(crate) fn record(p: &Project, plugins: Option<&dyn PluginSide>) -> (Vec<PluginUse>, Vec<String>) {
-    let in_use = effect_ids(p).into_iter().filter_map(|effect| effect_ref(p, effect));
-    let recorded = saved(p).record(in_use, |id| installed(plugins, id));
+pub(crate) fn record(effects: &Effects, p: &Project, plugins: Option<&dyn PluginSide>) -> (Vec<PluginUse>, Vec<String>) {
+    let in_use = effect_ids(p).into_iter().filter_map(|effect| effect_ref(effects, p, effect));
+    let recorded = saved(p).record(in_use, |id| installed(effects, plugins, id));
     (recorded.plugins.into_iter().map(ours).collect(), recorded.refs)
 }
 
@@ -58,8 +58,8 @@ fn status(missing: &Missing) -> &'static str {
     }
 }
 
-pub(crate) fn on_open(p: &Project, plugins: Option<&dyn PluginSide>) -> Vec<Value> {
-    let found = saved(p).missing(|id| installed(plugins, id));
+pub(crate) fn on_open(effects: &Effects, p: &Project, plugins: Option<&dyn PluginSide>) -> Vec<Value> {
+    let found = saved(p).missing(|id| installed(effects, plugins, id));
     let told = |missing: &Missing| {
         let installed = missing.installed.as_ref().map(|installed| installed.version.as_str());
         json!({"id": missing.saved.id, "version": missing.saved.version, "installed": installed, "status": status(missing)})
@@ -81,12 +81,12 @@ pub(crate) fn open_notice(found: &[Value]) -> Option<String> {
 /// The plugin effect that effect id `effect` (`"{plugin}.{item}"`) names: the reference the project saved for
 /// it, else the id split at the longest plugin id that is registered or recorded in the project. `None` for a
 /// built-in effect or an id no plugin claims.
-pub fn effect_ref(p: &Project, effect: &str) -> Option<PluginRef> {
-    let registered = dynamic::get(effect);
-    if registered.is_none() && effectcraft_effects::find(effect).is_some() {
+pub fn effect_ref(effects: &Effects, p: &Project, effect: &str) -> Option<PluginRef> {
+    let registered = effects.get(effect);
+    if registered.is_none() && effects.find(effect).is_some() {
         return None;
     }
-    let owners = dynamic::owners();
+    let owners = effects.owners();
     match saved(p).item(effect, owners.iter().map(String::as_str)) {
         Saved::Ref(found) => Some(match registered {
             Some(registered) => PluginRef { version: registered.effect.version.clone(), ..found },
@@ -96,19 +96,19 @@ pub fn effect_ref(p: &Project, effect: &str) -> Option<PluginRef> {
     }
 }
 
-pub fn missing_owner(p: &Project, effect: &str) -> Option<String> {
-    if effectcraft_effects::find(effect).is_some() {
+pub fn missing_owner(effects: &Effects, p: &Project, effect: &str) -> Option<String> {
+    if effects.find(effect).is_some() {
         return None;
     }
-    effect_ref(p, effect).map(|found| found.plugin)
+    effect_ref(effects, p, effect).map(|found| found.plugin)
 }
 
 /// The display name of plug-in `id`: the running plug-in's, else the one the project saved, else the id.
-pub fn plugin_name(p: &Project, id: &str) -> String {
-    dynamic::plugin_name(id).unwrap_or_else(|| saved(p).name(id).to_string())
+pub fn plugin_name(effects: &Effects, p: &Project, id: &str) -> String {
+    effects.plugin_name(id).unwrap_or_else(|| saved(p).name(id).to_string())
 }
 
-fn missing_effects(p: &Project) -> BTreeMap<&str, Option<String>> {
+fn missing_effects<'a>(effects: &Effects, p: &'a Project) -> BTreeMap<&'a str, Option<String>> {
     let heard = p.heard_layers();
     let reached: Option<BTreeSet<ItemId>> = p.render_queue.iter().filter(|item| item.is_queued()).try_fold(BTreeSet::new(), |mut reached, item| {
         reached.extend(p.pixel_reach(item.comp, &heard).items?);
@@ -125,7 +125,7 @@ fn missing_effects(p: &Project) -> BTreeMap<&str, Option<String>> {
     groups
         .filter_map(|n| match n {
             Node::Group(g) if g.enabled => match &g.kind {
-                GroupKind::Effect { effect } if effectcraft_effects::find(effect).is_none() => Some((effect.as_str(), missing_owner(p, effect))),
+                GroupKind::Effect { effect } if effects.find(effect).is_none() => Some((effect.as_str(), missing_owner(effects, p, effect))),
                 _ => None,
             },
             _ => None,
@@ -133,8 +133,8 @@ fn missing_effects(p: &Project) -> BTreeMap<&str, Option<String>> {
         .collect()
 }
 
-pub(crate) fn render_refusal(p: &Project) -> Result<(), String> {
-    let missing = missing_effects(p);
+pub(crate) fn render_refusal(effects: &Effects, p: &Project) -> Result<(), String> {
+    let missing = missing_effects(effects, p);
     if missing.is_empty() {
         return Ok(());
     }
@@ -154,23 +154,23 @@ pub(crate) fn render_refusal(p: &Project) -> Result<(), String> {
 #[cfg(test)]
 mod tests;
 
-fn plugin_file_props<'a>(group: &'a PropGroup, plugin: bool, found: &mut Vec<&'a Property>) {
-    let plugin = plugin || matches!(&group.kind, GroupKind::Effect { effect } if dynamic::get(effect).is_some());
+fn plugin_file_props<'a>(effects: &Effects, group: &'a PropGroup, plugin: bool, found: &mut Vec<&'a Property>) {
+    let plugin = plugin || matches!(&group.kind, GroupKind::Effect { effect } if effects.get(effect).is_some());
     for child in &group.children {
         match child {
             Node::Prop(prop) if plugin && matches!(prop.ui, ParamUi::File { .. }) => found.push(prop),
-            Node::Group(sub) => plugin_file_props(sub, plugin, found),
+            Node::Group(sub) => plugin_file_props(effects, sub, plugin, found),
             Node::Prop(_) => {}
         }
     }
 }
 
-fn plugin_file_props_mut(group: &mut PropGroup, plugin: bool, visit: &mut impl FnMut(&mut Property)) {
-    let plugin = plugin || matches!(&group.kind, GroupKind::Effect { effect } if dynamic::get(effect).is_some());
+fn plugin_file_props_mut(effects: &Effects, group: &mut PropGroup, plugin: bool, visit: &mut impl FnMut(&mut Property)) {
+    let plugin = plugin || matches!(&group.kind, GroupKind::Effect { effect } if effects.get(effect).is_some());
     for child in &mut group.children {
         match child {
             Node::Prop(prop) if plugin && matches!(prop.ui, ParamUi::File { .. }) => visit(prop),
-            Node::Group(sub) => plugin_file_props_mut(sub, plugin, visit),
+            Node::Group(sub) => plugin_file_props_mut(effects, sub, plugin, visit),
             Node::Prop(_) => {}
         }
     }
@@ -186,11 +186,11 @@ pub fn file_digest(bytes: &[u8]) -> String {
 }
 
 /// The files the project's plugin file params name, read again now; a file that cannot be read keeps its record.
-pub(crate) fn record_files(p: &Project, read: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<PluginFile> {
+pub(crate) fn record_files(effects: &Effects, p: &Project, read: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<PluginFile> {
     let mut props = Vec::new();
     for layer in p.comps().flat_map(|(_, comp)| comp.layers.iter()) {
-        if let Some(effects) = layer.effects() {
-            plugin_file_props(effects, false, &mut props);
+        if let Some(stack) = layer.effects() {
+            plugin_file_props(effects, stack, false, &mut props);
         }
     }
     let mut files: BTreeMap<String, PluginFile> = BTreeMap::new();
@@ -211,7 +211,7 @@ pub(crate) fn record_files(p: &Project, read: impl Fn(&str) -> Option<Vec<u8>>) 
 
 /// Points every plugin file param whose file is gone at a file in `folder` (or a folder inside it) with the same
 /// digest, and keeps the new path in the project's record. Returns how many files were found again.
-pub(crate) fn relink_files(p: &mut Project, folder: &std::path::Path) -> usize {
+pub(crate) fn relink_files(effects: &Effects, p: &mut Project, folder: &std::path::Path) -> usize {
     let missing: Vec<PluginFile> = p.plugin_files.iter().filter(|file| !std::path::Path::new(&file.path).is_file()).cloned().collect();
     if missing.is_empty() {
         return 0;
@@ -245,8 +245,8 @@ pub(crate) fn relink_files(p: &mut Project, folder: &std::path::Path) -> usize {
     for item in p.items.values_mut() {
         let effectcraft_project::ItemKind::Comp(comp) = &mut item.kind else { continue };
         for layer in std::sync::Arc::make_mut(comp).layers.iter_mut() {
-            let Some(effects) = layer.props.sub_mut("effects") else { continue };
-            plugin_file_props_mut(effects, false, &mut |prop| {
+            let Some(stack) = layer.props.sub_mut("effects") else { continue };
+            plugin_file_props_mut(effects, stack, false, &mut |prop| {
                 if let effectcraft_keyframe::Value::Str(path) = &prop.value
                     && let Some(new) = moved.get(path)
                 {

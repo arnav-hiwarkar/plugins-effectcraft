@@ -1,9 +1,10 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use effectcraft_keyframe::Value;
 use effectcraft_project::ParamUi;
 
-use crate::{Buf, EffectCtx, EffectSpec, ParamSpec};
+use crate::{Buf, EffectCtx, EffectSpec, ParamSpec, contributed};
 
 pub type RenderDyn = Box<dyn Fn(&EffectCtx, Buf) -> Buf + Send + Sync>;
 pub type GpuDyn = Box<dyn Fn(&EffectCtx, Grid, Planning) -> Option<GpuProgram> + Send + Sync>;
@@ -114,11 +115,28 @@ impl Registered {
     }
 }
 
-static REGISTRY: RwLock<Vec<Arc<Registered>>> = RwLock::new(Vec::new());
-static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The plug-in effects of one app: its registered effects and the presets and LUTs its plug-ins contribute.
+pub struct Effects {
+    id: u64,
+    sealed: bool,
+    registered: RwLock<Vec<Arc<Registered>>>,
+    generation: AtomicU64,
+    specs: RwLock<Vec<&'static EffectSpec>>,
+    pub(crate) contributed: RwLock<contributed::Store>,
+}
 
-pub fn generation() -> u64 {
-    GENERATION.load(std::sync::atomic::Ordering::Acquire)
+impl Default for Effects {
+    fn default() -> Effects {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        Effects {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            sealed: false,
+            registered: Default::default(),
+            generation: Default::default(),
+            specs: Default::default(),
+            contributed: Default::default(),
+        }
+    }
 }
 
 fn passthrough(_: &EffectCtx, buf: Buf) -> Buf {
@@ -128,8 +146,6 @@ fn passthrough(_: &EffectCtx, buf: Buf) -> Buf {
 fn keep(text: &str) -> &'static str {
     Box::leak(text.to_owned().into_boxed_str())
 }
-
-static SPECS: RwLock<Vec<&'static EffectSpec>> = RwLock::new(Vec::new());
 
 fn declares(spec: &EffectSpec, effect: &DynamicEffect) -> bool {
     let same_param = |(known, param): (&ParamSpec, &DynamicParam)| {
@@ -143,87 +159,113 @@ fn declares(spec: &EffectSpec, effect: &DynamicEffect) -> bool {
         && spec.params.iter().zip(&effect.params).all(same_param)
 }
 
-fn spec_of(effect: &DynamicEffect) -> &'static EffectSpec {
-    let mut specs = SPECS.write().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(known) = specs.iter().find(|spec| declares(spec, effect)) {
-        return known;
+impl Effects {
+    /// The registry with no plug-in effects, for renders that have no session. It is shared by
+    /// the whole process, so it takes no registrations, presets or LUTs.
+    pub fn none() -> &'static Effects {
+        static NONE: std::sync::OnceLock<Effects> = std::sync::OnceLock::new();
+        NONE.get_or_init(|| Effects { sealed: true, ..Effects::default() })
     }
-    let params = effect.params.iter().map(|p| ParamSpec { id: keep(&p.id), name: keep(&p.name), default: p.default.clone(), ui: p.ui.clone() }).collect();
-    let spec: &'static EffectSpec = Box::leak(Box::new(EffectSpec {
-        id: keep(&effect.id),
-        name: keep(&effect.name),
-        category: keep(&effect.category),
-        params,
-        render: passthrough,
-        gpu: effect.gpu.is_some(),
-        float: true,
-    }));
-    specs.push(spec);
-    spec
-}
 
-pub fn register(effect: DynamicEffect) {
-    let spec = spec_of(&effect);
-    effectcraft_project::declare_reads_other_frames(spec.id, effect.reads_other_frames);
-    let mut registry = REGISTRY.write().unwrap_or_else(|poisoned| poisoned.into_inner());
-    registry.retain(|r| r.spec.id != spec.id);
-    let gpu_planned = std::sync::atomic::AtomicBool::new(effect.shader.as_deref().is_some_and(|wgsl| !wgsl.is_empty()));
-    registry.push(Arc::new(Registered {
-        spec,
-        effect,
-        gpu_planned,
-        gpu_stopped: std::sync::OnceLock::new(),
-        gpu_probe: std::sync::OnceLock::new(),
-        gpu_probed: std::sync::OnceLock::new(),
-        gpu_declined: Default::default(),
-    }));
-    GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-}
-
-pub fn unregister(owner: &str) {
-    let mut registry = REGISTRY.write().unwrap_or_else(|poisoned| poisoned.into_inner());
-    for gone in registry.iter().filter(|r| r.effect.owner == owner) {
-        effectcraft_project::declare_reads_other_frames(gone.spec.id, false);
+    pub(crate) fn sealed(&self) -> bool {
+        self.sealed
     }
-    registry.retain(|r| r.effect.owner != owner);
-    GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-}
 
-pub fn get(id: &str) -> Option<Arc<Registered>> {
-    REGISTRY.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|r| r.spec.id == id).cloned()
-}
+    pub fn id(&self) -> u64 {
+        self.id
+    }
 
-pub fn plugin_version(owner: &str) -> Option<String> {
-    REGISTRY.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|r| r.effect.owner == owner).map(|r| r.effect.version.clone())
-}
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
 
-pub fn plugin_name(owner: &str) -> Option<String> {
-    REGISTRY.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|r| r.effect.owner == owner).map(|r| r.effect.owner_name.clone())
-}
+    fn spec_of(&self, effect: &DynamicEffect) -> &'static EffectSpec {
+        let mut specs = self.specs.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(known) = specs.iter().find(|spec| declares(spec, effect)) {
+            return known;
+        }
+        let params = effect.params.iter().map(|p| ParamSpec { id: keep(&p.id), name: keep(&p.name), default: p.default.clone(), ui: p.ui.clone() }).collect();
+        let spec: &'static EffectSpec = Box::leak(Box::new(EffectSpec {
+            id: keep(&effect.id),
+            name: keep(&effect.name),
+            category: keep(&effect.category),
+            params,
+            render: passthrough,
+            gpu: effect.gpu.is_some(),
+            float: true,
+        }));
+        specs.push(spec);
+        spec
+    }
 
-/// The ids of the plugins with registered effects.
-pub fn owners() -> Vec<String> {
-    let registry = REGISTRY.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let owners: std::collections::BTreeSet<&str> = registry.iter().map(|r| r.effect.owner.as_str()).collect();
-    owners.into_iter().map(str::to_string).collect()
-}
+    /// Adds `effect`, replacing one with the same id. [`Effects::none`] ignores it.
+    pub fn register(&self, effect: DynamicEffect) {
+        if self.sealed {
+            return;
+        }
+        let spec = self.spec_of(&effect);
+        let mut registry = self.registered.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        registry.retain(|r| r.spec.id != spec.id);
+        let gpu_planned = std::sync::atomic::AtomicBool::new(effect.shader.as_deref().is_some_and(|wgsl| !wgsl.is_empty()));
+        registry.push(Arc::new(Registered {
+            spec,
+            effect,
+            gpu_planned,
+            gpu_stopped: std::sync::OnceLock::new(),
+            gpu_probe: std::sync::OnceLock::new(),
+            gpu_probed: std::sync::OnceLock::new(),
+            gpu_declined: Default::default(),
+        }));
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
 
-/// The registered effects, to compare with [`changed_since`] later.
-pub fn snapshot() -> Vec<Arc<Registered>> {
-    REGISTRY.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
-}
+    pub fn unregister(&self, owner: &str) {
+        if self.sealed {
+            return;
+        }
+        let mut registry = self.registered.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        registry.retain(|r| r.effect.owner != owner);
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
 
-/// The ids of the effects registered, unregistered or registered again since `before`.
-pub fn changed_since(before: &[Arc<Registered>]) -> std::collections::BTreeSet<String> {
-    let now = snapshot();
-    let missing_from = |from: &[Arc<Registered>], r: &Arc<Registered>| !from.iter().any(|other| Arc::ptr_eq(other, r));
-    let gone = before.iter().filter(|r| missing_from(&now, r));
-    let added = now.iter().filter(|r| missing_from(before, r));
-    gone.chain(added).map(|r| r.spec.id.to_string()).collect()
-}
+    pub fn get(&self, id: &str) -> Option<Arc<Registered>> {
+        self.registered.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|r| r.spec.id == id).cloned()
+    }
 
-pub fn specs() -> Vec<&'static EffectSpec> {
-    REGISTRY.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().map(|r| r.spec).collect()
+    pub fn plugin_version(&self, owner: &str) -> Option<String> {
+        let registry = self.registered.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        registry.iter().find(|r| r.effect.owner == owner).map(|r| r.effect.version.clone())
+    }
+
+    pub fn plugin_name(&self, owner: &str) -> Option<String> {
+        let registry = self.registered.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        registry.iter().find(|r| r.effect.owner == owner).map(|r| r.effect.owner_name.clone())
+    }
+
+    /// The ids of the plugins with registered effects.
+    pub fn owners(&self) -> Vec<String> {
+        let registry = self.registered.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let owners: std::collections::BTreeSet<&str> = registry.iter().map(|r| r.effect.owner.as_str()).collect();
+        owners.into_iter().map(str::to_string).collect()
+    }
+
+    /// The registered effects, to compare with [`Effects::changed_since`] later.
+    pub fn snapshot(&self) -> Vec<Arc<Registered>> {
+        self.registered.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    /// The ids of the effects registered, unregistered or registered again since `before`.
+    pub fn changed_since(&self, before: &[Arc<Registered>]) -> std::collections::BTreeSet<String> {
+        let now = self.snapshot();
+        let missing_from = |from: &[Arc<Registered>], r: &Arc<Registered>| !from.iter().any(|other| Arc::ptr_eq(other, r));
+        let gone = before.iter().filter(|r| missing_from(&now, r));
+        let added = now.iter().filter(|r| missing_from(before, r));
+        gone.chain(added).map(|r| r.spec.id.to_string()).collect()
+    }
+
+    pub fn specs(&self) -> Vec<&'static EffectSpec> {
+        self.registered.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().map(|r| r.spec).collect()
+    }
 }
 
 #[cfg(test)]

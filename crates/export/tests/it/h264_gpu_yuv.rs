@@ -73,7 +73,7 @@ impl Accelerator for Fake {
     fn miss_gate(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
         self.deferred.then(Default::default)
     }
-    fn supports_effect(&self, _id: &str) -> bool {
+    fn supports_effect(&self, _: &effectcraft_effects::Effects, _id: &str) -> bool {
         false
     }
     fn effects(&self, _chain: &[effectcraft_render::FxStep], _buf: &effectcraft_effects::Buf, _levels: Option<f32>) -> Option<effectcraft_effects::Buf> {

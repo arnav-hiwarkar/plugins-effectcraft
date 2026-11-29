@@ -352,7 +352,7 @@ fn each_comp_keeps_its_viewer_resolution() {
     let a = h.state().session.active_comp_id().unwrap();
     let content = |h: &Harness<'_, EffectcraftApp>, c| {
         let s = h.state();
-        s.frames.content_of(&s.session.project, s.session.revision, c)
+        s.frames.content_of(&s.session.project, &s.session.effects, s.session.revision, c)
     };
     let (before, steps) = (content(&h, a), h.state().session.history.undo.len());
     for id in ["viewer.resolution", "viewer.resolutionItem.1"] {

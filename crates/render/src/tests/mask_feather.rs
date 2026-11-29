@@ -122,9 +122,9 @@ fn case_398(with_mask: bool) -> (Project, ItemId) {
     let red = solid(&mut p, &comp, [1.0, 0.0, 0.0], 1920, 1080);
     let mut adj = solid(&mut p, &comp, [1.0; 3], 1920, 1080);
     adj.switches.adjustment = true;
-    let spec = effectcraft_effects::find("ec.generate.gradientramp").unwrap();
+    let spec = effectcraft_effects::builtin("ec.generate.gradientramp").unwrap();
     let mut next = p.next_id;
-    let ramp = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [1920.0, 1080.0]);
+    let ramp = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [1920.0, 1080.0]);
     p.next_id = next;
     adj.props.sub_mut("effects").unwrap().children.push(ramp.into());
     if with_mask {

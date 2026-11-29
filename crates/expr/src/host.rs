@@ -339,6 +339,7 @@ impl<'a> Resolver<'a> {
             comp,
             time: Tick::from_seconds_f64(t),
             expr: self.ctx.expr,
+            effects: self.ctx.effects,
             footage: self.ctx.footage,
             property_overrides: if same_comp { self.ctx.property_overrides } else { &[] },
             media_overrides: if same_comp { self.ctx.media_overrides } else { &[] },

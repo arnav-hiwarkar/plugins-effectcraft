@@ -11,7 +11,8 @@
 //!     Multiply | layer.setBlendMode {"mode":"Multiply"}
 //!   Next Blending Mode | layer.setBlendMode {"step":1} | Shift+=
 //!   ---                                       separator
-//!   @effects                                  the effect categories (Effect menu)
+//!   @effects                                  the effect categories of the session's effects, listed
+//!                                             when the menu opens ([`effect_menu`])
 //!   @dynamic:history                          entries computed from the session when the menu
 //!                                             opens ([`dynamic`]: recent files, undo history…)
 //! [mac] Quit EffectCraft | app.quit           only on macOS ([!mac] = everywhere else)
@@ -30,7 +31,8 @@
 //! Effects Project…, Adobe Premiere Pro Project…, EffectCraft Project…); the formats only
 //! EffectCraft imports follow a separator at the end, in alphabetical order (#3103).
 
-use std::sync::OnceLock;
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -189,6 +191,9 @@ pub fn dynamic(s: &Session, name: &str, cx: &DynCtx) -> (Vec<MenuEntry>, Option<
 /// (`Motion Kit/Animate.jsx`) go into a submenu named after the folder (`Motion Kit ▸
 /// Animate.jsx`), placed where the folder sorts among the other entries.
 pub fn dynamic_nodes(s: &Session, name: &str, cx: &DynCtx) -> (Vec<MenuNode>, Option<&'static str>) {
+    if name == EFFECTS {
+        return (effect_menu(s).to_vec(), None);
+    }
     let top = name.strip_prefix("pluginMenu:");
     if top.is_some() || name == "pluginCommands" {
         let mut out = vec![];
@@ -344,6 +349,29 @@ pub fn entries() -> Vec<(Vec<String>, &'static MenuEntry)> {
     }
     let mut out = vec![];
     rec(menu_bar(), &mut vec![], &mut out);
+    out
+}
+
+/// [`entries`] with the session's effects, each where the Effect menu shows it (`["Effect", "Blur & Sharpen"]`).
+pub fn entries_in(s: &Session) -> Vec<(Vec<String>, Cow<'static, MenuEntry>)> {
+    type Found = Vec<(Vec<String>, Cow<'static, MenuEntry>)>;
+    fn walk<'a>(nodes: &'a [MenuNode], effects: &[MenuNode], path: &mut Vec<String>, out: &mut Found, keep: &dyn Fn(&'a MenuEntry) -> Cow<'static, MenuEntry>) {
+        for n in nodes {
+            match n {
+                MenuNode::Item(e) => out.push((path.clone(), keep(e))),
+                MenuNode::Dynamic { name } if name == EFFECTS => walk(effects, &[], path, out, &|e| Cow::Owned(e.clone())),
+                MenuNode::Separator | MenuNode::Dynamic { .. } => {}
+                MenuNode::Submenu { label, children } => {
+                    path.push(label.clone());
+                    walk(children, effects, path, out, keep);
+                    path.pop();
+                }
+            }
+        }
+    }
+    let effects = effect_menu(s);
+    let mut out = vec![];
+    walk(menu_bar(), &effects, &mut vec![], &mut out, &|e| Cow::Borrowed(e));
     out
 }
 
@@ -538,7 +566,7 @@ pub fn parse(text: &str, mac: bool) -> Result<Vec<MenuNode>, String> {
                 continue;
             }
             if l.body == "@effects" {
-                out.extend(effect_categories());
+                out.push(MenuNode::Dynamic { name: EFFECTS.into() });
                 continue;
             }
             if let Some(name) = l.body.strip_prefix("@dynamic:") {
@@ -575,10 +603,31 @@ pub fn parse(text: &str, mac: bool) -> Result<Vec<MenuNode>, String> {
     build(&lines, &mut i, 0, mac)
 }
 
-/// Effect ▸ category submenus from the effect registry.
-fn effect_categories() -> Vec<MenuNode> {
+/// The dynamic node the Effect menu's categories are listed under.
+const EFFECTS: &str = "effects";
+
+/// A session's Effect menu, kept until its effect registry changes.
+pub type EffectMenu = Mutex<Option<((u64, u64), Arc<Vec<MenuNode>>)>>;
+
+/// Effect ▸ category submenus of the effects this session has now, the app's own and its plugins'. They are
+/// built again only after an effect was registered or left.
+pub fn effect_menu(s: &Session) -> Arc<Vec<MenuNode>> {
+    let now = (s.effects.id(), s.effects.generation());
+    let mut kept = s.effect_menu.lock().unwrap_or_else(PoisonError::into_inner);
+    match &*kept {
+        Some((at, nodes)) if *at == now => nodes.clone(),
+        _ => {
+            let nodes = Arc::new(effect_categories(&s.effects));
+            *kept = Some((now, nodes.clone()));
+            nodes
+        }
+    }
+}
+
+/// Effect ▸ category submenus from an effect registry.
+fn effect_categories(effects: &effectcraft_effects::Effects) -> Vec<MenuNode> {
     let mut cats: Vec<(&str, Vec<MenuNode>)> = vec![];
-    for e in crate::effects::all() {
+    for e in effects.all() {
         let entry = MenuNode::Item(MenuEntry {
             label: e.name.into(),
             command: "effect.apply".into(),

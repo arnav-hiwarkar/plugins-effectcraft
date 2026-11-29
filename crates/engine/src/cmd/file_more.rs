@@ -398,7 +398,7 @@ fn find_missing(s: &mut Session, p: &Value) -> Result<Value> {
                 for l in &c.layers {
                     for g in l.effects().into_iter().flat_map(|fx| fx.groups()) {
                         if let effectcraft_project::GroupKind::Effect { effect } = &g.kind
-                            && crate::effects::find(effect).is_none()
+                            && s.effects.find(effect).is_none()
                         {
                             found.push(json!({"comp": cid.0, "layer": l.id.0, "effect": effect}));
                         }
@@ -507,7 +507,7 @@ fn collect_files(s: &mut Session, p: &Value) -> Result<Value> {
             f.sequence = new_paths;
         }
     }
-    let json = super::file::project_json(&proj, &s.saved_view(), false, s.plugins.as_deref())?;
+    let json = super::file::project_json(&s.effects, &proj, &s.saved_view(), false, s.plugins.as_deref())?;
     s.write_guarded(&protected, &out, json.as_bytes())?;
     s.toast(format!("Collected {copied} file(s) into {folder}"));
     Ok(json!({"project": out, "copied": copied, "errors": errors}))

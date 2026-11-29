@@ -922,7 +922,7 @@ mod tests {
     }
 
     fn run(id: &str, set: &[(&str, Value)], img: Image) -> Buf {
-        let s = crate::find(id).unwrap();
+        let s = crate::builtin(id).unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         let ls = [img.width as f64, img.height as f64];
         for p in &s.params {
@@ -1032,7 +1032,7 @@ mod tests {
     /// slider keeps its -200..200 scrub range.
     #[test]
     fn turbulent_displace_amount_takes_the_after_effects_range() {
-        let spec = crate::find("ec.distort.turbulentdisplace").unwrap();
+        let spec = crate::builtin("ec.distort.turbulentdisplace").unwrap();
         let amount = spec.params.iter().find(|p| p.id == "amount").unwrap();
         let ParamUi::Slider { min, max, slider_min, slider_max, .. } = amount.ui else { panic!("{:?}", amount.ui) };
         assert_eq!((min, max, slider_min, slider_max), (-10000.0, 10000.0, -200.0, 200.0));
@@ -1083,7 +1083,7 @@ mod tests {
     /// bounds crossing, at any Amount.
     #[test]
     fn turbulent_displace_locked_pinning_on_a_subpixel_layer_does_not_crash() {
-        let spec = crate::find("ec.distort.turbulentdisplace").unwrap();
+        let spec = crate::builtin("ec.distort.turbulentdisplace").unwrap();
         for amount in [-10000.0, 50.0, 10000.0] {
             let mut params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
             params.values.insert("amount".into(), num(amount));
@@ -1136,7 +1136,7 @@ mod tests {
         let img = test_img(32, 24);
         // A white map layer → Red = 1 → full positive horizontal displacement everywhere.
         let host = FlatHost([1.0, 1.0, 1.0, 1.0]);
-        let s = crate::find("ec.distort.displacementmap").unwrap();
+        let s = crate::builtin("ec.distort.displacementmap").unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         for (k, v) in [
             ("displacementMapLayer", Value::Layer(Some(7))),

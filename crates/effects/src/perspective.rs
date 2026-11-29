@@ -474,10 +474,10 @@ pub fn specs() -> Vec<EffectSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Params, find};
+    use crate::{Params, builtin};
 
     fn run(id: &str, img: &Image, set: &[(&str, Value)]) -> Buf {
-        let s = find(id).unwrap();
+        let s = builtin(id).unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         for (k, v) in set {
             params.values.insert(k.to_string(), v.clone());
@@ -569,7 +569,7 @@ mod tests {
     /// that large still renders (nearly flat, fully opaque) instead of clamping to 400 %.
     #[test]
     fn cylinder_radius_goes_up_to_thirty_thousand_percent() {
-        let spec = find("ec.perspective.cccylinder").unwrap();
+        let spec = builtin("ec.perspective.cccylinder").unwrap();
         let radius = spec.params.iter().find(|p| p.id == "radius").unwrap();
         assert!(matches!(radius.ui, ParamUi::Slider { min, max, .. } if min == 0.0 && max == 30000.0), "{:?}", radius.ui);
         // The cylinder's axis on the left edge: at 400 % its radius is 400 / 100 * 100 / 2π ≈ 63.7 px,

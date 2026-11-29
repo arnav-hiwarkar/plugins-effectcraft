@@ -2062,12 +2062,17 @@ pub fn layer_disk_key(key: u64) -> u128 {
 /// they compute a name or reach items another way. An edit to an item the comp can't reach keeps
 /// its key and its frames on disk (#3184, #1492). Switches that don't change pixels (Audio, Lock,
 /// Shy, Hide Shy Layers) don't count, and neither do markers unless an expression can read them.
-pub fn comp_content_key(project: &effectcraft_project::Project, comp: effectcraft_project::ItemId) -> u128 {
-    comp_content_key_for_renderer(project, comp, RENDER_VERSION)
+pub fn comp_content_key(registry: &effectcraft_effects::Effects, project: &effectcraft_project::Project, comp: effectcraft_project::ItemId) -> u128 {
+    comp_content_key_for_renderer(registry, project, comp, RENDER_VERSION)
 }
 
 /// The content key of `comp` for one renderer: its settings, the comps and footage it uses, and the renderer name.
-fn comp_content_key_for_renderer(project: &effectcraft_project::Project, comp: effectcraft_project::ItemId, renderer: &str) -> u128 {
+fn comp_content_key_for_renderer(
+    registry: &effectcraft_effects::Effects,
+    project: &effectcraft_project::Project,
+    comp: effectcraft_project::ItemId,
+    renderer: &str,
+) -> u128 {
     use effectcraft_project::ItemKind;
     let mut h = Hash128::default();
     h.write(renderer.as_bytes());
@@ -2093,7 +2098,7 @@ fn comp_content_key_for_renderer(project: &effectcraft_project::Project, comp: e
         h.write(it.name.as_bytes());
         match &it.kind {
             ItemKind::Comp(c) => {
-                c.layers.iter().flat_map(|l| crate::cache::effect_revisions(l, usize::MAX)).for_each(|revision| h.write_u64(revision));
+                c.layers.iter().flat_map(|l| crate::cache::effect_revisions(registry, l, usize::MAX)).for_each(|revision| h.write_u64(revision));
                 let quiet = silent(id, c);
                 let heard = |l| heard.contains(id, l);
                 if quiet.is_empty() {
@@ -2634,19 +2639,19 @@ mod tests {
         let clip = build::layer(&mut p, &comp, "Clip", LayerSource::Solid { item: sid }, (64, 64), None);
         let clip_id = clip.id;
         p.comp_mut(cid).unwrap().layers.push(clip);
-        let key = comp_content_key(&p, cid);
+        let key = comp_content_key(&Default::default(), &p, cid);
         let song = p.add_item(
             "song.wav",
             Default::default(),
             None,
             ItemKind::Footage(Footage { kind: FootageKind::Audio, has_video: false, has_audio: true, ..Default::default() }),
         );
-        assert_eq!(comp_content_key(&p, cid), key, "importing music");
+        assert_eq!(comp_content_key(&Default::default(), &p, cid), key, "importing music");
         let music = build::layer(&mut p, &comp, "Music", LayerSource::Footage { item: song }, (64, 64), None);
         p.comp_mut(cid).unwrap().layers.insert(0, music);
-        assert_eq!(comp_content_key(&p, cid), key, "music on the timeline");
+        assert_eq!(comp_content_key(&Default::default(), &p, cid), key, "music on the timeline");
         p.comp_mut(cid).unwrap().layer_mut(clip_id).unwrap().switches.video = false;
-        assert_ne!(comp_content_key(&p, cid), key, "a hidden clip");
+        assert_ne!(comp_content_key(&Default::default(), &p, cid), key, "a hidden clip");
     }
 
     /// An expression that reads a 3D model layer's source (`thisComp.layer("Model").source.name`)
@@ -2666,9 +2671,9 @@ mod tests {
         s.props.prop_mut("transform/opacity").unwrap().expr =
             Some(Expression { text: "thisComp.layer(\"Model\").source.name.length * 10".into(), enabled: true });
         p.comp_mut(cid).unwrap().layers.extend([s, m]);
-        let key = comp_content_key(&p, cid);
+        let key = comp_content_key(&Default::default(), &p, cid);
         p.item_mut(model).unwrap().name = "table.glb".into();
-        assert_ne!(comp_content_key(&p, cid), key, "the expression reads the model's name");
+        assert_ne!(comp_content_key(&Default::default(), &p, cid), key, "the expression reads the model's name");
     }
 
     /// Layer jobs hold float buffers until they are compressed: the queue holds at most
@@ -2726,8 +2731,8 @@ mod tests {
         let mut project = Project::default();
         let comp = Comp::new(2, 2, FrameRate::FPS_30, Tick::from_seconds_f64(1.0));
         let id = project.add_item("Cached composition", effectcraft_color::Label::None, None, ItemKind::Comp(comp.into()));
-        let key = frame_key(comp_content_key(&project, id), 0, 1000, 0);
-        let previous_key = frame_key(comp_content_key_for_renderer(&project, id, "effectcraft-render-5"), 0, 1000, 0);
+        let key = frame_key(comp_content_key(&Default::default(), &project, id), 0, 1000, 0);
+        let previous_key = frame_key(comp_content_key_for_renderer(&Default::default(), &project, id, "effectcraft-render-5"), 0, 1000, 0);
         let dir = tmpdir("previous-renderer");
         {
             let cache = DiskCache::open(&dir, 1 << 30).unwrap();
@@ -2996,7 +3001,7 @@ mod tests {
         let id = |mark: u64| move |path: &str| (path == "/virtual.mov").then_some((8, mark));
         let (one, two) = (id(1), id(2));
         let dc = DiskCache::open(tmpdir("virtual"), 1 << 30).unwrap();
-        let k = frame_key(comp_content_key(&p, cid), 0, 1000, 0);
+        let k = frame_key(comp_content_key(&Default::default(), &p, cid), 0, 1000, 0);
         let files: ReadFiles = [crate::reads::ReadFile::new("/virtual.mov", crate::reads::FileStamp::Virtual)].into_iter().collect();
         assert!(dc.put_frame(k, 1, 1, &[1, 2, 3, 4], &files, Some(&one), 0));
         dc.flush();

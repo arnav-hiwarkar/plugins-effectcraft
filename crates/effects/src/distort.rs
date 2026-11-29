@@ -543,7 +543,7 @@ mod tests {
 
     /// Run with Point defaults scaled to the layer (like `instantiate`).
     fn run(id: &str, set: &[(&str, Value)], im: Image) -> Buf {
-        let s = crate::find(id).unwrap();
+        let s = crate::builtin(id).unwrap();
         let ls = [im.width as f64, im.height as f64];
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), crate::default_value(p, ls))).collect() };
         for (k, v) in set {
@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn corner_pin_keeps_the_size_on_an_adjustment_layer() {
-        let s = crate::find("ec.distort.cornerpin").unwrap();
+        let s = crate::builtin("ec.distort.cornerpin").unwrap();
         let im = crate::util::gen_image(20, 10, |_, _| [1.0, 0.0, 0.0, 1.0]);
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), crate::default_value(p, [20.0, 10.0]))).collect() };
         params.values.insert("lr".to_string(), Value::Vec2([400.0, 300.0]));
@@ -859,7 +859,7 @@ mod tests {
                 None
             }
             fn params_at(&self, t: f64) -> Option<Params> {
-                let s = crate::find("ec.distort.transform").unwrap();
+                let s = crate::builtin("ec.distort.transform").unwrap();
                 let mut p = Params { values: s.params.iter().map(|p| (p.id.to_string(), crate::default_value(p, [40.0, 20.0]))).collect() };
                 p.values.insert("position".into(), Value::Vec2([20.0 + 200.0 * t, 10.0]));
                 Some(p)

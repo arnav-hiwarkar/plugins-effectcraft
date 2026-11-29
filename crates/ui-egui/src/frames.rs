@@ -35,6 +35,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
+use effectcraft_engine::effects::Effects;
 use effectcraft_engine::project::{Comp, Heard, ItemId, ItemKind, Node, Project, PropGroup};
 use effectcraft_engine::render::disk_cache::{self, DiskCache};
 use effectcraft_engine::render::reads::{ReadFiles, ReadLog};
@@ -578,6 +579,7 @@ impl effectcraft_engine::render::memory::MemoryHolder for PreviewMemory {
 #[derive(Clone)]
 pub struct RenderSource {
     pub project: Arc<Project>,
+    pub effects: Arc<Effects>,
     pub footage: Arc<dyn FootageSource>,
     pub expr: Option<Arc<dyn ExprHost>>,
     pub layer_cache: Arc<LayerCache>,
@@ -604,15 +606,15 @@ type ContentKeys = Arc<Mutex<HashMap<(u64, u64), u128>>>;
 #[derive(Default)]
 struct ContentKeyJobs {
     running: bool,
-    pending: VecDeque<(Arc<Project>, u64, u64)>,
+    pending: VecDeque<(Arc<Effects>, Arc<Project>, u64, u64)>,
 }
 
 /// The content key of `comp` at `revision`, memoised per revision.
-fn content_key(keys: &ContentKeys, project: &Project, revision: u64, comp: u64) -> u128 {
+fn content_key(keys: &ContentKeys, effects: &Effects, project: &Project, revision: u64, comp: u64) -> u128 {
     if let Some(k) = keys.lock().ok().and_then(|m| m.get(&(revision, comp)).copied()) {
         return k;
     }
-    let k = disk_cache::comp_content_key(project, ItemId(comp));
+    let k = disk_cache::comp_content_key(effects, project, ItemId(comp));
     if let Ok(mut m) = keys.lock() {
         if m.len() > 256 {
             m.clear();
@@ -633,9 +635,14 @@ pub fn comp_content(project: &Project, comp: ItemId) -> u64 {
 
 /// Frame ranges (inclusive) of `comp` in `new` that may draw differently than in `old`
 /// ([`Project::dirty_spans`]), a frame wider either side for rounding.
-fn dirty_frames(old: &Project, new: &Project, comp: ItemId, heard: &Heard, outside: bool) -> Option<Vec<(i64, i64)>> {
+fn dirty_frames(old: &Project, new: &Project, comp: ItemId, heard: &Heard, outside: bool, declared: &BTreeSet<String>) -> Option<Vec<(i64, i64)>> {
     let fr = new.comp(comp)?.frame_rate;
-    Some(new.dirty_spans(old, comp, heard, outside)?.into_iter().map(|(s, e)| (fr.frame_at(s).saturating_sub(1), fr.frame_at(e).saturating_add(1))).collect())
+    Some(
+        new.dirty_spans(old, comp, heard, outside, declared)?
+            .into_iter()
+            .map(|(s, e)| (fr.frame_at(s).saturating_sub(1), fr.frame_at(e).saturating_add(1)))
+            .collect(),
+    )
 }
 
 /// [`comp_content`] with each comp's version selected for both its sources and its address.
@@ -704,8 +711,8 @@ pub fn opts_hash(o: &RenderOpts) -> u64 {
 }
 
 /// Disk key of a viewer frame (render options included: region of interest, draft…).
-fn frame_disk_key(keys: &ContentKeys, project: &Project, key: &FrameKey, opts_hash: u64) -> u128 {
-    let content = content_key(keys, project, key.revision, key.comp);
+fn frame_disk_key(keys: &ContentKeys, src: &RenderSource, key: &FrameKey, opts_hash: u64) -> u128 {
+    let content = content_key(keys, &src.effects, &src.project, key.revision, key.comp);
     disk_cache::frame_key(content, key.frame, key.scale, key.view ^ opts_hash)
 }
 
@@ -1230,10 +1237,10 @@ impl Frames {
     /// The [`comp_content`] identity of `comp` in `project` at `revision` (taken once per
     /// revision). The project is kept while frames of that identity are cached or rendering, so
     /// the comp addresses it hashes can't be reused by other comps meanwhile.
-    pub fn content_of(&self, project: &Arc<Project>, revision: u64, comp: ItemId) -> u64 {
+    pub fn content_of(&self, project: &Arc<Project>, effects: &Effects, revision: u64, comp: ItemId) -> u64 {
         let known = self.identities.lock().ok().and_then(|m| m.get(&(revision, comp.0)).cloned());
         let (id, base) = known.unwrap_or_else(|| {
-            let found = self.identity(project, comp);
+            let found = self.identity(project, effects, comp);
             if let Ok(mut m) = self.identities.lock() {
                 if m.len() > 256 {
                     m.clear();
@@ -1272,7 +1279,7 @@ impl Frames {
     /// only Audio, Lock or Shy switches changed), so toggling those keeps the cached frames
     /// (#103). That identity hashes the addresses of the comps in its project, which is
     /// returned to keep them.
-    fn identity(&self, project: &Arc<Project>, comp: ItemId) -> Identity {
+    fn identity(&self, project: &Arc<Project>, effects: &Effects, comp: ItemId) -> Identity {
         let plain = comp_content(project, comp);
         let Ok(mut bases) = self.bases.lock() else { return (plain, None) };
         // Markers are pixels only to the expressions that read them (#1083).
@@ -1311,7 +1318,8 @@ impl Frames {
         };
         if let Some((base_id, base)) = bases.get(&comp.0)
             && comp_content_with(project, comp, base, base_comps, false) == comp_content_with(base, comp, base, |_, c| c, false)
-            && let Some(dirty) = dirty_frames(base, project, comp, &heard, comp_content_with(project, comp, base, base_tree, true) != *base_id)
+            && let Some(dirty) =
+                dirty_frames(base, project, comp, &heard, comp_content_with(project, comp, base, base_tree, true) != *base_id, &effects.frame_readers())
             && let Ok(mut cache) = self.cache.lock()
         {
             cache.carry(*base_id, plain, |f| !dirty.iter().any(|(lo, hi)| (*lo..=*hi).contains(&f)));
@@ -1374,13 +1382,13 @@ impl Frames {
         let content = {
             let known = self.content_keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&(base.revision, base.comp)).copied();
             let Some(content) = known else {
-                self.request_content_key(src.project.clone(), base.revision, base.comp);
+                self.request_content_key(src, base.revision, base.comp);
                 return vec![];
             };
             content
         };
         #[cfg(target_arch = "wasm32")]
-        let content = content_key(&self.content_keys, &src.project, base.revision, base.comp);
+        let content = content_key(&self.content_keys, &src.effects, &src.project, base.revision, base.comp);
         let ram: HashSet<i64> = self.cached_frames(base).into_iter().collect();
         let oh = opts_hash(opts);
         (start..end).filter(|f| !ram.contains(f)).filter(|f| contains(disk_cache::frame_key(content, *f, base.scale, base.view ^ oh))).collect()
@@ -1408,7 +1416,7 @@ impl Frames {
         }
         let known = self.content_keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&(base.revision, base.comp)).copied();
         let Some(content) = known else {
-            self.request_content_key(src.project.clone(), base.revision, base.comp);
+            self.request_content_key(src, base.revision, base.comp);
             return true;
         };
         let (missing, converting): (Vec<(u128, FrameImage, Arc<ReadFiles>, u64)>, bool) = {
@@ -1494,6 +1502,7 @@ impl Frames {
             return;
         }
         let (carries, scheduled, series, ctx) = (self.disk_carries.clone(), self.carry_scheduled.clone(), self.disk_series.clone(), self.ctx.clone());
+        let effects = src.effects.clone();
         let work = move || {
             let mut linked = false;
             loop {
@@ -1513,7 +1522,7 @@ impl Frames {
                         let Some(series) = series.lock().ok().and_then(|m| m.get(&c.comp).cloned()) else { return false };
                         let comp = ItemId(c.comp);
                         let n = c.to.comp(comp).map_or(0, |k| k.frame_rate.frame_at(k.duration)).clamp(0, 100_000);
-                        let key = |p: &Project| disk_cache::comp_content_key(p, comp);
+                        let key = |p: &Project| disk_cache::comp_content_key(&effects, p, comp);
                         let (a, b) = (key(&c.from), key(&c.to));
                         if a == b {
                             return false;
@@ -1541,15 +1550,15 @@ impl Frames {
 
     /// Queues a background hash of `comp` at `revision`, coalescing rapid edits so only a bounded number of snapshots are kept.
     #[cfg(not(target_arch = "wasm32"))]
-    fn request_content_key(&self, project: Arc<Project>, revision: u64, comp: u64) {
+    fn request_content_key(&self, src: &RenderSource, revision: u64, comp: u64) {
         let mut jobs = self.content_key_jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Coalesce rapid edits. One worker hashes at most one revision at a time; retained
         // snapshots are bounded even with multiple timelines open.
-        jobs.pending.retain(|(_, _, c)| *c != comp);
+        jobs.pending.retain(|(_, _, _, c)| *c != comp);
         if jobs.pending.len() >= 8 {
             jobs.pending.pop_front();
         }
-        jobs.pending.push_back((project, revision, comp));
+        jobs.pending.push_back((src.effects.clone(), src.project.clone(), revision, comp));
         if jobs.running {
             return;
         }
@@ -1565,8 +1574,8 @@ impl Frames {
                 }
                 next
             };
-            let Some((project, revision, comp)) = next else { return };
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| content_key(&keys, &project, revision, comp))).is_err() {
+            let Some((effects, project, revision, comp)) = next else { return };
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| content_key(&keys, &effects, &project, revision, comp))).is_err() {
                 log::error!("could not compute a preview disk-cache key; the cache indicator will retry");
             }
             if let Some(ctx) = &ctx {
@@ -1940,7 +1949,7 @@ impl Frames {
             let fw = self.worker();
             let busy = self.remote_busy.clone();
             let t0 = web_time::Instant::now();
-            let disk_key = remote.disk().then(|| frame_disk_key(&w.content_keys, &job.src.project, &key, opts_hash(&job.opts)));
+            let disk_key = remote.disk().then(|| frame_disk_key(&w.content_keys, &job.src, &key, opts_hash(&job.opts)));
             let rj = RemoteJob { project: job.src.project.clone(), revision: key.revision, comp: job.comp, t: job.t, opts: job.opts, disk_key };
             remote.start(
                 rj,
@@ -2096,8 +2105,7 @@ impl Worker {
         let t0 = web_time::Instant::now();
         // (the drop generation before the frame reads anything: File ▸ Reload Footage meanwhile
         // makes what it read from a reloaded file stale)
-        let disk =
-            job.src.disk.as_ref().map(|dc| (dc.clone(), frame_disk_key(content_keys, &job.src.project, &job.key, opts_hash(&job.opts)), dc.drop_generation()));
+        let disk = job.src.disk.as_ref().map(|dc| (dc.clone(), frame_disk_key(content_keys, &job.src, &job.key, opts_hash(&job.opts)), dc.drop_generation()));
         let from_disk = disk.as_ref().and_then(|(dc, k, _)| self.disk_frame(dc, *k, &job));
         let disk_hit = from_disk.is_some();
         if disk_hit {
@@ -2286,6 +2294,7 @@ impl Worker {
         let footage = job.footage();
         let files = ReadLog::new();
         let mut r = Renderer::new(&job.src.project, &footage, job.opts);
+        r.effects = &job.src.effects;
         r.expr = job.src.expr.as_deref();
         r.cache = Some(&job.src.layer_cache);
         r.reads = Some(&files);
@@ -2315,6 +2324,7 @@ impl Worker {
     fn render_job(&self, job: &Job, gpu: bool, files: &ReadLog) -> FrameImage {
         let footage = job.footage();
         let mut r = Renderer::new(&job.src.project, &footage, job.opts);
+        r.effects = &job.src.effects;
         r.expr = job.src.expr.as_deref();
         r.reads = Some(files);
         let gpu_allowed = gpu && self.gpu_ready();

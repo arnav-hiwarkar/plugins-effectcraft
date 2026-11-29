@@ -40,12 +40,13 @@ fn set_expr(l: &mut Layer, path: &str, text: String) {
 struct Env {
     time: effectcraft_time::Tick,
     expr: Option<std::sync::Arc<dyn effectcraft_render::ExprHost>>,
+    effects: std::sync::Arc<effectcraft_effects::Effects>,
     footage: std::sync::Arc<dyn effectcraft_render::FootageSource>,
 }
 
 impl Env {
     fn of(s: &Session, cid: ItemId) -> Env {
-        Env { time: s.time_of(cid), expr: s.expr.clone(), footage: s.footage.clone() }
+        Env { time: s.time_of(cid), expr: s.expr.clone(), effects: s.effects.clone(), footage: s.footage.clone() }
     }
     /// The evaluation context of `comp` in `proj` at the session's current time.
     fn ctx<'a>(&'a self, proj: &'a Project, cid: ItemId, comp: &'a Comp) -> EvalCtx<'a> {
@@ -55,6 +56,7 @@ impl Env {
             comp,
             time: self.time,
             expr: self.expr.as_deref(),
+            effects: Some(&self.effects),
             footage: Some(self.footage.as_ref()),
             property_overrides: &[],
             media_overrides: &[],
@@ -229,8 +231,8 @@ fn stereo_rig(s: &mut Session, p: &Value) -> Result<Value> {
         let src_now = proj.comp(cid).cloned().ok_or(EngineError::NoComp)?;
         let mut ctl = build::layer(proj, &src_now, &controls_name, LayerSource::Null, (src.width, src.height), None);
         ctl.switches.video = false;
-        let spec = effectcraft_effects::find(STEREO_CONTROLS).ok_or_else(|| bad(cmd, "Stereo 3D Controls effect missing"))?;
-        let mut fx = effectcraft_effects::instantiate(spec, &mut Ids(&mut proj.next_id), spec.name, [100.0, 100.0]);
+        let spec = effectcraft_effects::builtin(STEREO_CONTROLS).ok_or_else(|| bad(cmd, "Stereo 3D Controls effect missing"))?;
+        let mut fx = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut proj.next_id), spec.name, [100.0, 100.0]);
         for (k, v) in [
             ("configuration", KV::Enum(sp.configuration)),
             ("sceneDepth", KV::Scalar(sp.scene_depth)),
@@ -291,8 +293,8 @@ fn stereo_rig(s: &mut Session, p: &Value) -> Result<Value> {
         let mut left = build::layer(proj, &oc, &left_name, LayerSource::Comp { item: eye_comps[0] }, (src.width, src.height), Some(src.duration));
         let mut right = build::layer(proj, &oc, &right_name, LayerSource::Comp { item: eye_comps[1] }, (src.width, src.height), Some(src.duration));
         right.switches.video = false;
-        let glasses = effectcraft_effects::find("ec.perspective.3dglasses").ok_or_else(|| bad(cmd, "3D Glasses effect missing"))?;
-        let mut g = effectcraft_effects::instantiate(glasses, &mut Ids(&mut proj.next_id), glasses.name, [w, src.height as f64]);
+        let glasses = effectcraft_effects::builtin("ec.perspective.3dglasses").ok_or_else(|| bad(cmd, "3D Glasses effect missing"))?;
+        let mut g = effectcraft_effects::builtin_instance(glasses, &mut Ids(&mut proj.next_id), glasses.name, [w, src.height as f64]);
         for (k, v) in [("leftView", KV::Layer(Some(left.id.0))), ("rightView", KV::Layer(Some(right.id.0))), ("view3d", KV::Enum(view3d.min(8)))] {
             if let Some(pr) = g.get_mut(k) {
                 pr.value = v;

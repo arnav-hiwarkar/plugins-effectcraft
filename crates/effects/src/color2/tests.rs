@@ -1,8 +1,8 @@
 use super::*;
-use crate::{Params, find};
+use crate::{Params, builtin};
 
 fn run(id: &str, img: &Image, over: &[(&str, Value)]) -> Image {
-    let s = find(id).unwrap();
+    let s = builtin(id).unwrap();
     let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
     for (k, v) in over {
         params.values.insert(k.to_string(), v.clone());
@@ -94,7 +94,7 @@ fn levels_ic_matches_after_effects_in_32_bpc() {
         ("green/greenInWhite", Value::Scalar(0.8)),
         ("blue/blueOutBlack", Value::Scalar(0.2)),
     ];
-    let s = find("ec.color.levelsic").unwrap();
+    let s = builtin("ec.color.levelsic").unwrap();
     let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
     for (k, v) in &vals {
         params.values.insert(k.to_string(), v.clone());

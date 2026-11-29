@@ -280,9 +280,9 @@ fn layer_space_reads_get_the_whole_layer() {
     let sid =
         p.add_item("Solid", Label::Red, None, ItemKind::Solid(effectcraft_project::Solid { color: [0.2, 0.6, 1.0], width: W, height: H, pixel_aspect: 1.0 }));
     let mut solid = build::layer(&mut p, &comp, "Solid", LayerSource::Solid { item: sid }, (W, H), None);
-    let spec = effectcraft_effects::find("ec.channel.setmatte").unwrap();
+    let spec = effectcraft_effects::builtin("ec.channel.setmatte").unwrap();
     let mut next = p.next_id;
-    let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [W as f64, H as f64]);
+    let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [W as f64, H as f64]);
     p.next_id = next;
     g.prop_mut("takeMatteFromLayer").unwrap().value = Value::Layer(Some(text_id.0));
     solid.props.sub_mut("effects").unwrap().children.push(g.into());
@@ -300,9 +300,9 @@ fn layer_space_reads_get_the_whole_layer() {
 #[test]
 fn layers_with_effects_rasterise_whole() {
     let (mut p, cid) = scene(|p, c| text3(p, c, [W as f64 / 2.0, H as f64 / 2.0, -zoom() + 40.0], 0.0));
-    let spec = effectcraft_effects::find("ec.blur.gaussian").unwrap();
+    let spec = effectcraft_effects::builtin("ec.blur.gaussian").unwrap();
     let mut next = p.next_id;
-    let g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [W as f64, H as f64]);
+    let g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [W as f64, H as f64]);
     p.next_id = next;
     p.comp_mut(cid).unwrap().layers[0].props.sub_mut("effects").unwrap().children.push(g.into());
     assert_eq!(raster_px(&p, cid, false), raster_px(&p, cid, true));

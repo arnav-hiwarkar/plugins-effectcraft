@@ -267,7 +267,7 @@ mod tests {
             let cid = s.active_comp_id().unwrap();
             let c = s.project.comp(cid).unwrap();
             let ctx = crate::render::eval::EvalCtx::new(&s.project, cid, c, crate::time::Tick::ZERO);
-            crate::render::cache::input_key(&ctx, &c.layers[0], 1.0, false, false, 0).unwrap()
+            crate::render::cache::input_key(&s.effects, &ctx, &c.layers[0], 1.0, false, false, 0).unwrap()
         };
         let original_key = key(&s);
         let revision = s.revision;

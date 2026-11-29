@@ -10,6 +10,7 @@ fn centre_pixel(app: &App) -> [f32; 4] {
     let session = &app.session;
     let comp = session.active_comp_id().expect("an active comp");
     let mut renderer = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default());
+    renderer.effects = &session.effects;
     renderer.expr = session.expr.as_deref();
     let image = renderer.comp_frame(comp, Tick::from_seconds_f64(0.0));
     image.data[(image.height / 2 * image.width + image.width / 2) as usize]
@@ -47,11 +48,11 @@ fn stopping_a_plugin_removes_its_effects_and_the_layer_renders_unchanged() {
     let mut app = app("test.render-stop", &[]);
     app.session.execute("layer.newSolid", json!({"name": "Red", "color": "#ff3300", "width": 64, "height": 36})).unwrap();
     app.session.execute("effect.apply", json!({"effect": "test.render-stop.invert"})).unwrap();
-    assert!(effectcraft_engine::effects::find("test.render-stop.invert").is_some());
+    assert!(app.session.effects.find("test.render-stop.invert").is_some());
 
     std::fs::remove_file(app.bundle.path().join("probe.wasm")).unwrap();
     assert!(app.plugins.load_for_session(app.bundle.path()).is_err(), "a bundle without its module fails to load");
-    assert!(effectcraft_engine::effects::find("test.render-stop.invert").is_none());
+    assert!(app.session.effects.find("test.render-stop.invert").is_none());
     assert!(close(centre_pixel(&app), [1.0, 0.2, 0.0, 1.0]), "without the plugin it is {:?}", centre_pixel(&app));
 }
 
@@ -59,18 +60,18 @@ fn stopping_a_plugin_removes_its_effects_and_the_layer_renders_unchanged() {
 fn reloading_a_plugin_with_new_code_changes_the_effect_revision_so_cached_frames_redraw() {
     let app = app("test.render-revision", &[]);
     let effect = "test.render-revision.invert";
-    let first = effectcraft_engine::effects::revision(effect);
+    let first = app.session.effects.revision(effect);
     assert_ne!(first, 0);
 
     app.plugins.load_for_session(app.bundle.path()).unwrap();
-    assert_eq!(effectcraft_engine::effects::revision(effect), first, "the same code keeps its revision");
+    assert_eq!(app.session.effects.revision(effect), first, "the same code keeps its revision");
 
     let module = app.bundle.path().join("probe.wasm");
     let mut bytes = std::fs::read(&module).unwrap();
     bytes.extend_from_slice(&[0, 4, 1, b'x', 7, 7]);
     std::fs::write(&module, bytes).unwrap();
     app.plugins.load_for_session(app.bundle.path()).unwrap();
-    assert_ne!(effectcraft_engine::effects::revision(effect), first, "new code gets a new revision");
+    assert_ne!(app.session.effects.revision(effect), first, "new code gets a new revision");
 }
 
 fn reader_key(app: &App) -> Option<u64> {
@@ -79,7 +80,7 @@ fn reader_key(app: &App) -> Option<u64> {
     let comp = session.active_comp().expect("an active comp");
     let ctx = effectcraft_engine::render::EvalCtx::new(&session.project, comp_id, comp, Tick::from_seconds_f64(0.0));
     let reader = comp.layers.iter().find(|layer| layer.name == "Reader").expect("the reader layer");
-    effectcraft_engine::render::cache::layer_key(&ctx, reader, 1.0, false, false)
+    effectcraft_engine::render::cache::layer_key(&app.session.effects, &ctx, reader, 1.0, false, false)
 }
 
 #[test]
@@ -93,7 +94,7 @@ fn a_layer_that_samples_a_plugin_layer_changes_its_cache_key_when_the_plugin_cha
     app.session.execute_checked("prop.set", json!({"layer": "Reader", "path": "effects/#1/takeMatteFromLayer", "value": source})).unwrap();
     let before = reader_key(&app).expect("the reader is cacheable");
     let comp = app.session.active_comp_id().unwrap();
-    let content = |app: &App| effectcraft_engine::render::disk_cache::comp_content_key(&app.session.project, comp);
+    let content = |app: &App| effectcraft_engine::render::disk_cache::comp_content_key(&app.session.effects, &app.session.project, comp);
     let content_before = content(&app);
 
     let manifest = app.bundle.path().join("plugin.json");
@@ -194,14 +195,15 @@ fn reported_camera(id: &str, camera: Option<serde_json::Value>) -> ([f32; 3], f3
     app.session.execute("effect.apply", json!({"effect": format!("{id}.scene-camera")})).expect("effect.apply");
     let view = app.session.execute("view.get3D", json!({})).expect("view.get3D");
     let comp = app.session.active_comp_id().expect("an active comp");
-    let image = Renderer::new(&app.session.project, app.session.footage.as_ref(), RenderOpts::default()).comp_frame(comp, Tick::from_seconds_f64(0.0));
+    let mut renderer = Renderer::new(&app.session.project, app.session.footage.as_ref(), RenderOpts::default());
+    renderer.effects = &app.session.effects;
+    let image = renderer.comp_frame(comp, Tick::from_seconds_f64(0.0));
     let [x, y, z, _] = image.data[0];
     ([x, y, z], image.data[1][0], view)
 }
 
 #[test]
 fn the_scene_camera_a_plugin_reads_is_the_camera_layer_in_the_layer_pixels() {
-    let _shared = crate::shared();
     let camera = json!({"name": "Shot", "type": "twoNode", "position": [10.0, 5.0, -300.0], "poi": [40.0, 20.0, 0.0], "zoom": 250.0});
     let (position, zoom, _) = reported_camera("test.camera-layer", Some(camera));
     assert_eq!((position, zoom), ([10.0, 5.0, -300.0], 250.0));
@@ -209,7 +211,6 @@ fn the_scene_camera_a_plugin_reads_is_the_camera_layer_in_the_layer_pixels() {
 
 #[test]
 fn without_a_camera_layer_the_scene_camera_is_the_comp_default_view() {
-    let _shared = crate::shared();
     let (position, zoom, view) = reported_camera("test.default-view", None);
     let eye: Vec<f32> = view["camera"]["eye"].as_array().expect("an eye").iter().map(|c| c.as_f64().expect("a number") as f32).collect();
     let default_zoom = view["camera"]["zoom"].as_f64().expect("a zoom") as f32;
@@ -262,7 +263,6 @@ fn a_cached_layer_reading_placement_and_the_scene_at_another_time_redraws_when_t
 
 #[test]
 fn a_plugin_reads_where_a_parented_layer_sits_and_the_camera_focus_and_scene_at_another_time() {
-    let _shared = crate::shared();
     let camera = json!({"name": "Shot", "type": "oneNode", "position": [10.0, 5.0, -300.0], "zoom": 250.0, "dof": true, "focusDistance": 400.0, "aperture": 30.0, "blurLevel": 50.0});
     let report = placed_report("test.placed", camera);
     let wanted: [[f32; 4]; 5] = [[0.0, -1.0, 0.0, 47.0], [1.0, 0.0, 0.0, 8.0], [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.5, 1.0]];
@@ -289,14 +289,14 @@ fn a_layer_parameter_reads_a_layer_whose_video_is_off_as_its_pixels() {
 fn reloading_new_code_with_the_same_effect_declarations_reuses_their_descriptions() {
     let app = app("test.render-reuse", &[]);
     let effect = "test.render-reuse.invert";
-    let first = effectcraft_engine::effects::find(effect).unwrap();
+    let first = app.session.effects.find(effect).unwrap();
     let module = app.bundle.path().join("probe.wasm");
     for extra in 0..3u8 {
         let mut bytes = std::fs::read(&module).unwrap();
         bytes.extend_from_slice(&[0, 4, 1, b'x', 7, extra]);
         std::fs::write(&module, bytes).unwrap();
         app.plugins.load_for_session(app.bundle.path()).unwrap();
-        assert!(std::ptr::eq(effectcraft_engine::effects::find(effect).unwrap(), first), "reload {extra} leaked a new description");
+        assert!(std::ptr::eq(app.session.effects.find(effect).unwrap(), first), "reload {extra} leaked a new description");
     }
 }
 
@@ -334,6 +334,7 @@ pub(crate) fn frame(app: &App, roi: Option<[f64; 4]>) -> effectcraft_engine::ras
 pub(crate) fn cached_frame(app: &App, roi: Option<[f64; 4]>, cache: Option<&effectcraft_engine::render::LayerCache>) -> effectcraft_engine::raster::Image {
     let session = &app.session;
     let mut renderer = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts { roi, ..RenderOpts::default() });
+    renderer.effects = &session.effects;
     renderer.expr = session.expr.as_deref();
     renderer.cache = cache;
     renderer.comp_frame(session.active_comp_id().expect("an active comp"), Tick::from_seconds_f64(0.0))
@@ -387,11 +388,17 @@ fn a_layer_mostly_outside_the_comp_renders_only_its_visible_part() {
 
 #[test]
 fn padding_on_chosen_sides_grows_only_those_sides_of_the_layer() {
-    let _app = app("test.render-streak", &[]);
-    let spec = effectcraft_engine::effects::find("test.render-streak.streak").expect("the streak effect");
+    let app = app("test.render-streak", &[]);
+    let spec = app.session.effects.find("test.render-streak.streak").expect("the streak effect");
     let params = effectcraft_engine::effects::Params::default();
-    let ctx =
-        effectcraft_engine::effects::EffectCtx { params: &params, time: 0.0, layer_size: [4.0, 3.0], seed: 1, adjustment: false, env: Default::default() };
+    let ctx = effectcraft_engine::effects::EffectCtx {
+        params: &params,
+        time: 0.0,
+        layer_size: [4.0, 3.0],
+        seed: 1,
+        adjustment: false,
+        env: effectcraft_engine::effects::EffectEnv { effects: Some(&app.session.effects), ..Default::default() },
+    };
     let mut img = effectcraft_engine::raster::Image::new(4, 3);
     img.data.iter_mut().enumerate().for_each(|(i, pixel)| *pixel = [i as f32, 0.5, 0.25, 1.0]);
     let out = effectcraft_engine::effects::apply(spec, &ctx, effectcraft_engine::effects::Buf { img, offset: [0.0, 0.0], scale: 1.0 });
@@ -436,7 +443,7 @@ fn a_shown_part_of_a_layer_minified_with_a_fractional_offset_equals_that_part_of
 #[test]
 fn a_plugin_effect_at_8_bpc_writes_the_pixels_of_a_separate_quantise_pass() {
     use effectcraft_engine::effects::{self, Buf, EffectCtx, EffectEnv, Params};
-    let _app = app("test.render-quantise", &[]);
+    let app = app("test.render-quantise", &[]);
     let (width, height) = (48, 300);
     let input = || {
         let mut image = effectcraft_engine::raster::Image::new(width, height);
@@ -448,12 +455,12 @@ fn a_plugin_effect_at_8_bpc_writes_the_pixels_of_a_separate_quantise_pass() {
     };
     let bits = |pixels: &[[f32; 4]]| pixels.iter().map(|pixel| pixel.map(f32::to_bits)).collect::<Vec<_>>();
     for effect in ["invert", "shift-down", "host-kernels"] {
-        let spec = effects::find(&format!("test.render-quantise.{effect}")).expect("the probe effect is registered");
-        assert!(spec.quantizes_output(), "{effect} quantises its own output, so the pipeline skips its pass");
+        let spec = app.session.effects.find(&format!("test.render-quantise.{effect}")).expect("the probe effect is registered");
+        assert!(app.session.effects.quantizes_output(spec), "{effect} quantises its own output, so the pipeline skips its pass");
         let size = [f64::from(width), f64::from(height)];
         let params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), effects::default_value(p, size))).collect() };
         let run = |quantize_output| {
-            let env = EffectEnv { quantize_output, ..EffectEnv::default() };
+            let env = EffectEnv { effects: Some(&app.session.effects), quantize_output, ..EffectEnv::default() };
             let ctx = EffectCtx { params: &params, time: 0.0, layer_size: size, seed: 1, adjustment: false, env };
             effects::apply(spec, &ctx, Buf { img: input(), offset: [0.0, 0.0], scale: 1.0 }).img.data
         };
@@ -513,6 +520,7 @@ fn a_time_dependent_plugin_effect_renders_each_frame_again_through_the_layer_cac
     let comp = session.active_comp_id().expect("an active comp");
     let cache = effectcraft_engine::render::LayerCache::default();
     let mut renderer = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default());
+    renderer.effects = &session.effects;
     renderer.cache = Some(&cache);
     let mut green = |seconds: f64| {
         let image = renderer.comp_frame(comp, Tick::from_seconds_f64(seconds));
@@ -636,7 +644,7 @@ fn a_gradient_past_the_stop_limit_warns_when_only_the_gpu_plans_the_effect() {
     let colors = (0..70).map(|i| (f64::from(i) / 69.0, [i as f32 / 69.0, 0.0, 0.0, 1.0])).collect();
     let params = Params { values: [("ramp".to_string(), Value::Gradient(Gradient { colors, opacities: vec![(0.0, 1.0), (1.0, 1.0)] }))].into() };
     let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [64.0, 36.0], seed: 0, adjustment: false, env: Default::default() };
-    let registered = dynamic::get(&id).expect("the probe registered its ramp");
+    let registered = app.session.effects.get(&id).expect("the probe registered its ramp");
     let plan = registered.effect.gpu.as_ref().expect("a GPU planner");
     plan(&ctx, dynamic::Grid { width: 64, height: 36, offset: [0.0; 2], scale: 1.0 }, dynamic::Planning::Frame);
     let warnings: Vec<String> = app.plugins.get("test.render-stops-gpu").unwrap().plugin.logs(0).into_iter().map(|line| line.message).collect();
@@ -659,11 +667,13 @@ fn a_plugin_effect_render_called_off_keeps_nothing_in_the_layer_cache() {
 
     let off = CancellableFootage { inner: app.session.footage.as_ref(), cancel: Arc::new(AtomicBool::new(true)) };
     let mut renderer = Renderer::new(&app.session.project, &off, RenderOpts::default());
+    renderer.effects = &app.session.effects;
     renderer.cache = Some(&cache);
     renderer.comp_frame(comp, t);
     assert_eq!(cache.stats().entries, 0, "a called-off plugin render kept layers");
 
     let mut renderer = Renderer::new(&app.session.project, app.session.footage.as_ref(), RenderOpts::default());
+    renderer.effects = &app.session.effects;
     renderer.cache = Some(&cache);
     let image = renderer.comp_frame(comp, t);
     assert!(cache.stats().entries > 0, "a render that runs to the end keeps its layers");
@@ -676,7 +686,7 @@ fn warming_up_a_gpu_plan_leaves_the_cache_entries_of_a_live_frame_alone() {
     use effectcraft_engine::effects::{EffectCtx, Params, dynamic};
     use effectcraft_engine::keyframe::Value;
     let app = app("test.render-cached-fill", &[]);
-    let registered = dynamic::get(&format!("{}.gpu-cached-fill", app.id)).expect("the probe registered its cached fill");
+    let registered = app.session.effects.get(&format!("{}.gpu-cached-fill", app.id)).expect("the probe registered its cached fill");
     let planner = registered.effect.gpu.as_ref().expect("a GPU planner");
     let grid = dynamic::Grid { width: 64, height: 36, offset: [0.0; 2], scale: 1.0 };
     let plan = |params: &Params, planning| {

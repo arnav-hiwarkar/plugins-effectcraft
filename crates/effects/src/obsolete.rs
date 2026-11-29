@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn moved_effects_are_obsolete() {
         for id in ["ec.key.luma", "ec.key.spill", "ec.blur.reduceflicker"] {
-            assert_eq!(crate::find(id).unwrap().category, "Obsolete", "{id}");
+            assert_eq!(crate::builtin(id).unwrap().category, "Obsolete", "{id}");
         }
     }
 }

@@ -220,6 +220,7 @@ fn rendered_matte_and_scale(s: &mut Session, x: f64, y: f64, scale: f64) -> (Str
         comp,
         time: Tick::ZERO,
         expr: None,
+        effects: None,
         footage: None,
         property_overrides: &[],
         media_overrides: &[],

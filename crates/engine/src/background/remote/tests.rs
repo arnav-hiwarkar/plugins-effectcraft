@@ -29,7 +29,7 @@ fn diff_and_patch_round_trip() {
 }
 
 fn server(s: &Session) -> FrameServer {
-    FrameServer::new(s.footage.clone(), s.expr.clone())
+    FrameServer::new(s.footage.clone(), s.expr.clone(), s.effects.clone())
 }
 
 /// Pixels the page itself would render.
@@ -212,7 +212,7 @@ impl Accelerator for Deferred {
     fn comp_frame(&self, _: &Renderer, _: ItemId, _: Tick) -> Option<Image> {
         None
     }
-    fn supports_effect(&self, id: &str) -> bool {
+    fn supports_effect(&self, _: &effectcraft_effects::Effects, id: &str) -> bool {
         effectcraft_effects::GPU_EFFECTS.contains(&id)
     }
     fn effects(&self, chain: &[effectcraft_render::FxStep], buf: &effectcraft_effects::Buf, levels: Option<f32>) -> Option<effectcraft_effects::Buf> {
@@ -414,7 +414,7 @@ fn the_worker_reports_the_files_of_each_frame_for_its_disk_entry() {
     let id = |mark: u64| move |path: &str| (path == "/clip.png").then_some((10, mark));
     let (one, two) = (id(1), id(2));
     for records in [true, false] {
-        let mut w = FrameServer::new(Arc::new(OneVirtualFile { records }), None);
+        let mut w = FrameServer::new(Arc::new(OneVirtualFile { records }), None, Default::default());
         w.set_virtual_id(Some(Arc::new(one)));
         let mut m = Mirror::default();
         assert!(w.handle(round(&m.sync(1, &p).unwrap())).is_empty());
@@ -473,7 +473,7 @@ fn the_worker_asks_only_about_the_files_its_buffers_read() {
     let cid = p.add_item("C", effectcraft_color::Label::None, None, ItemKind::Comp(comp.into()));
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
     let worker = || {
-        let mut w = FrameServer::new(Arc::new(OneVirtualFile { records: true }), None);
+        let mut w = FrameServer::new(Arc::new(OneVirtualFile { records: true }), None, Default::default());
         let seen = asked.clone();
         w.set_virtual_id(Some(Arc::new(move |path: &str| {
             seen.lock().unwrap().push(path.to_string());
@@ -510,4 +510,53 @@ fn the_worker_asks_only_about_the_files_its_buffers_read() {
     let asked = asked.lock().unwrap();
     assert!(!asked.is_empty(), "the hook names the buffer's file");
     assert!(asked.iter().all(|p| p == "/clip.png"), "only the file the buffer read: {:?}", &asked[..asked.len().min(5)]);
+}
+
+fn green_effect() -> effectcraft_effects::dynamic::DynamicEffect {
+    effectcraft_effects::dynamic::DynamicEffect {
+        owner: "test.5c".into(),
+        owner_name: "Test Plug-in".into(),
+        version: "1.0.0".into(),
+        id: "test.remote.green".into(),
+        name: "Session Probe".into(),
+        category: "Test".into(),
+        params: Vec::new(),
+        render: Box::new(|_, mut buf| {
+            buf.img.data.iter_mut().for_each(|px| *px = [0.0, 1.0, 0.0, 1.0]);
+            buf
+        }),
+        shader: None,
+        gpu: None,
+        time_dependent: false,
+        reads_other_frames: false,
+        reads_comp_scene: false,
+        reads_masks: false,
+        reads_param_history: false,
+        presets: Vec::new(),
+        revision: 1,
+        files: None,
+        margin: None,
+        state_version: 0,
+        migrate: None,
+        param_state: None,
+        aux: Vec::new(),
+        identity: None,
+    }
+}
+
+#[test]
+fn a_background_session_sees_its_parents_plugin_effects() {
+    let mut s = Session { effects: Default::default(), ..Session::default() };
+    s.effects.register(green_effect());
+    s.execute("comp.new", json!({"name": "Main", "width": 8, "height": 8, "duration": 1})).unwrap();
+    let layer = s.execute("layer.newSolid", json!({"color": "#ff0000"})).unwrap()["layer"].clone();
+    s.execute("effect.apply", json!({"layer": layer, "effect": "test.remote.green"})).unwrap();
+    let comp = s.active_comp_id().unwrap();
+    let mut w = server(&s);
+    let mut m = Mirror::default();
+    assert!(w.handle(round(&m.sync(s.revision, &s.project).unwrap())).is_empty());
+    let opts = Box::new(RenderOpts::default());
+    let out = w.handle(round(&FrameMsg::Render { id: 1, revision: s.revision, comp, time: Tick::ZERO, opts, disk: None, layers: false, prefetch: vec![] }));
+    let (FrameReply::Frame { .. }, Some(pixels)) = &out[0] else { panic!("{:?}", out[0].0) };
+    assert_eq!(&pixels[..4], &[0, 255, 0, 255], "the parent's plugin effect did not draw");
 }

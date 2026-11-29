@@ -28,6 +28,7 @@ struct Snapshot {
     comp: ItemId,
     time: Tick,
     expr: Option<Arc<dyn ExprHost>>,
+    effects: Arc<effectcraft_engine::effects::Effects>,
     footage: Arc<dyn FootageSource>,
     check: Option<SyntaxCheck>,
 }
@@ -40,6 +41,7 @@ impl Snapshot {
             comp,
             time: s.time_of(comp),
             expr: s.expr.clone(),
+            effects: s.effects.clone(),
             footage: s.footage.clone(),
             check: s.expr_check,
         }
@@ -70,7 +72,12 @@ impl Request {
         let s = &self.snapshot;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let comp = s.project.comp(s.comp)?;
-            let ctx = EvalCtx { expr: s.expr.as_deref(), footage: Some(s.footage.as_ref()), ..EvalCtx::new(&s.project, s.comp, comp, s.time) };
+            let ctx = EvalCtx {
+                expr: s.expr.as_deref(),
+                effects: Some(&s.effects),
+                footage: Some(s.footage.as_ref()),
+                ..EvalCtx::new(&s.project, s.comp, comp, s.time)
+            };
             expr_tools::errors_in(&ctx, s.check, || !self.cancelled.load(Ordering::Relaxed))
         }))
         .map_err(|_| "Expression diagnostics stopped unexpectedly; edit an expression to retry.".to_string());

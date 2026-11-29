@@ -2217,3 +2217,48 @@ fn combined_title_script_keeps_the_project_and_undo_history() {
     s.undo();
     assert_eq!(s.project, before);
 }
+
+fn probe_effect() -> effectcraft_engine::effects::dynamic::DynamicEffect {
+    effectcraft_engine::effects::dynamic::DynamicEffect {
+        owner: "test.5c".into(),
+        owner_name: "Test Plug-in".into(),
+        version: "1.0.0".into(),
+        id: "test.script.probe".into(),
+        name: "Session Probe".into(),
+        category: "Test".into(),
+        params: Vec::new(),
+        render: Box::new(|ctx, buf| ctx.unchanged(buf)),
+        shader: None,
+        gpu: None,
+        time_dependent: false,
+        reads_other_frames: false,
+        reads_comp_scene: false,
+        reads_masks: false,
+        reads_param_history: false,
+        presets: Vec::new(),
+        revision: 1,
+        files: None,
+        margin: None,
+        state_version: 0,
+        migrate: None,
+        param_state: None,
+        aux: Vec::new(),
+        identity: None,
+    }
+}
+
+#[test]
+fn the_script_effects_query_lists_this_sessions_plugin_effects() {
+    let mut mine = Session { effects: Default::default(), ..session() };
+    mine.effects.register(probe_effect());
+    let mut other = Session { effects: Default::default(), ..session() };
+    let listed = r#"app.effects.filter(function (e) { return e.matchName === "test.script.probe"; }).length"#;
+    assert_eq!(ok(&mut mine, listed).result, json!(1));
+    assert_eq!(ok(&mut other, listed).result, json!(0), "another session's plugin effect is not listed");
+    let added = ok(
+        &mut mine,
+        r#"var layer = app.project.items.addComp("Main", 64, 36, 1, 1, 24).layers.addSolid([1, 0, 0], "S", 64, 36, 1);
+        layer.Effects.addProperty("Session Probe").matchName"#,
+    );
+    assert_eq!(added.result, json!("test.script.probe"));
+}

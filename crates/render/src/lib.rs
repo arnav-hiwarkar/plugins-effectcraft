@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub use auto::{AutoKey, AutoPick, AutoTicket};
 pub use cache::{CacheStats, LayerCache, LayerStore, PrefetchStore};
 use effectcraft_color::BlendMode;
+pub use effectcraft_effects::Effects;
 use effectcraft_effects::{Buf, EffectCtx, EffectEnv, EffectHost, LayerPixels, Params};
 use effectcraft_geom::{Mat3, Mat4, vec2};
 use effectcraft_project::{Comp, Footage, FootageKind, FrameBlend, GroupKind, ItemId, ItemKind, Layer, LayerSource, MatteKind, Project, Quality, Sampling};
@@ -72,6 +73,8 @@ pub const MAX_COLLAPSE_DEPTH: usize = 12;
 
 pub struct Renderer<'a> {
     pub project: &'a Project,
+    /// The effects this renderer draws with: the built-ins and one app's plug-in effects.
+    pub effects: &'a Effects,
     pub footage: &'a dyn FootageSource,
     pub expr: Option<&'a dyn ExprHost>,
     pub opts: RenderOpts,

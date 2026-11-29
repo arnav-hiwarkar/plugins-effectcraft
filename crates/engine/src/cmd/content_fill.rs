@@ -342,6 +342,7 @@ impl Drop for OutputFiles {
 pub(crate) async fn run_plan(
     plan: &FillPlan,
     project: &effectcraft_project::Project,
+    effects: &effectcraft_effects::Effects,
     footage: &dyn FootageSource,
     expr: Option<&dyn ExprHost>,
     cache: &LayerCache,
@@ -356,10 +357,11 @@ pub(crate) async fn run_plan(
     let comp = project.comp(cid).ok_or("composition missing")?;
     let layer = comp.layer(plan.layer).ok_or("layer missing")?;
     let mut r = Renderer::new(project, footage, crate::offload::analysis_opts(accel));
+    r.effects = effects;
     r.expr = expr;
     r.cache = Some(cache);
     let r = &r;
-    let ctx0 = EvalCtx { expr, ..EvalCtx::new(project, cid, comp, Tick::ZERO) };
+    let ctx0 = EvalCtx { expr, effects: Some(effects), ..EvalCtx::new(project, cid, comp, Tick::ZERO) };
     let times = &plan.times;
     let n = times.len() as u64;
     let mut holes = Vec::with_capacity(times.len());
@@ -585,6 +587,7 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
         let paths = effectcraft_render::passes::block_on(run_plan(
             &plan,
             &lf.project,
+            &lf.effects,
             lf.footage.as_ref(),
             lf.expr.as_deref(),
             &lf.cache,

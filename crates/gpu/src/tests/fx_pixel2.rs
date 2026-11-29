@@ -73,7 +73,7 @@ impl EffectHost for Host {
 /// `allow` = fraction of pixels allowed over 1e-3.
 pub(crate) fn direct_env(id: &str, vals: &[(&str, Value)], allow: f64) {
     let Some(g) = gpu() else { return };
-    let spec = effectcraft_effects::find(id).unwrap();
+    let spec = effectcraft_effects::builtin(id).unwrap();
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, SIZE))).collect() };
     for (k, v) in vals {
@@ -228,7 +228,7 @@ fn cineon_version_2_paths_match_cpu() {
         env_case_allow("ec.utility.cineon", vals, 0.005);
     }
     let Some(g) = gpu() else { return };
-    let spec = effectcraft_effects::find("ec.utility.cineon").unwrap();
+    let spec = effectcraft_effects::builtin("ec.utility.cineon").unwrap();
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, [1.0, 1.0]))).collect() };
     params.values.insert("gamma".into(), n(1.7));

@@ -388,42 +388,44 @@ pub enum StateKept {
     Failed { saved: u32, plugin: u32, error: String },
 }
 
-pub fn upgrade_plugin_state(g: &mut PropGroup, ids: &mut Ids) -> Result<(), StateKept> {
-    let GroupKind::Effect { effect } = &g.kind else { return Ok(()) };
-    let Some(registered) = crate::dynamic::get(effect) else { return Ok(()) };
-    choices_by_id(g, &registered.effect.params);
-    let (saved, plugin) = (g.state_version, registered.effect.state_version);
-    if saved > plugin {
-        return Err(StateKept::Newer { saved, plugin });
-    }
-    if saved == plugin {
-        return Ok(());
-    }
-    if let Some(migrate) = &registered.effect.migrate {
-        let mut before = std::collections::BTreeMap::new();
-        saved_values(g, "", &mut before);
-        let mut after = before.clone();
-        migrate(saved, &mut after).map_err(|error| StateKept::Failed { saved, plugin, error })?;
-        let mut gone: Vec<Property> = before.keys().filter(|id| !after.contains_key(*id)).filter_map(|id| take_at(g, id)).collect();
-        for (id, value) in after.into_iter().filter(|(id, value)| before.get(id) != Some(value)) {
-            if let Some(pr) = prop_at(g, &id) {
-                pr.value = value;
-                continue;
-            }
-            let (path, leaf) = id.rsplit_once('/').map_or((None, id.as_str()), |(p, l)| (Some(p), l));
-            let mut pr = match gone.iter().position(|pr| pr.value == value) {
-                Some(i) => gone.swap_remove(i),
-                None => Property::new(ids.alloc(), leaf, leaf, value),
-            };
-            pr.match_id = leaf.to_string();
-            match path.and_then(|path| nested_group(g, ids, path)) {
-                Some(sub) => sub.children.push(pr.into()),
-                None => g.children.push(pr.into()),
+impl crate::Effects {
+    pub fn upgrade_plugin_state(&self, g: &mut PropGroup, ids: &mut Ids) -> Result<(), StateKept> {
+        let GroupKind::Effect { effect } = &g.kind else { return Ok(()) };
+        let Some(registered) = self.get(effect) else { return Ok(()) };
+        choices_by_id(g, &registered.effect.params);
+        let (saved, plugin) = (g.state_version, registered.effect.state_version);
+        if saved > plugin {
+            return Err(StateKept::Newer { saved, plugin });
+        }
+        if saved == plugin {
+            return Ok(());
+        }
+        if let Some(migrate) = &registered.effect.migrate {
+            let mut before = std::collections::BTreeMap::new();
+            saved_values(g, "", &mut before);
+            let mut after = before.clone();
+            migrate(saved, &mut after).map_err(|error| StateKept::Failed { saved, plugin, error })?;
+            let mut gone: Vec<Property> = before.keys().filter(|id| !after.contains_key(*id)).filter_map(|id| take_at(g, id)).collect();
+            for (id, value) in after.into_iter().filter(|(id, value)| before.get(id) != Some(value)) {
+                if let Some(pr) = prop_at(g, &id) {
+                    pr.value = value;
+                    continue;
+                }
+                let (path, leaf) = id.rsplit_once('/').map_or((None, id.as_str()), |(p, l)| (Some(p), l));
+                let mut pr = match gone.iter().position(|pr| pr.value == value) {
+                    Some(i) => gone.swap_remove(i),
+                    None => Property::new(ids.alloc(), leaf, leaf, value),
+                };
+                pr.match_id = leaf.to_string();
+                match path.and_then(|path| nested_group(g, ids, path)) {
+                    Some(sub) => sub.children.push(pr.into()),
+                    None => g.children.push(pr.into()),
+                }
             }
         }
+        g.state_version = plugin;
+        Ok(())
     }
-    g.state_version = plugin;
-    Ok(())
 }
 
 /// Make the channel-selection parameters of the saved instance `g` of `spec` static
@@ -583,15 +585,15 @@ fn same_point(a: &Value, b: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{find, instantiate};
+    use crate::{builtin, builtin_instance};
 
     /// #3271: an import or an older document with a keyed or scripted channel selection
     /// (Cryptomatte's Layer) keeps the first key's value, static, and names what it lost.
     #[test]
     fn channel_selection_becomes_static() {
-        let spec = find("ec.3d.cryptomatte").unwrap();
+        let spec = builtin("ec.3d.cryptomatte").unwrap();
         let mut next = 1;
-        let mut g = instantiate(spec, &mut Ids(&mut next), "Cryptomatte", [100.0, 50.0]);
+        let mut g = builtin_instance(spec, &mut Ids(&mut next), "Cryptomatte", [100.0, 50.0]);
         assert!(static_channel_params(spec, &mut g).is_empty(), "a fresh instance loses nothing");
         let pr = g.get_mut("layer").unwrap();
         assert!(pr.static_only, "no stopwatch");
@@ -613,16 +615,16 @@ mod tests {
     fn upgrade_is_a_no_op_on_fresh_instances() {
         let mut next = 1;
         for spec in crate::registry() {
-            let mut g = instantiate(spec, &mut Ids(&mut next), spec.name, [100.0, 50.0]);
+            let mut g = builtin_instance(spec, &mut Ids(&mut next), spec.name, [100.0, 50.0]);
             assert!(!upgrade_instance(spec, &mut g, &mut Ids(&mut next), [100.0, 50.0]), "{} changed on upgrade", spec.id);
         }
     }
 
     #[test]
     fn upgrade_adds_missing_params_refreshes_names_and_remaps_popups() {
-        let spec = find("ec.blur.gaussian").unwrap();
+        let spec = builtin("ec.blur.gaussian").unwrap();
         let mut next = 1;
-        let mut g = instantiate(spec, &mut Ids(&mut next), "Gaussian Blur", [100.0, 50.0]);
+        let mut g = builtin_instance(spec, &mut Ids(&mut next), "Gaussian Blur", [100.0, 50.0]);
         // An old save: a missing parameter, a stale name, a popup stored with options in
         // another order.
         let removed = spec.params.last().unwrap().id;
@@ -711,9 +713,9 @@ mod tests {
     /// the same control (new controls are appended after it).
     #[test]
     fn upgrade_renames_a_param_in_place_and_keeps_its_index() {
-        let spec = find("ec.sim.ccballaction").unwrap();
+        let spec = builtin("ec.sim.ccballaction").unwrap();
         let mut next = 1;
-        let mut g = instantiate(spec, &mut Ids(&mut next), "Ball Grid", [100.0, 50.0]);
+        let mut g = builtin_instance(spec, &mut Ids(&mut next), "Ball Grid", [100.0, 50.0]);
         // The layout an earlier version saved: eight parameters, Instability State last.
         let old = ["scatter", "rotationAxis", "rotation", "twistProperty", "twistAngle", "gridSpacing", "ballSize", "scatterMotion"];
         let mut kept: Vec<Property> = old.iter().map(|id| take_prop(&mut g, id).unwrap()).collect();
@@ -729,9 +731,9 @@ mod tests {
 
     #[test]
     fn upgrade_moves_params_into_twirl_down_groups() {
-        let spec = find(crate::warp_stab::ID).unwrap();
+        let spec = builtin(crate::warp_stab::ID).unwrap();
         let mut next = 1;
-        let mut g = instantiate(spec, &mut Ids(&mut next), "Warp Stabilizer", [100.0, 50.0]);
+        let mut g = builtin_instance(spec, &mut Ids(&mut next), "Warp Stabilizer", [100.0, 50.0]);
         // Pretend Smoothness was saved at top level with a custom value.
         let mut pr = take_at(&mut g, "stabilization/smoothness").unwrap();
         pr.value = Value::Scalar(12.0);
@@ -744,13 +746,13 @@ mod tests {
     /// A saved parameter id maps to the parameter `upgrade_instance` moves it to.
     #[test]
     fn current_param_id_follows_renames_and_twirl_down_moves() {
-        let stab = find(crate::warp_stab::ID).unwrap();
+        let stab = builtin(crate::warp_stab::ID).unwrap();
         assert_eq!(current_param_id(stab, "stabilization/smoothness"), Some("stabilization/smoothness"));
         assert_eq!(current_param_id(stab, "smoothness"), Some("stabilization/smoothness"));
-        let ctc = find("ec.color.changetocolor").unwrap();
+        let ctc = builtin("ec.color.changetocolor").unwrap();
         assert_eq!(current_param_id(ctc, "tolerance"), Some("toleranceGroup/hue"));
         // Radio Waves' old Velocity is the growth speed, not the new Velocity.
-        let waves = find("ec.generate.radiowaves").unwrap();
+        let waves = builtin("ec.generate.radiowaves").unwrap();
         assert_eq!(current_param_id(waves, "velocity"), Some("waveMotion/expansion"));
         assert_eq!(current_param_id(stab, "noSuchParam"), None);
         assert_eq!(current_param_id(stab, "other/smoothness"), None);
@@ -770,10 +772,10 @@ mod tests {
 
     #[test]
     fn card_wipe_back_layer_popup_becomes_a_layer_parameter() {
-        let spec = find("ec.transition.cardwipe").unwrap();
+        let spec = builtin("ec.transition.cardwipe").unwrap();
         let mut next = 1;
         for (old, self_) in [(1, true), (0, false)] {
-            let mut g = instantiate(spec, &mut Ids(&mut next), "Card Wipe", [100.0, 50.0]);
+            let mut g = builtin_instance(spec, &mut Ids(&mut next), "Card Wipe", [100.0, 50.0]);
             take_prop(&mut g, "backSelf");
             let pr = g.get_mut("backLayer").unwrap();
             pr.ui = ParamUi::Popup { options: vec!["None".into(), "Self".into()] };
@@ -787,9 +789,9 @@ mod tests {
 
     #[test]
     fn particle_playground_mapper_targets_remap_by_label() {
-        let spec = find("ec.sim.particleplayground").unwrap();
+        let spec = builtin("ec.sim.particleplayground").unwrap();
         let mut next = 1;
-        let mut g = instantiate(spec, &mut Ids(&mut next), "Particle Playground", [100.0, 50.0]);
+        let mut g = builtin_instance(spec, &mut Ids(&mut next), "Particle Playground", [100.0, 50.0]);
         let old: Vec<String> =
             ["None", "Red", "Green", "Blue", "Kinetic Friction", "Scale", "X", "Y", "X Speed", "Y Speed", "X Force", "Y Force", "Opacity", "Mass"]
                 .iter()
@@ -804,9 +806,9 @@ mod tests {
 
     #[test]
     fn selective_color_ranges_move_into_details() {
-        let spec = find("ec.color.selectivecolor").unwrap();
+        let spec = builtin("ec.color.selectivecolor").unwrap();
         let mut next = 1;
-        let mut g = instantiate(spec, &mut Ids(&mut next), "Selective Color", [100.0, 50.0]);
+        let mut g = builtin_instance(spec, &mut Ids(&mut next), "Selective Color", [100.0, 50.0]);
         let mut pr = take_at(&mut g, "details/reds/redsCyan").unwrap();
         pr.value = Value::Scalar(40.0);
         g.children.push(pr.into());
@@ -818,9 +820,9 @@ mod tests {
 
     #[test]
     fn inner_outer_key_additional_masks_move_into_their_groups() {
-        let spec = find("ec.key.innerouter").unwrap();
+        let spec = builtin("ec.key.innerouter").unwrap();
         let mut next = 1;
-        let mut g = instantiate(spec, &mut Ids(&mut next), "Inner/Outer Key", [100.0, 50.0]);
+        let mut g = builtin_instance(spec, &mut Ids(&mut next), "Inner/Outer Key", [100.0, 50.0]);
         let mut pr = take_at(&mut g, "additionalForeground/foreground1").unwrap();
         pr.match_id = "additionalForeground".into();
         pr.value = Value::Enum(3);
@@ -832,9 +834,9 @@ mod tests {
 
     #[test]
     fn match_grain_viewing_modes_remap_by_label() {
-        let spec = find("ec.noise.matchgrain").unwrap();
+        let spec = builtin("ec.noise.matchgrain").unwrap();
         let mut next = 1;
-        let mut g = instantiate(spec, &mut Ids(&mut next), "Match Grain", [100.0, 50.0]);
+        let mut g = builtin_instance(spec, &mut Ids(&mut next), "Match Grain", [100.0, 50.0]);
         let pr = g.get_mut("viewingMode").unwrap();
         pr.ui = ParamUi::Popup { options: vec!["Final Output".into(), "Noise Samples".into(), "Blending Matte".into()] };
         pr.value = Value::Enum(0);
@@ -847,8 +849,8 @@ mod tests {
     const SIZE: [f64; 2] = [200.0, 100.0];
 
     fn instance(id: &str, next: &mut u64) -> (&'static EffectSpec, PropGroup) {
-        let spec = find(id).unwrap();
-        (spec, instantiate(spec, &mut Ids(next), spec.name, SIZE))
+        let spec = builtin(id).unwrap();
+        (spec, builtin_instance(spec, &mut Ids(next), spec.name, SIZE))
     }
 
     fn own(_: Option<u64>) -> [f64; 2] {
@@ -968,9 +970,9 @@ not a stroke",
 
     #[test]
     fn cineon_converter_saved_before_its_version_upgrades_to_version_1() {
-        let spec = find("ec.utility.cineon").unwrap();
+        let spec = builtin("ec.utility.cineon").unwrap();
         let mut next = 1;
-        let fresh = instantiate(spec, &mut Ids(&mut next), "Cineon Converter", [100.0, 50.0]);
+        let fresh = builtin_instance(spec, &mut Ids(&mut next), "Cineon Converter", [100.0, 50.0]);
         assert_eq!(fresh.get("version").unwrap().value, Value::Scalar(2.0));
         assert_eq!(fresh.get("gamma").unwrap().value, Value::Scalar(1.7));
         // Gamma, its keyframes and its expression are kept as saved.

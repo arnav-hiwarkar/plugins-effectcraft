@@ -3,7 +3,7 @@ use effectcraft_project::build::{self, Ids};
 use effectcraft_project::{Expression, ItemId, ItemKind, LayerSource, MaskMode, Project};
 use effectcraft_time::Tick;
 
-use super::{Edit, add_effect_200, setup, solid};
+use super::{Edit, add_effect_200, add_plugin_effect, setup, solid};
 use crate::{NoFootage, RenderOpts, Renderer, cache};
 
 fn scene() -> (Project, ItemId) {
@@ -25,7 +25,7 @@ fn key(p: &Project, cid: ItemId) -> u64 {
     let r = Renderer::new(p, &NoFootage, RenderOpts::default());
     let comp = p.comp(cid).unwrap();
     let ctx = r.ctx(cid, comp, Tick::from_seconds_f64(0.5));
-    cache::layer_key(&ctx, &comp.layers[0], 1.0, false, false).unwrap()
+    cache::layer_key(&Default::default(), &ctx, &comp.layers[0], 1.0, false, false).unwrap()
 }
 
 fn layer(p: &mut Project, cid: ItemId) -> &mut effectcraft_project::Layer {
@@ -101,9 +101,10 @@ fn every_edit_that_changes_a_layers_pixels_changes_its_key() {
 
 #[test]
 fn a_scene_reader_sampling_other_frames_gets_a_key_per_comp_frame_while_the_scene_holds() {
-    use effectcraft_effects::dynamic::{self, DynamicEffect};
+    use effectcraft_effects::dynamic::DynamicEffect;
     let id = "test.keys.scene-ahead";
-    dynamic::register(DynamicEffect {
+    let effects = crate::Effects::default();
+    effects.register(DynamicEffect {
         owner: "test.keys".into(),
         owner_name: "Test Plug-in".into(),
         version: "1.0.0".into(),
@@ -131,20 +132,21 @@ fn a_scene_reader_sampling_other_frames_gets_a_key_per_comp_frame_while_the_scen
     });
     let (mut p, cid, comp) = setup();
     let mut l = solid(&mut p, &comp, [0.4, 0.5, 0.6], 200, 100);
-    add_effect_200(&mut p, &mut l, id, &[]);
+    add_plugin_effect(&effects, &mut p, &mut l, id);
     p.comp_mut(cid).unwrap().layers.push(l);
-    let r = Renderer::new(&p, &NoFootage, RenderOpts::default());
+    let r = Renderer { effects: &effects, ..Renderer::new(&p, &NoFootage, RenderOpts::default()) };
     let comp = p.comp(cid).unwrap();
-    let key_at = |frame: i64| cache::layer_key(&r.ctx(cid, comp, Tick::from_seconds_f64(frame as f64 / 30.0)), &comp.layers[0], 1.0, false, false);
+    let key_at = |frame: i64| cache::layer_key(r.effects, &r.ctx(cid, comp, Tick::from_seconds_f64(frame as f64 / 30.0)), &comp.layers[0], 1.0, false, false);
     let keys: std::collections::BTreeSet<_> = (10..13).map(key_at).collect();
     assert_eq!(keys.len(), 3, "three frames with an unchanged scene share a key: {keys:?}");
 }
 
 #[test]
 fn a_frame_reader_above_an_effect_that_reads_another_layer_is_not_cached() {
-    use effectcraft_effects::dynamic::{self, DynamicEffect};
+    use effectcraft_effects::dynamic::DynamicEffect;
     let id = "test.keys.rewind-over-matte";
-    dynamic::register(DynamicEffect {
+    let effects = crate::Effects::default();
+    effects.register(DynamicEffect {
         owner: "test.keys".into(),
         owner_name: "Test Plug-in".into(),
         version: "1.0.0".into(),
@@ -175,14 +177,14 @@ fn a_frame_reader_above_an_effect_that_reads_another_layer_is_not_cached() {
     let matte_id = matte.id;
     let mut owner = solid(&mut p, &comp, [0.4, 0.5, 0.6], 200, 100);
     add_effect_200(&mut p, &mut owner, "ec.channel.setmatte", &[("takeMatteFromLayer", Value::Layer(Some(matte_id.0)))]);
-    add_effect_200(&mut p, &mut owner, id, &[]);
+    add_plugin_effect(&effects, &mut p, &mut owner, id);
     p.comp_mut(cid).unwrap().layers.extend([owner, matte]);
-    let r = Renderer::new(&p, &NoFootage, RenderOpts::default());
+    let r = Renderer { effects: &effects, ..Renderer::new(&p, &NoFootage, RenderOpts::default()) };
     let comp = p.comp(cid).unwrap();
     let ctx = r.ctx(cid, comp, Tick::from_seconds_f64(2.0));
-    assert_eq!(cache::layer_key(&ctx, &comp.layers[0], 1.0, false, false), None, "the matte at other times is not in the key");
-    assert_eq!(cache::input_key(&ctx, &comp.layers[0], 1.0, false, false, 2), None);
-    assert!(cache::input_key(&ctx, &comp.layers[0], 1.0, false, false, 1).is_some(), "the prefix before the reader keeps its key");
+    assert_eq!(cache::layer_key(r.effects, &ctx, &comp.layers[0], 1.0, false, false), None, "the matte at other times is not in the key");
+    assert_eq!(cache::input_key(r.effects, &ctx, &comp.layers[0], 1.0, false, false, 2), None);
+    assert!(cache::input_key(r.effects, &ctx, &comp.layers[0], 1.0, false, false, 1).is_some(), "the prefix before the reader keeps its key");
 }
 
 #[test]

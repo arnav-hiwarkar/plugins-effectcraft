@@ -61,6 +61,7 @@ fn render_project(host: &Session, path: &Path) -> Value {
     let name = path.to_string_lossy().to_string();
     write_status(path, &json!({"project": name, "state": "rendering", "started": now()}));
     let mut s = Session { services: host.services.clone(), footage: host.footage.clone(), expr: host.expr.clone(), ..Default::default() };
+    s.effects = host.effects.clone();
     s.importer = host.importer.clone();
     s.exporter = host.exporter.clone();
     s.accel = host.accel.clone();
@@ -74,7 +75,7 @@ fn render_project(host: &Session, path: &Path) -> Value {
         if queued == 0 {
             return Ok(json!({"state": "done", "items": [], "note": "nothing queued"}));
         }
-        crate::plugin_refs::render_refusal(&s.project)?;
+        crate::plugin_refs::render_refusal(&s.effects, &s.project)?;
         s.start_render(true)?;
         let items: Vec<Value> = s
             .project

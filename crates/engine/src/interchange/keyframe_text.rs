@@ -65,7 +65,7 @@ impl Values {
 
 /// The text for copied keys (layer times) and unanimated properties. `None` unless they all come
 /// from one layer and at least one property can be written.
-pub(crate) fn text(project: &Project, comp: &Comp, keys: &[KeyRef], statics: &[(LayerId, Uid)]) -> Option<String> {
+pub(crate) fn text(effects: &effectcraft_effects::Effects, project: &Project, comp: &Comp, keys: &[KeyRef], statics: &[(LayerId, Uid)]) -> Option<String> {
     let lid = keys.first().map(|k| k.layer).or_else(|| statics.first().map(|s| s.0))?;
     if keys.iter().any(|k| k.layer != lid) || statics.iter().any(|s| s.0 != lid) {
         return None;
@@ -85,7 +85,7 @@ pub(crate) fn text(project: &Project, comp: &Comp, keys: &[KeyRef], statics: &[(
         } else {
             return;
         };
-        let Some(ch) = channel(layer, pr).filter(|ch| !ch.labels.is_empty()) else { return };
+        let Some(ch) = channel(effects, layer, pr).filter(|ch| !ch.labels.is_empty()) else { return };
         if rows.iter().any(|(_, v)| v.is_empty()) {
             return;
         }
@@ -127,12 +127,12 @@ pub(crate) fn text(project: &Project, comp: &Comp, keys: &[KeyRef], statics: &[(
 
 /// How the layer's property `pr` is written, by where it sits in the layer: `None` for
 /// properties the text doesn't carry.
-fn channel(layer: &Layer, pr: &Property) -> Option<Channel> {
+fn channel(effects: &effectcraft_effects::Effects, layer: &Layer, pr: &Property) -> Option<Channel> {
     let chain = layer.props.node_chain(pr.uid)?;
     match chain.first().and_then(|n| n.as_group()).map(|g| g.match_id.as_str()) {
         None if pr.match_id == "timeRemap" => Some(Channel { header: "Time Remap".into(), labels: labels("seconds", 1), values: Values::Plain }),
         Some("transform") => transform(layer, pr),
-        Some("effects") => effect(&chain, pr),
+        Some("effects") => effect(effects, &chain, pr),
         Some("masks" | "text" | "contents" | "cameraOptions" | "lightOptions" | "materialOptions") => nested(&chain, pr),
         _ => None,
     }
@@ -192,10 +192,10 @@ fn nested(chain: &[&Node], pr: &Property) -> Option<Channel> {
 /// An effect property: `Effects`, the effect's name (not a custom one) and place on the layer,
 /// then the property's name and After Effects index. Properties in twirl-down groups are
 /// written without their group, as After Effects does.
-fn effect(chain: &[&Node], pr: &Property) -> Option<Channel> {
+fn effect(registry: &effectcraft_effects::Effects, chain: &[&Node], pr: &Property) -> Option<Channel> {
     let [Node::Group(effects), Node::Group(fx), ..] = chain else { return None };
     let GroupKind::Effect { effect } = &fx.kind else { return None };
-    let name = effectcraft_effects::find(effect).map_or(fx.name.as_str(), |spec| spec.name);
+    let name = registry.find(effect).map_or(fx.name.as_str(), |spec| spec.name);
     let path: String = chain.iter().skip(2).filter_map(|n| n.as_group()).map(|g| format!("{}/", g.match_id)).chain([pr.match_id.clone()]).collect();
     let (labels, values) = columns(effect, &path, pr, true)?;
     let header = format!("Effects\t{name} #{}\t{} #{}", place(effects, fx.uid)?, pr.name, effect_index(effect, fx, pr.uid)?);

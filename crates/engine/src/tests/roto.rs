@@ -655,7 +655,7 @@ fn object_matte_freeze_uses_the_current_media_fingerprint() {
         .unwrap();
     let comp = s.project.comp(cid).unwrap();
     let layer = comp.layer(clip).unwrap();
-    let mut warm = crate::roto::FrameSource::new(&s.project, decoder.as_ref(), None, &s.layer_cache, cid, comp, layer, 0, [W as f64, H as f64]);
+    let mut warm = crate::roto::FrameSource::new(&s.project, &s.effects, decoder.as_ref(), None, &s.layer_cache, cid, comp, layer, 0, [W as f64, H as f64]);
     assert_eq!(warm.get(0).unwrap().get(90, 110)[3], 0.0);
     let key = s.roto_keys(cid, clip, uid).unwrap().into_iter().find(|(f, _)| *f == 0).unwrap().1;
     let size = W as usize * H as usize;
@@ -1081,8 +1081,18 @@ fn a_partially_failing_tracker_falls_back_to_the_classic_engine() {
     let size = crate::roto::layer_size(&s.project, comp, layer);
     let mut chain = effectcraft_effects::roto::Chain::new(&params, size, comp.frame_rate.as_f64(), 1.0);
     let index = layer.effects().unwrap().groups().position(|g| g.uid == uid).unwrap();
-    let mut source =
-        crate::roto::FrameSource::new(&s.project, s.footage.as_ref(), s.expr.as_deref(), &s.layer_cache, s.active_comp_id().unwrap(), comp, layer, index, size);
+    let mut source = crate::roto::FrameSource::new(
+        &s.project,
+        &s.effects,
+        s.footage.as_ref(),
+        s.expr.as_deref(),
+        &s.layer_cache,
+        s.active_comp_id().unwrap(),
+        comp,
+        layer,
+        index,
+        size,
+    );
     let mut get = |f: i64| source.get(f);
     let actual: Option<Vec<_>> = (0..=20).map(|f| chain.ensure(f, &mut get, &|| false)).collect();
     let retained_object = chain.object_seg(0, 0).is_some() || chain.object_seg(0, 1).is_some();

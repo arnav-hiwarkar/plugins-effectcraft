@@ -10,8 +10,8 @@ use effectcraft_project::Property;
 /// The fixture with a Slider Control (value 7) on layer "Shape".
 fn with_shape_slider() -> Fx {
     let mut f = fx();
-    let spec = effectcraft_effects::find("ec.control.slider").unwrap();
-    let mut slider = group_push(&mut f.p, |ids| effectcraft_effects::instantiate(spec, ids, "Swatch 1", [20.0, 20.0]));
+    let spec = effectcraft_effects::builtin("ec.control.slider").unwrap();
+    let mut slider = group_push(&mut f.p, |ids| effectcraft_effects::builtin_instance(spec, ids, "Swatch 1", [20.0, 20.0]));
     slider.prop_mut("slider").unwrap().value = Value::Scalar(7.0);
     f.layer_mut(f.shape).props.sub_mut("effects").unwrap().children.push(slider.into());
     f

@@ -87,7 +87,7 @@ fn an_edited_lut_file_renders_again_from_warm_caches() {
     assert_eq!(s.layer_cache.stats().misses, misses, "an unchanged file keeps the cached layers");
     // A frame on disk made with the file names it.
     let frames = DiskCache::open(dir.path().join("frames"), 1 << 30).unwrap();
-    let key = frame_key(comp_content_key(&s.project, comps.1), 0, 1000, 0);
+    let key = frame_key(comp_content_key(&s.effects, &s.project, comps.1), 0, 1000, 0);
     let log = ReadLog::new();
     let mut r = s.renderer(RenderOpts::default());
     r.reads = Some(&log);

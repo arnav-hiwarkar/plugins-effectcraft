@@ -7,7 +7,7 @@
 //! hashing and re-pinning (`SIM_GOLDEN_PRINT=1`, `SIM_GOLDEN_OUT=<dir>`) as `sim_golden.rs`: any
 //! change to the CPU output of these effects, however small, fails the test.
 
-use effectcraft_effects::{Buf, EffectCtx, EffectEnv, EffectHost, LayerPixels, Params, apply, default_value, find};
+use effectcraft_effects::{Buf, EffectCtx, EffectEnv, EffectHost, LayerPixels, Params, apply, builtin, default_value};
 use effectcraft_keyframe::Value;
 use effectcraft_raster::Image;
 
@@ -245,7 +245,7 @@ fn fnv(img: &Image) -> u64 {
 }
 
 fn render(id: &str, set: &Set, time: f64, bpc8: bool, half: bool) -> Image {
-    let spec = find(id).unwrap_or_else(|| panic!("no effect {id}"));
+    let spec = builtin(id).unwrap_or_else(|| panic!("no effect {id}"));
     let size = [W as f64, H as f64];
     let mut params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), default_value(p, size))).collect() };
     for (k, v) in set {

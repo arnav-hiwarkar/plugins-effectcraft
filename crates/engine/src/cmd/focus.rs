@@ -67,6 +67,7 @@ pub(crate) fn focus_depth(s: &Session, cid: ItemId, cam: LayerId, target: LayerI
     let comp = s.project.comp(cid)?;
     let mut ctx = effectcraft_render::EvalCtx::new(&s.project, cid, comp, s.time_of(cid));
     ctx.expr = s.expr.as_deref();
+    ctx.effects = Some(&s.effects);
     let c = ctx.comp.layer(cam)?;
     let t = ctx.comp.layer(target)?;
     let cs = effectcraft_render::three_d::camera::layer_camera(&ctx, c);

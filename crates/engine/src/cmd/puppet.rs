@@ -45,12 +45,14 @@ pub fn puppet_eval(s: &Session, cid: ItemId, lid: LayerId, fx_uid: Uid, t: Tick)
         comp,
         time: t,
         expr: s.expr.as_deref(),
+        effects: Some(&s.effects),
         footage: None,
         property_overrides: &[],
         media_overrides: &[],
         reads: None,
     };
     let mut r = Renderer::new(&s.project, &*s.footage, RenderOpts::default());
+    r.effects = &s.effects;
     r.expr = s.expr.as_deref();
     r.cache = Some(&s.layer_cache);
     let buf = r.layer_input(&ctx, layer, index)?;
@@ -181,8 +183,8 @@ fn add_pin(s: &mut Session, p: &Value) -> Result<Value> {
         let fx_uid = match fx_uid {
             Some(u) => u,
             None => {
-                let spec = effectcraft_effects::find(puppet::ID).ok_or_else(|| EngineError::Other("Puppet effect missing".into()))?;
-                let g = effectcraft_effects::instantiate(spec, &mut ids, "Puppet", size);
+                let spec = effectcraft_effects::builtin(puppet::ID).ok_or_else(|| EngineError::Other("Puppet effect missing".into()))?;
+                let g = effectcraft_effects::builtin_instance(spec, &mut ids, "Puppet", size);
                 let u = g.uid;
                 fxg.children.push(g.into());
                 u

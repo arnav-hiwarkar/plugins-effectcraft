@@ -86,4 +86,13 @@ fn two_sessions_in_one_process_keep_their_own_plugins() {
     assert!(elsewhere.contains("is not running"), "{elsewhere}");
     first.run("greet").unwrap();
     assert!(greeted(&first) && !greeted(&second), "a command of the first session's plugin spoke in the second");
+    let (one, two) = (format!("{}.invert", first.id), format!("{}.invert", second.id));
+    let runs = |app: &crate::App, effect: &str| app.session.effects.find(effect).is_some();
+    assert!(runs(&first, &one) && !runs(&first, &two), "the first session's effects are its own plugin's");
+    assert!(runs(&second, &two) && !runs(&second, &one), "the second session's effects are its own plugin's");
+    second.session.execute("layer.newSolid", serde_json::json!({"name": "Plate"})).unwrap();
+    second.session.execute("effect.apply", serde_json::json!({"layer": "Plate", "effect": two})).unwrap();
+    assert!(second.session.execute("effect.apply", serde_json::json!({"layer": "Plate", "effect": one})).is_err(), "another session's effect applied");
+    drop(first);
+    assert!(runs(&second, &two), "closing the first session took the second's effects");
 }

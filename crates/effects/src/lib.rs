@@ -90,6 +90,7 @@ pub use distort::{transform_grow, transform_matrix_px, transform_shutter};
 pub use distort2::{MAGNIFY_MODES, bezier_grid, parse_mesh, turbulent_amount_px};
 pub use distort3::{RESHAPE_POINTS, ReshapeSetup, SmearSetup, cc_smear_pad, reshape_setup, smear_setup, warp_inverse_map};
 pub use distort4::liquify_mesh;
+pub use dynamic::Effects;
 use effectcraft_keyframe::Value;
 use effectcraft_project::build::Ids;
 use effectcraft_project::{GroupKind, ParamUi, PropGroup, Property};
@@ -123,9 +124,9 @@ pub use time_fx::{PixelMotion, TimewarpPlan, TwStep, pmb_plan, posterized_time, 
 pub use ocio::color_stabilizer_maps;
 // GPU effects, part B (3D Channel, Immersive Video, colour management, simulation render passes).
 pub use channel3d::{
-    CRYPTO_LAYERS, CryptoOutput, CryptoPlane, EXTRACTOR_COPY, MATTE_ONLY_IN_ALPHA, aux_need, aux_needs, aux_point, crypto_aux_image, crypto_box_scale,
-    crypto_layer_choices, crypto_layer_menu, crypto_layer_name, crypto_layer_named, crypto_plane, extractor_aux_channel, extractor_own_channel, id_color,
-    is_extractor_copy, matte_only_px, reads_aux, selection_hashes,
+    CRYPTO_LAYERS, CryptoOutput, CryptoPlane, EXTRACTOR_COPY, MATTE_ONLY_IN_ALPHA, aux_point, crypto_aux_image, crypto_box_scale, crypto_layer_choices,
+    crypto_layer_menu, crypto_layer_name, crypto_layer_named, crypto_plane, extractor_aux_channel, extractor_own_channel, id_color, is_extractor_copy,
+    matte_only_px, selection_hashes,
 };
 pub use file_cache::{check_lut_files, lut_generation};
 pub use ocio::{ColorOp, Straight, Tf, color_program};
@@ -134,7 +135,7 @@ pub use sim2::{
     CausticsSetup, FoamDisc, FoamEnv, FoamPlan, Piece, PiecePlan, PieceTex, PixelPlan, WavePlan, Waves, caustics_setup, foam_full_plan, piece_plan, pixel_plan,
     wave_world_plan,
 };
-pub use utility::{Lut, cineon_gamma, cineon_gamma_scale, load_lut, lut_file, lut_files, lut_params, parse_cube};
+pub use utility::{Lut, cineon_gamma, cineon_gamma_scale, lut_file, lut_params, parse_cube};
 pub use vr::{equi_dir as vr_equi_dir, rotation as vr_rotation};
 
 /// Effect categories in Effects & Presets order.
@@ -503,7 +504,7 @@ pub fn pixel_margin(id: &str, ctx: &EffectCtx, scale: f64) -> Option<f64> {
         "ec.3d.idmatte" if params.f("feather") <= 0.0 => Some(0.0),
         "ec.generate.fill" if params.f("horizontalFeather") <= 0.0 && params.f("verticalFeather") <= 0.0 => Some(0.0),
         "ec.blur.gaussian" => misc::gaussian_margin(params, scale),
-        _ => match dynamic::get(id)? {
+        _ => match ctx.env.plugins().get(id)? {
             registered if registered.passes_through(ctx) => Some(0.0),
             registered => registered.effect.margin.as_ref()?(ctx, scale),
         },
@@ -745,6 +746,17 @@ pub struct EffectEnv<'a> {
     pub instance: u64,
     pub quantize_output: Option<f32>,
     pub input_quantized: bool,
+    /// The plug-in effects this render sees; `None` is the built-in effects only.
+    pub effects: Option<&'a Effects>,
+}
+
+impl<'a> EffectEnv<'a> {
+    pub fn plugins(&self) -> &'a Effects {
+        match self.effects {
+            Some(effects) => effects,
+            None => Effects::none(),
+        }
+    }
 }
 
 /// What an effect gets to render with.
@@ -826,10 +838,6 @@ impl EffectSpec {
     pub fn skips_cover(&self) -> bool {
         SKIPS_COVER.contains(&self.id)
     }
-    pub fn quantizes_output(&self) -> bool {
-        dynamic::get(self.id).is_some() || QUANTIZES_OUTPUT.contains(&self.id)
-    }
-
     /// [`EffectSpec::skips_cover`] for one instance, given its current parameters (evaluated only
     /// when the answer depends on them). Fill without Invert or feather only recolours pixels the
     /// layer already has, masked or not, so it needs no room beyond them: covering the whole layer
@@ -930,24 +938,35 @@ pub fn registry() -> &'static [EffectSpec] {
 }
 
 /// A built-in effect by id.
-pub fn find(id: &str) -> Option<&'static EffectSpec> {
-    registry().iter().find(|s| s.id == id).or_else(|| dynamic::get(id).map(|r| r.spec))
+pub fn builtin(id: &str) -> Option<&'static EffectSpec> {
+    registry().iter().find(|s| s.id == id)
 }
 
-/// Every effect ([`registry`]).
-pub fn all() -> Vec<&'static EffectSpec> {
-    registry().iter().chain(dynamic::specs()).collect()
-}
-
-/// Effects & Presets categories ([`CATEGORIES`]).
-pub fn categories() -> Vec<&'static str> {
-    let mut categories = CATEGORIES.to_vec();
-    for spec in dynamic::specs() {
-        if !categories.contains(&spec.category) {
-            categories.push(spec.category);
-        }
+impl Effects {
+    pub fn quantizes_output(&self, spec: &EffectSpec) -> bool {
+        self.get(spec.id).is_some() || QUANTIZES_OUTPUT.contains(&spec.id)
     }
-    categories
+
+    /// The effect `id`: a built-in one, else this registry's plug-in effect.
+    pub fn find(&self, id: &str) -> Option<&'static EffectSpec> {
+        builtin(id).or_else(|| self.get(id).map(|r| r.spec))
+    }
+
+    /// Every built-in effect, then this registry's plug-in effects.
+    pub fn all(&self) -> Vec<&'static EffectSpec> {
+        registry().iter().chain(self.specs()).collect()
+    }
+
+    /// Effects & Presets categories ([`CATEGORIES`]), then the plug-ins' own.
+    pub fn categories(&self) -> Vec<&'static str> {
+        let mut categories = CATEGORIES.to_vec();
+        for spec in self.specs() {
+            if !categories.contains(&spec.category) {
+                categories.push(spec.category);
+            }
+        }
+        categories
+    }
 }
 
 /// Legacy display names accepted for saved scripts and searches. Never display these as
@@ -1038,15 +1057,17 @@ pub fn name_matches(spec: &EffectSpec, query: &str) -> bool {
     std::iter::once(spec.name).chain(aliases(spec.id).iter().copied()).any(|n| n.to_lowercase().contains(query))
 }
 
-/// Find by id or (case-insensitive) display name.
-pub fn lookup(name_or_id: &str) -> Option<&'static EffectSpec> {
-    find(name_or_id)
-        .or_else(|| all().into_iter().find(|s| s.name.eq_ignore_ascii_case(name_or_id)))
-        .or_else(|| ALIASES.iter().find(|(_, names)| names.iter().any(|a| a.eq_ignore_ascii_case(name_or_id))).and_then(|(id, _)| find(id)))
-        .or_else(|| {
-            // Display names of earlier versions.
-            migrate::EFFECT_NAME_ALIASES.iter().find(|(old, _)| old.eq_ignore_ascii_case(name_or_id)).and_then(|(_, id)| find(id))
-        })
+impl Effects {
+    /// Find by id or (case-insensitive) display name.
+    pub fn lookup(&self, name_or_id: &str) -> Option<&'static EffectSpec> {
+        self.find(name_or_id)
+            .or_else(|| self.all().into_iter().find(|s| s.name.eq_ignore_ascii_case(name_or_id)))
+            .or_else(|| ALIASES.iter().find(|(_, names)| names.iter().any(|a| a.eq_ignore_ascii_case(name_or_id))).and_then(|(id, _)| self.find(id)))
+            .or_else(|| {
+                // Display names of earlier versions.
+                migrate::EFFECT_NAME_ALIASES.iter().find(|(old, _)| old.eq_ignore_ascii_case(name_or_id)).and_then(|(_, id)| self.find(id))
+            })
+    }
 }
 
 /// A parameter's default value on a layer of `layer_size` (point defaults are fractions of the
@@ -1069,11 +1090,18 @@ pub fn layer_source_id(id: &str) -> String {
     format!("{id}Source")
 }
 
-/// Build the property group for a new instance of an effect.
-pub fn instantiate(spec: &EffectSpec, ids: &mut Ids, instance_name: &str, layer_size: [f64; 2]) -> PropGroup {
+impl Effects {
+    /// Build the property group for a new instance of an effect.
+    pub fn instantiate(&self, spec: &EffectSpec, ids: &mut Ids, instance_name: &str, layer_size: [f64; 2]) -> PropGroup {
+        let mut g = builtin_instance(spec, ids, instance_name, layer_size);
+        g.state_version = self.get(spec.id).map_or(0, |registered| registered.effect.state_version);
+        g
+    }
+}
+
+pub fn builtin_instance(spec: &EffectSpec, ids: &mut Ids, instance_name: &str, layer_size: [f64; 2]) -> PropGroup {
     let mut g = ids.group(spec.id, instance_name);
     g.kind = GroupKind::Effect { effect: spec.id.to_string() };
-    g.state_version = dynamic::get(spec.id).map_or(0, |registered| registered.effect.state_version);
     for ps in &spec.params {
         let default = default_value(ps, layer_size);
         // `group/sub/param` ids nest the parameter in twirl-down groups (Warp Stabilizer's
@@ -1689,52 +1717,58 @@ pub const TIME_DEPENDENT: &[&str] = &[
     object_matte::ID,
 ];
 
-/// See [`TIME_DEPENDENT`].
-pub fn is_time_dependent(id: &str) -> bool {
-    // Simulations replay from layer time 0, so every frame differs even when the defaults
-    // happen to look static at the test's two sample times.
-    id.starts_with("ec.sim.")
-        || TIME_DEPENDENT.contains(&id)
-        || dynamic::get(id).is_some_and(|r| r.effect.time_dependent || r.effect.reads_other_frames || r.effect.reads_param_history)
-}
+impl Effects {
+    /// See [`TIME_DEPENDENT`].
+    pub fn is_time_dependent(&self, id: &str) -> bool {
+        // Simulations replay from layer time 0, so every frame differs even when the defaults
+        // happen to look static at the test's two sample times.
+        id.starts_with("ec.sim.")
+            || TIME_DEPENDENT.contains(&id)
+            || self.get(id).is_some_and(|r| r.effect.time_dependent || r.effect.reads_other_frames || r.effect.reads_param_history)
+    }
 
-pub fn reads_comp_scene(id: &str) -> bool {
-    READS_COMP_SCENE.contains(&id) || dynamic::get(id).is_some_and(|r| r.effect.reads_comp_scene)
-}
+    pub fn reads_comp_scene(&self, id: &str) -> bool {
+        READS_COMP_SCENE.contains(&id) || self.get(id).is_some_and(|r| r.effect.reads_comp_scene)
+    }
 
-/// Whether the effect `id` applies the layer's masks itself (a plugin that declares it reads them).
-pub fn reads_masks(id: &str) -> bool {
-    dynamic::get(id).is_some_and(|r| r.effect.reads_masks)
-}
+    /// Whether the effect `id` applies the layer's masks itself (a plugin that declares it reads them).
+    pub fn reads_masks(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|r| r.effect.reads_masks)
+    }
 
-pub fn reads_other_frames(id: &str) -> bool {
-    dynamic::get(id).is_some_and(|r| r.effect.reads_other_frames)
-}
+    pub fn reads_other_frames(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|r| r.effect.reads_other_frames)
+    }
 
-pub fn presets(id: &str) -> Vec<(String, Vec<(String, Value)>)> {
-    let mut presets = dynamic::get(id).map(|r| r.effect.presets.clone()).unwrap_or_default();
-    presets.extend(contributed::presets(id));
-    presets
-}
+    pub fn frame_readers(&self) -> std::collections::BTreeSet<String> {
+        self.snapshot().iter().filter(|r| r.effect.reads_other_frames).map(|r| r.spec.id.to_string()).collect()
+    }
 
-pub fn revision(id: &str) -> u64 {
-    dynamic::get(id).map_or(0, |r| match &r.effect.files {
-        Some(stamp) => r.effect.revision ^ stamp().rotate_left(1),
-        None => r.effect.revision,
-    })
-}
+    pub fn effect_presets(&self, id: &str) -> Vec<(String, Vec<(String, Value)>)> {
+        let mut presets = self.get(id).map(|r| r.effect.presets.clone()).unwrap_or_default();
+        presets.extend(self.presets(id));
+        presets
+    }
 
-/// Does effect `id` read its own parameters at earlier times (the stepped particle systems sample
-/// their Birth Rate and producer position at every step, #1373)? Caches keyed on the current
-/// values can't see what an expression returned then.
-pub fn reads_param_history(id: &str) -> bool {
-    matches!(id, "ec.sim.ccparticleworld" | "ec.sim.ccparticlesystems2" | "ec.sim.ccmrmercury" | "ec.sim.particleplayground")
-        || dynamic::get(id).is_some_and(|r| r.effect.reads_param_history)
+    pub fn revision(&self, id: &str) -> u64 {
+        self.get(id).map_or(0, |r| match &r.effect.files {
+            Some(stamp) => r.effect.revision ^ stamp().rotate_left(1),
+            None => r.effect.revision,
+        })
+    }
+
+    /// Does effect `id` read its own parameters at earlier times (the stepped particle systems sample
+    /// their Birth Rate and producer position at every step, #1373)? Caches keyed on the current
+    /// values can't see what an expression returned then.
+    pub fn reads_param_history(&self, id: &str) -> bool {
+        matches!(id, "ec.sim.ccparticleworld" | "ec.sim.ccparticlesystems2" | "ec.sim.ccmrmercury" | "ec.sim.particleplayground")
+            || self.get(id).is_some_and(|r| r.effect.reads_param_history)
+    }
 }
 
 /// Run an effect on a buffer.
 pub fn apply(spec: &EffectSpec, ctx: &EffectCtx, buf: Buf) -> Buf {
-    match dynamic::get(spec.id) {
+    match ctx.env.plugins().get(spec.id) {
         Some(registered) if registered.passes_through(ctx) => buf,
         Some(registered) => (registered.effect.render)(ctx, buf),
         None => (spec.render)(ctx, buf),
@@ -1745,7 +1779,7 @@ pub fn apply(spec: &EffectSpec, ctx: &EffectCtx, buf: Buf) -> Buf {
 /// overridden by `vals`, at layer time `time`, with an optional environment.
 #[cfg(test)]
 pub(crate) fn run_fx(id: &str, vals: &[(&str, Value)], img: Image, time: f64, env: EffectEnv) -> Buf {
-    let s = find(id).unwrap_or_else(|| panic!("no effect {id}"));
+    let s = builtin(id).unwrap_or_else(|| panic!("no effect {id}"));
     let size = [img.width as f64, img.height as f64];
     let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), default_value(p, size))).collect() };
     for (k, v) in vals {
@@ -1960,7 +1994,7 @@ mod tests {
                 apply(s, &ctx, Buf { img: img.clone(), offset: [0.0, 0.0], scale: 1.0 }).img
             };
             let (a, b) = (run(0.0), run(1.37));
-            if a != b && !is_time_dependent(s.id) {
+            if a != b && !crate::Effects::none().is_time_dependent(s.id) {
                 missing.push(s.id);
             }
         }
@@ -1997,7 +2031,7 @@ mod tests {
         ];
         let (mut changes, mut undeclared) = (vec![], vec![]);
         for (id, set) in cases {
-            let s = find(id).unwrap();
+            let s = builtin(id).unwrap();
             let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
             for p in &s.params {
                 if let (ParamUi::Point, Value::Vec2(v)) = (&p.ui, &p.default) {
@@ -2014,7 +2048,7 @@ mod tests {
                 apply(s, &ctx, Buf { img: img.clone(), offset: [0.0, 0.0], scale: 1.0 }).img
             };
             changes.push(run(0.0) != run(1.37));
-            if !is_time_dependent(id) {
+            if !crate::Effects::none().is_time_dependent(id) {
                 undeclared.push(id);
             }
         }
@@ -2070,9 +2104,9 @@ mod tests {
         assert_eq!(mode(Some(2), false), 1.0);
         // Instances get a companion (default Effects & Masks) unless the effect declares one.
         let mut next = 0;
-        let g = instantiate(find("ec.channel.blend").unwrap(), &mut Ids(&mut next), "Blend", [10.0, 10.0]);
+        let g = builtin_instance(builtin("ec.channel.blend").unwrap(), &mut Ids(&mut next), "Blend", [10.0, 10.0]);
         assert_eq!(g.get("blendWithLayerSource").map(|p| p.value.clone()), Some(Value::Enum(2)));
-        let g = instantiate(find("ec.noise.matchgrain").unwrap(), &mut Ids(&mut next), "Match Grain", [10.0, 10.0]);
+        let g = builtin_instance(builtin("ec.noise.matchgrain").unwrap(), &mut Ids(&mut next), "Match Grain", [10.0, 10.0]);
         assert_eq!(g.get("noiseSourceLayerSource").map(|p| p.value.clone()), Some(Value::Enum(0)));
         assert_eq!(g.props().filter(|p| p.match_id == "noiseSourceLayerSource").count(), 1);
     }
@@ -2092,8 +2126,8 @@ mod tests {
     #[test]
     fn known_margin_effects_skip_cover_and_twirl_does_not() {
         for id in SKIPS_COVER {
-            assert!(find(id).expect(id).skips_cover(), "{id}");
+            assert!(builtin(id).expect(id).skips_cover(), "{id}");
         }
-        assert!(!find("ec.distort.twirl").unwrap().skips_cover());
+        assert!(!builtin("ec.distort.twirl").unwrap().skips_cover());
     }
 }

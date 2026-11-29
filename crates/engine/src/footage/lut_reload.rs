@@ -73,7 +73,7 @@ mod tests {
         let path = dir.path().join("watched.cube");
         std::fs::write(&path, "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n").unwrap();
         let src = path.to_string_lossy().into_owned();
-        assert!(effectcraft_effects::load_lut(&src).is_some());
+        assert!(effectcraft_effects::Effects::none().load_lut(&src).is_some());
         let before = effectcraft_effects::lut_generation();
         let (tx, rx) = std::sync::mpsc::channel();
         let _watcher = Watcher::start_with(

@@ -129,7 +129,7 @@ pub(super) fn translated_rows(language: &str) -> usize {
 /// Current and legacy default names (including numeric instance suffixes) draw the current
 /// name. Other names were supplied by the user and stay verbatim. Stored data is never changed.
 pub(crate) fn group(id: &str, stored: &str) -> String {
-    let Some(spec) = effectcraft_engine::effects::find(id) else { return stored.to_string() };
+    let Some(spec) = effectcraft_engine::effects::builtin(id) else { return stored.to_string() };
     let translated = name(id, spec.name);
     for source in std::iter::once(spec.name).chain(effectcraft_engine::effects::aliases(id).iter().copied()) {
         if stored == source {
@@ -153,9 +153,9 @@ pub(crate) fn category(source: &str) -> String {
 
 /// Does effect `id` (`english` when the language has no row) match the Effects & Presets search
 /// `query` (lowercase)? Both names match, so a translated interface can be searched either way.
-pub(crate) fn matches(id: &str, english: &str, query: &str) -> bool {
+pub(crate) fn matches(effects: &effectcraft_engine::effects::Effects, id: &str, english: &str, query: &str) -> bool {
     english.to_lowercase().contains(query)
-        || effectcraft_engine::effects::find(id).is_some_and(|spec| effectcraft_engine::effects::name_matches(spec, query))
+        || effects.find(id).is_some_and(|spec| effectcraft_engine::effects::name_matches(spec, query))
         || catalog(current()).and_then(|c| c.row(id)).is_some_and(|(_, translated)| translated.to_lowercase().contains(query))
 }
 
@@ -165,7 +165,8 @@ pub(crate) fn matches(id: &str, english: &str, query: &str) -> bool {
 pub(super) fn missing(language: &str) -> Vec<String> {
     let table = catalog(language);
     let effects = effectcraft_engine::effects::registry().iter().filter(|spec| table.and_then(|c| c.row(spec.id)).is_none()).map(|spec| spec.name.to_string());
-    let categories = effectcraft_engine::effects::categories()
+    let categories = effectcraft_engine::effects::Effects::none()
+        .categories()
         .into_iter()
         .filter(|source| table.and_then(|c| c.category(source)).is_none())
         .map(|source| format!("{source} (category)"));
@@ -2241,8 +2242,8 @@ mod tests {
                 let translated = name(spec.id, spec.name);
                 for alias in effects::aliases(spec.id) {
                     assert_eq!(group(spec.id, alias), translated, "{language}: {alias}");
-                    assert!(matches(spec.id, alias, &spec.name.to_lowercase()), "{language}: search current name of {alias}");
-                    assert!(matches(spec.id, spec.name, &alias.to_lowercase()), "{language}: search legacy name {alias}");
+                    assert!(matches(&Default::default(), spec.id, alias, &spec.name.to_lowercase()), "{language}: search current name of {alias}");
+                    assert!(matches(&Default::default(), spec.id, spec.name, &alias.to_lowercase()), "{language}: search legacy name {alias}");
                     assert_eq!(group(spec.id, &format!("{alias} 2")), format!("{translated} 2"));
                     let custom = format!("{alias} custom");
                     assert_eq!(group(spec.id, &custom), custom);
@@ -2340,7 +2341,7 @@ mod tests {
     /// Effect menu and Effects & Presets would carry a label no folder has.
     #[test]
     fn every_category_row_names_a_category() {
-        let categories = effects::categories();
+        let categories = effects::Effects::none().categories();
         for (language, rows) in [
             ("zh-hans", SIMPLIFIED_CHINESE_CATEGORIES),
             ("zh-hant", TRADITIONAL_CHINESE_CATEGORIES),
@@ -2414,8 +2415,8 @@ mod tests {
         assert_eq!(group("ec.blur.gaussian", "Gaussian Blur 2"), "Gaussisk oskärpa 2");
         assert_eq!(group("ec.blur.gaussian", "My Blur"), "My Blur");
         assert_eq!(category("Blur & Sharpen"), "Oskärpa och skärpa");
-        assert!(matches("ec.blur.gaussian", "Gaussian Blur", "gaussisk"));
-        assert!(matches("ec.blur.gaussian", "Gaussian Blur", "blur"));
+        assert!(matches(&Default::default(), "ec.blur.gaussian", "Gaussian Blur", "gaussisk"));
+        assert!(matches(&Default::default(), "ec.blur.gaussian", "Gaussian Blur", "blur"));
         set_current("en");
     }
 
@@ -2424,13 +2425,13 @@ mod tests {
     #[test]
     fn search_matches_either_name() {
         set_current("zh-hans");
-        assert!(matches("ec.blur.gaussian", "Gaussian Blur", "blur"));
-        assert!(matches("ec.blur.gaussian", "Gaussian Blur", "gaussian"));
-        assert!(matches("ec.blur.gaussian", "Gaussian Blur", &name("ec.blur.gaussian", "Gaussian Blur").to_lowercase()));
-        assert!(!matches("ec.blur.gaussian", "Gaussian Blur", "sharpen"));
+        assert!(matches(&Default::default(), "ec.blur.gaussian", "Gaussian Blur", "blur"));
+        assert!(matches(&Default::default(), "ec.blur.gaussian", "Gaussian Blur", "gaussian"));
+        assert!(matches(&Default::default(), "ec.blur.gaussian", "Gaussian Blur", &name("ec.blur.gaussian", "Gaussian Blur").to_lowercase()));
+        assert!(!matches(&Default::default(), "ec.blur.gaussian", "Gaussian Blur", "sharpen"));
         set_current("en");
-        assert!(matches("ec.blur.gaussian", "Gaussian Blur", "blur"));
-        assert!(!matches("ec.blur.gaussian", "Gaussian Blur", "高斯"));
+        assert!(matches(&Default::default(), "ec.blur.gaussian", "Gaussian Blur", "blur"));
+        assert!(!matches(&Default::default(), "ec.blur.gaussian", "Gaussian Blur", "高斯"));
     }
 }
 

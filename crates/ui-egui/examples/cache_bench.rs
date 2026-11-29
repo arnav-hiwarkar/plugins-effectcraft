@@ -163,6 +163,7 @@ fn main() {
     });
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: s.footage.clone(),
         expr: s.expr.clone(),
         layer_cache: s.layer_cache.clone(),
@@ -172,7 +173,7 @@ fn main() {
     };
     let series = FrameKey {
         revision: 1,
-        content: frames.content_of(&src.project, 1, cid),
+        content: frames.content_of(&src.project, &src.effects, 1, cid),
         comp: cid.0,
         frame: 0,
         scale: (scale * 1000.0).round() as u32,
@@ -245,6 +246,7 @@ fn scrub(mut s: Session, dir: &std::path::Path, rounds: usize) {
     let opts = RenderOpts { backend: effectcraft_engine::render::Backend::Cpu, ..Default::default() };
     let src = RenderSource {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: s.footage.clone(),
         expr: s.expr.clone(),
         layer_cache: s.layer_cache.clone(),
@@ -255,7 +257,7 @@ fn scrub(mut s: Session, dir: &std::path::Path, rounds: usize) {
     let fr = s.project.comp(cid).expect("comp").frame_rate;
     let series = FrameKey {
         revision: s.revision,
-        content: frames.content_of(&src.project, s.revision, cid),
+        content: frames.content_of(&src.project, &src.effects, s.revision, cid),
         comp: cid.0,
         frame: 0,
         scale: 1000,

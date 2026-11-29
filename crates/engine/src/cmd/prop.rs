@@ -80,12 +80,12 @@ fn editable(s: &Session, cid: ItemId, lid: LayerId, uid: Uid, lt: Tick) -> Resul
     if s.plugin_writes {
         return Ok(());
     }
-    turned_on(&super::expr_tools::eval_ctx(s, cid, comp, layer.comp_time(lt)), layer, uid, "prop")
+    turned_on(&s.effects, &super::expr_tools::eval_ctx(s, cid, comp, layer.comp_time(lt)), layer, uid, "prop")
 }
 
-fn turned_on(ctx: &effectcraft_render::EvalCtx, layer: &Layer, uid: Uid, cmd: &str) -> Result<()> {
+fn turned_on(effects: &effectcraft_effects::Effects, ctx: &effectcraft_render::EvalCtx, layer: &Layer, uid: Uid, cmd: &str) -> Result<()> {
     let Some((root, param)) = super::expr_tools::effect_param(layer, uid) else { return Ok(()) };
-    match super::expr_tools::param_state(ctx, layer, root, &param) {
+    match super::expr_tools::param_state_in(effects, ctx, layer, root, &param) {
         [_, false] => {
             let name = layer.props.find(uid).map_or(param.as_str(), |pr| pr.name.as_str());
             let at = ctx.time.seconds();
@@ -99,6 +99,7 @@ fn turned_on(ctx: &effectcraft_render::EvalCtx, layer: &Layer, uid: Uid, cmd: &s
 /// turns off at the key's time, judged in the edited project.
 pub(crate) fn keys_turned_on(s: &Session, cmd: &'static str) -> impl Fn(&effectcraft_project::Project, ItemId, &[KeyRef]) -> Result<()> + use<> {
     let (footage, expr, plugin_writes) = (s.footage.clone(), s.expr.clone(), s.plugin_writes);
+    let effects = s.effects.clone();
     move |project, cid, keys| {
         let comp = project.comp(cid).ok_or(EngineError::NoComp)?;
         for key in keys.iter().filter(|_| !plugin_writes) {
@@ -107,9 +108,10 @@ pub(crate) fn keys_turned_on(s: &Session, cmd: &'static str) -> impl Fn(&effectc
             let ctx = effectcraft_render::EvalCtx {
                 footage: Some(footage.as_ref()),
                 expr: expr.as_deref(),
+                effects: Some(&effects),
                 ..effectcraft_render::EvalCtx::new(project, cid, comp, time)
             };
-            turned_on(&ctx, layer, key.prop, cmd)?;
+            turned_on(&effects, &ctx, layer, key.prop, cmd)?;
         }
         Ok(())
     }
@@ -914,7 +916,7 @@ fn default_value(s: &Session, cid: ItemId, lid: LayerId, uid: Uid) -> Option<eff
         _ => None,
     });
     if let Some(effect) = effect {
-        let ps = effectcraft_effects::find(&effect)?.params.iter().find(|ps| ps.id == pr.match_id)?;
+        let ps = s.effects.find(&effect)?.params.iter().find(|ps| ps.id == pr.match_id)?;
         return Some(effectcraft_effects::default_value(ps, effectcraft_render::effect_bounds(&s.project, comp, layer).0));
     }
     if matches!(layer.source, effectcraft_project::LayerSource::Camera | effectcraft_project::LayerSource::Light { .. })
@@ -1591,6 +1593,7 @@ fn convert_one_expr(s: &mut Session, cid: ItemId, lid: LayerId, uid: Uid) -> Res
             comp: &comp,
             time: t,
             expr: s.expr.as_deref(),
+            effects: Some(&s.effects),
             footage: Some(s.footage.as_ref()),
             property_overrides: &[],
             media_overrides: &[],

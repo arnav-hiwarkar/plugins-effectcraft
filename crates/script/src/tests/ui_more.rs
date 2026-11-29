@@ -228,6 +228,7 @@ fn position_now(s: &Session, layer: u64) -> [f64; 2] {
         comp,
         time: s.time(),
         expr: s.expr.as_deref(),
+        effects: Some(&s.effects),
         footage: None,
         property_overrides: &[],
         media_overrides: &[],

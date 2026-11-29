@@ -493,10 +493,10 @@ pub fn decode_thumb(text: &str) -> Option<Vec<u8>> {
 }
 
 /// Render a project's main comp at its poster time into a thumbnail.
-pub fn render_thumb(p: &Project) -> Option<String> {
+pub fn render_thumb(effects: &std::sync::Arc<effectcraft_effects::Effects>, p: &Project) -> Option<String> {
     let cid = main_comp(p)?;
     let t = p.comp(cid)?.poster_time;
-    let mut s = Session::default();
+    let mut s = Session { effects: effects.clone(), ..Session::default() };
     s.replace_project(p.clone(), None);
     let (w, h, rgba) = s.render_rgba8(cid, t, (THUMB_W * 2) as u32).ok()?;
     Some(encode_thumb(w, h, &rgba))
@@ -510,14 +510,14 @@ pub fn thumbnail(s: &Session, id: &str) -> Result<String> {
         if let Some((_, t)) = entries.iter().find(|(k, _)| k == "thumb.txt") {
             return Ok(String::from_utf8_lossy(t).into_owned());
         }
-        let (_, p, _) = read_template(&bytes).map_err(|e| bad("templates.thumbnail", e))?;
-        return render_thumb(&p).ok_or_else(|| bad("templates.thumbnail", "nothing to render"));
+        let (_, p, _) = read_template(&s.effects, &bytes).map_err(|e| bad("templates.thumbnail", e))?;
+        return render_thumb(&s.effects, &p).ok_or_else(|| bad("templates.thumbnail", "nothing to render"));
     }
     if let Some(Some(t)) = cache().lock().ok().and_then(|c| c.get(id).map(|e| e.1.clone())) {
         return Ok(t);
     }
     let p = cached_builtin(id)?;
-    let t = render_thumb(&p).ok_or_else(|| bad("templates.thumbnail", "nothing to render"))?;
+    let t = render_thumb(&s.effects, &p).ok_or_else(|| bad("templates.thumbnail", "nothing to render"))?;
     if let Ok(mut c) = cache().lock() {
         c.insert(id.to_string(), (p, Some(t.clone())));
     }
@@ -613,7 +613,7 @@ pub fn list(s: &Session) -> Vec<TemplateInfo> {
     }
     for f in user_files(s) {
         let Ok(bytes) = read_user(s, &f) else { continue };
-        let Ok((m, p, _)) = read_template(&bytes) else { continue };
+        let Ok((m, p, _)) = read_template(&s.effects, &bytes) else { continue };
         let stem = f.strip_suffix(&format!(".{EXT}")).unwrap_or(&f).to_string();
         let name = Some(str_of(&m, "name")).filter(|n| !n.is_empty()).unwrap_or(stem);
         let cat = Some(str_of(&m, "category")).filter(|n| !n.is_empty()).unwrap_or_else(|| "My Templates".into());
@@ -629,12 +629,12 @@ type Opened = (Project, String, Vec<(String, Vec<u8>)>);
 fn project_of(s: &Session, id: Option<&str>, path: Option<&str>) -> Result<Opened> {
     if let Some(path) = path {
         let bytes = s.services.read_file(path).map_err(|e| EngineError::Other(format!("cannot read {path}: {e}")))?;
-        let (m, p, e) = read_template(&bytes).map_err(|e| bad("templates.create", e))?;
+        let (m, p, e) = read_template(&s.effects, &bytes).map_err(|e| bad("templates.create", e))?;
         return Ok((p, str_of(&m, "name"), e));
     }
     let id = id.ok_or_else(|| bad("templates.create", "missing `id` (see templates.list) or `path`"))?;
     if let Some(f) = id.strip_prefix("user/") {
-        let (m, p, e) = read_template(&read_user(s, f)?).map_err(|e| bad("templates.create", e))?;
+        let (m, p, e) = read_template(&s.effects, &read_user(s, f)?).map_err(|e| bad("templates.create", e))?;
         return Ok((p, str_of(&m, "name"), e));
     }
     let b = builtin(id).ok_or_else(|| bad("templates.create", format!("unknown template `{id}` (see templates.list)")))?;
