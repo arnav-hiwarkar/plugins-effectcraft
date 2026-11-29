@@ -313,6 +313,168 @@ fn shape_content_is_read_under_its_layer_and_its_group() {
     assert_eq!(of_kind(&fills, motion::SHAPE_FILL), [fill]);
 }
 
+mod catalogue {
+    use std::sync::Arc;
+
+    use craft_plugin::doc_core::{CatalogueItem, CatalogueKind, DocInfo, DocRead};
+    use effectcraft_effects::dynamic::{self, DynamicEffect, DynamicParam};
+    use effectcraft_keyframe::Value;
+    use effectcraft_project::ParamUi;
+
+    use super::{Doc, doc, read};
+    use crate::plugin_hooks::{PluginHook, PluginPreset, PluginSide, PluginVeto};
+    use crate::plugin_presets::{PresetValues, UserPresets};
+    use crate::{PluginItem, Session};
+
+    const PROBE: &str = "test.cat";
+    const GLOW: &str = "test.cat.glow";
+
+    fn listed(doc: &mut Doc, kinds: &[CatalogueKind]) -> Vec<CatalogueItem> {
+        match read(doc, DocRead::Catalogue { kinds: kinds.iter().copied().collect() }) {
+            DocInfo::Catalogue(items) => items,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn named<'a>(items: &'a [CatalogueItem], id: &str) -> Vec<&'a CatalogueItem> {
+        items.iter().filter(|item| item.id == id).collect()
+    }
+
+    fn register_glow() {
+        dynamic::register(DynamicEffect {
+            owner: PROBE.into(),
+            owner_name: "Catalogue Probe".into(),
+            version: "1.0.0".into(),
+            id: GLOW.into(),
+            name: "Glow".into(),
+            category: "Test".into(),
+            params: vec![DynamicParam { id: "amount".into(), name: "Amount".into(), default: Value::Scalar(1.0), ui: ParamUi::default() }],
+            render: Box::new(|ctx, buf| ctx.unchanged(buf)),
+            shader: None,
+            gpu: None,
+            time_dependent: false,
+            reads_other_frames: false,
+            reads_comp_scene: false,
+            reads_masks: false,
+            reads_param_history: false,
+            presets: vec![("Calm".into(), vec![("amount".into(), Value::Scalar(2.0))])],
+            revision: 1,
+            files: None,
+            margin: None,
+            state_version: 0,
+            migrate: None,
+            param_state: None,
+            aux: Vec::new(),
+            identity: None,
+        });
+    }
+
+    struct Packs;
+
+    impl PluginSide for Packs {
+        fn command(&self, _: &mut Session, id: &str, _: &serde_json::Value) -> crate::Result<serde_json::Value> {
+            Err(crate::EngineError::UnknownCommand(id.to_string()))
+        }
+
+        fn hook(&self, _: &Session, _: PluginHook, _: &str, _: &[String]) -> Vec<PluginVeto> {
+            Vec::new()
+        }
+
+        fn installed(&self, _: &str) -> Option<effectcraft_project::PluginUse> {
+            None
+        }
+
+        fn presets(&self) -> Vec<PluginPreset> {
+            vec![PluginPreset { plugin: "test.pack".into(), effect: "ec.blur.gaussian".into(), name: "Soft".into() }]
+        }
+
+        fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync> {
+            self
+        }
+    }
+
+    struct Saved;
+
+    impl UserPresets for Saved {
+        fn list(&self, effect: &str) -> Vec<(String, PresetValues)> {
+            if effect == GLOW { vec![("Mine".into(), Vec::new())] } else { Vec::new() }
+        }
+
+        fn save(&self, _: &str, _: &str, _: &PresetValues) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn delete(&self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn catalogue_lists_built_in_and_plugin_effects_once() {
+        let mut doc = doc();
+        register_glow();
+        let effects = listed(&mut doc, &[CatalogueKind::Effect]);
+        let (built_in, brought) = (named(&effects, "ec.blur.gaussian"), named(&effects, GLOW));
+        assert!(built_in.len() == 1 && built_in[0].owner.is_none(), "{built_in:?}");
+        assert!(brought.len() == 1 && brought[0].owner.as_deref() == Some(PROBE) && brought[0].name == "Glow", "{brought:?}");
+        let mut ids: Vec<&str> = effects.iter().map(|item| item.id.as_str()).collect();
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "no effect is listed twice");
+        dynamic::unregister(PROBE);
+        assert!(named(&listed(&mut doc, &[CatalogueKind::Effect]), GLOW).is_empty(), "an effect leaves with its plugin");
+    }
+
+    #[test]
+    fn the_catalogue_names_plugin_commands_and_presets_with_their_owner() {
+        let mut doc = doc();
+        register_glow();
+        doc.s.plugins = Some(Arc::new(Packs));
+        doc.s.user_presets = Some(Arc::new(Saved));
+        let item = |id: &str, title: &str, panel: bool| PluginItem {
+            plugin: PROBE.into(),
+            plugin_name: "Catalogue Probe".into(),
+            id: id.into(),
+            title: title.into(),
+            panel,
+            ..Default::default()
+        };
+        doc.s.set_plugin_items(vec![item("export", "Export Frames", false), item("notes", "Notes", true)]);
+
+        let commands = listed(&mut doc, &[CatalogueKind::Command]);
+        let export = named(&commands, "test.cat.export");
+        assert!(export.len() == 1 && export[0].owner.as_deref() == Some(PROBE) && export[0].name == "Export Frames", "{export:?}");
+        assert!(named(&commands, "test.cat.notes").is_empty(), "a panel is not a command");
+        let own = named(&commands, "layer.newNull");
+        assert!(own.len() == 1 && own[0].owner.is_none());
+
+        let presets = listed(&mut doc, &[CatalogueKind::Preset]);
+        assert!(presets.iter().all(|item| item.kind == CatalogueKind::Preset));
+        let owner_of = |id: &str| match named(&presets, id).as_slice() {
+            [one] => one.owner.clone(),
+            found => panic!("{id} is listed {} times", found.len()),
+        };
+        assert_eq!(owner_of("test.cat.glow/Calm"), Some(PROBE.to_string()), "a preset an effect comes with is its plugin's");
+        assert_eq!(owner_of("ec.blur.gaussian/Soft"), Some("test.pack".to_string()), "a preset a plugin brings for another's effect is that plugin's");
+        assert_eq!(owner_of("test.cat.glow/Mine"), None, "a preset the user saved is nobody's");
+        assert!(named(&presets, "test.cat.glow/Calm")[0].category == GLOW);
+        assert!(
+            presets.iter().any(|item| item.owner.is_none() && !item.id.contains('/') && !item.category.is_empty()),
+            "the app's own animation presets are listed"
+        );
+        dynamic::unregister(PROBE);
+    }
+
+    #[test]
+    fn transitions_are_an_empty_list() {
+        let mut doc = doc();
+        assert_eq!(listed(&mut doc, &[CatalogueKind::Transition]), []);
+        let with_effects = listed(&mut doc, &[CatalogueKind::Transition, CatalogueKind::Effect]);
+        assert!(!with_effects.is_empty() && with_effects.iter().all(|item| item.kind == CatalogueKind::Effect));
+    }
+}
+
 mod edits {
     use std::collections::BTreeMap;
 

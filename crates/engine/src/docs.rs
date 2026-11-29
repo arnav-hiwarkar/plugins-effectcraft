@@ -622,30 +622,59 @@ fn descendants(project: &Project, under: NodeRef, into: &mut Vec<NodeInfo>) {
     }
 }
 
-fn catalogue(kinds: &BTreeSet<CatalogueKind>) -> Vec<CatalogueItem> {
+/// Everything of the asked kinds the app can run now, each once: effects and commands, the app's own and the
+/// running plugins', and presets (animation presets, the presets an effect comes with, the ones plugins bring
+/// and the user's own). A preset of an effect is `<effect>/<name>` in the effect's category; a plugin's command
+/// is `<plugin>.<command>`. EffectCraft has no transitions to list.
+fn catalogue(session: &Session, kinds: &BTreeSet<CatalogueKind>) -> Vec<CatalogueItem> {
+    let item = |id: String, name: &str, category: &str, kind: CatalogueKind, owner: Option<&str>| CatalogueItem {
+        id,
+        name: name.to_string(),
+        category: category.to_string(),
+        kind,
+        owner: owner.map(str::to_string),
+    };
+    let brought = effectcraft_effects::dynamic::snapshot();
+    let bringer = |effect: &str| brought.iter().find(|registered| registered.spec.id == effect).map(|registered| &registered.effect);
     let mut items = Vec::new();
     if kinds.contains(&CatalogueKind::Effect) {
-        let owners = effectcraft_effects::dynamic::owners();
-        let owner = |id: &str| {
-            owners.iter().filter(|owner| id.strip_prefix(owner.as_str()).is_some_and(|rest| rest.starts_with('.'))).max_by_key(|owner| owner.len()).cloned()
-        };
-        items.extend(effectcraft_effects::all().into_iter().map(|spec| CatalogueItem {
-            id: spec.id.to_string(),
-            name: spec.name.to_string(),
-            category: spec.category.to_string(),
-            kind: CatalogueKind::Effect,
-            owner: owner(spec.id),
-        }));
+        for spec in effectcraft_effects::all() {
+            let owner = bringer(spec.id).map(|effect| effect.owner.as_str());
+            items.push(item(spec.id.to_string(), spec.name, spec.category, CatalogueKind::Effect, owner));
+        }
     }
     if kinds.contains(&CatalogueKind::Command) {
-        items.extend(crate::commands::command_specs().iter().map(|spec| CatalogueItem {
-            id: spec.id.to_string(),
-            name: spec.label.to_string(),
-            category: spec.menu.first().copied().unwrap_or_default().to_string(),
-            kind: CatalogueKind::Command,
-            owner: None,
-        }));
+        for spec in crate::commands::command_specs() {
+            let menu = spec.menu.first().copied().unwrap_or_default();
+            items.push(item(spec.id.to_string(), spec.label, menu, CatalogueKind::Command, None));
+        }
+        for command in session.plugin_items.iter().filter(|command| !command.panel) {
+            let menu = command.menu.as_deref().unwrap_or(&command.plugin_name);
+            items.push(item(format!("{}.{}", command.plugin, command.id), &command.title, menu, CatalogueKind::Command, Some(&command.plugin)));
+        }
     }
+    if kinds.contains(&CatalogueKind::Preset) {
+        let preset = |effect: &str, name: &str, owner: Option<&str>| item(format!("{effect}/{name}"), name, effect, CatalogueKind::Preset, owner);
+        for (id, name, category) in crate::commands::builtin_preset_list() {
+            items.push(item(id, &name, &category, CatalogueKind::Preset, None));
+        }
+        for (id, name) in crate::commands::text_preset_list() {
+            items.push(item(id, &name, "Text", CatalogueKind::Preset, None));
+        }
+        for registered in &brought {
+            let (effect, owner) = (registered.spec.id, registered.effect.owner.as_str());
+            items.extend(registered.effect.presets.iter().map(|(name, _)| preset(effect, name, Some(owner))));
+        }
+        let contributed = session.plugins.as_ref().map(|plugins| plugins.presets()).unwrap_or_default();
+        items.extend(contributed.iter().map(|brought| preset(&brought.effect, &brought.name, Some(&brought.plugin))));
+        if let Some(user) = &session.user_presets {
+            for registered in &brought {
+                items.extend(user.list(registered.spec.id).iter().map(|(name, _)| preset(registered.spec.id, name, None)));
+            }
+        }
+    }
+    let mut listed = BTreeSet::new();
+    items.retain(|item| listed.insert((item.kind, item.id.clone())));
     items
 }
 
@@ -699,6 +728,6 @@ pub fn read(session: &mut Session, own: Option<NodeRef>, read: &DocRead) -> Resu
             };
             DocInfo::Data(held.get(plugin).and_then(|keys| keys.get(key)).map(|value| value.to_vec()))
         }
-        DocRead::Catalogue { kinds } => DocInfo::Catalogue(catalogue(kinds)),
+        DocRead::Catalogue { kinds } => DocInfo::Catalogue(catalogue(session, kinds)),
     })
 }
