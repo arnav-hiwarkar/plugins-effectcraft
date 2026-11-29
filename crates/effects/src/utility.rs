@@ -424,42 +424,52 @@ pub fn lut_file(src: &str) -> Option<&str> {
     (!path.is_empty() && !path.contains('\n')).then_some(path)
 }
 
-/// The files a [`lut_params`] parameter set to `src` reads: the ones its cached result was read
-/// from (an OCIO config's also the LUTs it names, and the places it looked for missing ones; an
-/// `.ocio` config not read yet is read), else the file it names.
 pub fn lut_files(src: &str) -> Vec<String> {
-    let Some(resolved) = crate::contributed::resolve_lut(src) else { return Vec::new() };
-    let src = resolved.as_ref();
-    // A config not read yet is read now: the LUTs it names are its files from the first render.
-    if crate::ocio_config::cached_files(src).is_none()
-        && lut_file(src).is_some_and(|p| std::path::Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("ocio")))
-    {
-        let _ = crate::ocio_config::load_config(src);
-    }
-    crate::ocio_config::cached_files(src)
-        .or_else(|| crate::ocio::cached_files(src))
-        .or_else(|| file_cache::lock(LUTS.get()).files(src))
-        .unwrap_or_else(|| lut_file(src).map(str::to_string).into_iter().collect())
+    crate::dynamic::shared().lut_files(src)
 }
 
-/// Load (and cache) a LUT from inline `.cube` text or a file path. A file is stamped (one
-/// `metadata` call) on every load and read again once its size or modification time moved (see
-/// [`crate::file_cache`]); inline text is its own content.
 pub fn load_lut(src: &str) -> Option<Arc<Lut>> {
-    let resolved = crate::contributed::resolve_lut(src)?;
-    let src = resolved.as_ref();
-    if src.trim().is_empty() {
-        return None;
-    }
-    file_cache::cached(LUTS.get(), src, || {
-        let lut = match lut_file(src) {
-            Some(path) => file_cache::read(path).ok().and_then(|t| parse_cube(&t)),
-            None => parse_cube(src),
+    crate::dynamic::shared().load_lut(src)
+}
+
+impl crate::Effects {
+    /// The files a [`lut_params`] parameter set to `src` reads: the ones its cached result was read
+    /// from (an OCIO config's also the LUTs it names, and the places it looked for missing ones; an
+    /// `.ocio` config not read yet is read), else the file it names.
+    pub fn lut_files(&self, src: &str) -> Vec<String> {
+        let Some(resolved) = self.resolve_lut(src) else { return Vec::new() };
+        let src = resolved.as_ref();
+        // A config not read yet is read now: the LUTs it names are its files from the first render.
+        if crate::ocio_config::cached_files(src).is_none()
+            && lut_file(src).is_some_and(|p| std::path::Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("ocio")))
+        {
+            let _ = crate::ocio_config::load_config(src);
         }
-        .map(Arc::new);
-        let bytes = lut.as_ref().map_or(0, |l| lut_bytes(l));
-        (lut, bytes)
-    })
+        crate::ocio_config::cached_files(src)
+            .or_else(|| crate::ocio::cached_files(src))
+            .or_else(|| file_cache::lock(LUTS.get()).files(src))
+            .unwrap_or_else(|| lut_file(src).map(str::to_string).into_iter().collect())
+    }
+
+    /// Load (and cache) a LUT from inline `.cube` text or a file path. A file is stamped (one
+    /// `metadata` call) on every load and read again once its size or modification time moved (see
+    /// [`crate::file_cache`]); inline text is its own content.
+    pub fn load_lut(&self, src: &str) -> Option<Arc<Lut>> {
+        let resolved = self.resolve_lut(src)?;
+        let src = resolved.as_ref();
+        if src.trim().is_empty() {
+            return None;
+        }
+        file_cache::cached(LUTS.get(), src, || {
+            let lut = match lut_file(src) {
+                Some(path) => file_cache::read(path).ok().and_then(|t| parse_cube(&t)),
+                None => parse_cube(src),
+            }
+            .map(Arc::new);
+            let bytes = lut.as_ref().map_or(0, |l| lut_bytes(l));
+            (lut, bytes)
+        })
+    }
 }
 
 /// The size of a LUT's tables.
@@ -468,7 +478,7 @@ pub(crate) fn lut_bytes(l: &Lut) -> usize {
 }
 
 fn apply_lut(ctx: &EffectCtx, mut b: Buf) -> Buf {
-    let Some(lut) = load_lut(ctx.params.s("lut")) else {
+    let Some(lut) = ctx.env.plugins().load_lut(ctx.params.s("lut")) else {
         return b;
     };
     b.img.map_straight(|c| lut.apply(c));

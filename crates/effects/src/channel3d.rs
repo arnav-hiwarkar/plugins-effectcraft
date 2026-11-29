@@ -61,57 +61,73 @@ pub fn selects_channels(effect: &str, param: &str) -> bool {
     CHANNEL_PARAMS.iter().any(|(e, ps)| *e == effect && ps.contains(&param))
 }
 
-/// Does effect `id` read its layer's auxiliary channels ([`crate::EffectHost::aux`])? The media
-/// layer then decodes the footage's picture together with its channels (#474).
 pub fn reads_aux(id: &str) -> bool {
-    READS_AUX.contains(&id) || crate::dynamic::get(id).is_some_and(|registered| !registered.effect.aux.is_empty())
+    crate::dynamic::shared().reads_aux(id)
 }
 
-/// What effect `id` reads of its layer's auxiliary channels with `params`, declared before the
-/// render (#3271): the lookups it makes on the planes, which the footage resolves against the
-/// file's channel names to read only those channels (with the picture's, in one pass). `None`
-/// for an effect that doesn't say: all channels are read.
+impl crate::Effects {
+    /// Does effect `id` read its layer's auxiliary channels ([`crate::EffectHost::aux`])? The media
+    /// layer then decodes the footage's picture together with its channels (#474).
+    pub fn reads_aux(&self, id: &str) -> bool {
+        READS_AUX.contains(&id) || self.get(id).is_some_and(|registered| !registered.effect.aux.is_empty())
+    }
+}
+
 pub fn aux_needs(id: &str, params: &crate::Params) -> Option<Vec<AuxLookup>> {
-    use effectcraft_raster::channels3d::{COVERAGE_NAMES, DEPTH_NAMES, MATERIAL_ID_NAMES, OBJECT_ID_NAMES};
-    let find = AuxLookup::find;
-    // (as `id_channel` picks)
-    let ids = |which: u32| if which == 1 { find(&MATERIAL_ID_NAMES) } else { find(&OBJECT_ID_NAMES) };
-    Some(match id {
-        // (as `channel_extract_at` looks them up, fallbacks included)
-        "ec.3d.channelextract" => match params.e("channel") {
-            0 => vec![find(&DEPTH_NAMES)],
-            1 => vec![find(&OBJECT_ID_NAMES)],
-            7 => vec![find(&MATERIAL_ID_NAMES)],
-            4 => vec![find(&COVERAGE_NAMES)],
-            2 => UV_NAMES.map(find).into(),
-            3 => NORMAL_NAMES.map(find).into(),
-            5 => BACKGROUND_NAMES.map(find).into(),
-            _ => vec![find(&["R"]), find(&["G"]), find(&["B"])],
-        },
-        "ec.3d.depthmatte" | "ec.3d.depthoffield" | "ec.3d.fog3d" => vec![find(&DEPTH_NAMES)],
-        // (Use Coverage can be animated, as in After Effects: its channel is read whatever its
-        // value, so the need doesn't change over time)
-        "ec.3d.idmatte" => vec![ids(params.e("auxChannel")), find(&COVERAGE_NAMES)],
-        "ec.3d.identifier" => vec![ids(params.e("channelType"))],
-        "ec.3d.cryptomatte" => vec![AuxLookup::Crypto { name: params.s("layerName").to_string(), index: params.e("layer") as usize }],
-        // (an empty name reads the layer's own channel)
-        "ec.3d.extractor" => {
-            // (`(copy)` reads the input's own channel, no footage channel)
-            ["red", "green", "blue", "alpha"]
-                .iter()
-                .map(|k| params.s(k).trim())
-                .filter(|n| !n.is_empty() && !is_extractor_copy(n))
-                .map(|n| AuxLookup::Name(n.to_string()))
-                .collect()
-        }
-        _ => return crate::dynamic::get(id).map(|registered| registered.effect.aux.clone()).filter(|aux| !aux.is_empty()),
-    })
+    crate::dynamic::shared().aux_needs(id, params)
 }
 
-/// [`aux_needs`] as an [`AuxNeed`]: what effect `id` reads, nothing for an effect that reads no
-/// channels (every effect that does declares its lookups; a test holds them to it).
 pub fn aux_need(id: &str, params: &crate::Params) -> effectcraft_raster::channels3d::AuxNeed {
-    effectcraft_raster::channels3d::AuxNeed::Lookups(aux_needs(id, params).unwrap_or_default())
+    crate::dynamic::shared().aux_need(id, params)
+}
+
+impl crate::Effects {
+    /// What effect `id` reads of its layer's auxiliary channels with `params`, declared before the
+    /// render (#3271): the lookups it makes on the planes, which the footage resolves against the
+    /// file's channel names to read only those channels (with the picture's, in one pass). `None`
+    /// for an effect that doesn't say: all channels are read.
+    pub fn aux_needs(&self, id: &str, params: &crate::Params) -> Option<Vec<AuxLookup>> {
+        use effectcraft_raster::channels3d::{COVERAGE_NAMES, DEPTH_NAMES, MATERIAL_ID_NAMES, OBJECT_ID_NAMES};
+        let find = AuxLookup::find;
+        // (as `id_channel` picks)
+        let ids = |which: u32| if which == 1 { find(&MATERIAL_ID_NAMES) } else { find(&OBJECT_ID_NAMES) };
+        Some(match id {
+            // (as `channel_extract_at` looks them up, fallbacks included)
+            "ec.3d.channelextract" => match params.e("channel") {
+                0 => vec![find(&DEPTH_NAMES)],
+                1 => vec![find(&OBJECT_ID_NAMES)],
+                7 => vec![find(&MATERIAL_ID_NAMES)],
+                4 => vec![find(&COVERAGE_NAMES)],
+                2 => UV_NAMES.map(find).into(),
+                3 => NORMAL_NAMES.map(find).into(),
+                5 => BACKGROUND_NAMES.map(find).into(),
+                _ => vec![find(&["R"]), find(&["G"]), find(&["B"])],
+            },
+            "ec.3d.depthmatte" | "ec.3d.depthoffield" | "ec.3d.fog3d" => vec![find(&DEPTH_NAMES)],
+            // (Use Coverage can be animated, as in After Effects: its channel is read whatever its
+            // value, so the need doesn't change over time)
+            "ec.3d.idmatte" => vec![ids(params.e("auxChannel")), find(&COVERAGE_NAMES)],
+            "ec.3d.identifier" => vec![ids(params.e("channelType"))],
+            "ec.3d.cryptomatte" => vec![AuxLookup::Crypto { name: params.s("layerName").to_string(), index: params.e("layer") as usize }],
+            // (an empty name reads the layer's own channel)
+            "ec.3d.extractor" => {
+                // (`(copy)` reads the input's own channel, no footage channel)
+                ["red", "green", "blue", "alpha"]
+                    .iter()
+                    .map(|k| params.s(k).trim())
+                    .filter(|n| !n.is_empty() && !is_extractor_copy(n))
+                    .map(|n| AuxLookup::Name(n.to_string()))
+                    .collect()
+            }
+            _ => return self.get(id).map(|registered| registered.effect.aux.clone()).filter(|aux| !aux.is_empty()),
+        })
+    }
+
+    /// [`aux_needs`] as an [`AuxNeed`]: what effect `id` reads, nothing for an effect that reads no
+    /// channels (every effect that does declares its lookups; a test holds them to it).
+    pub fn aux_need(&self, id: &str, params: &crate::Params) -> effectcraft_raster::channels3d::AuxNeed {
+        effectcraft_raster::channels3d::AuxNeed::Lookups(self.aux_needs(id, params).unwrap_or_default())
+    }
 }
 
 fn aux(ctx: &EffectCtx) -> Option<Arc<AuxChannels>> {

@@ -439,9 +439,9 @@ fn lumetri(ctx: &EffectCtx, mut b: Buf) -> Buf {
     let hdr = pr.b("highDynamicRange");
     let hdr_white = if hdr { (pr.get("basicCorrection/tone/hdrWhite").map(Value::as_f64).unwrap_or(100.0) / 100.0).max(0.01) as f32 } else { 1.0 };
     let hdr_spec = if hdr { (pr.f("basicCorrection/tone/hdrSpecular") / 100.0) as f32 } else { 0.0 };
-    let input_lut = if pr.e("basicCorrection/inputLut") == 1 { crate::utility::load_lut(pr.s("basicCorrection/inputLutFile")) } else { None };
+    let input_lut = if pr.e("basicCorrection/inputLut") == 1 { ctx.env.plugins().load_lut(pr.s("basicCorrection/inputLutFile")) } else { None };
     let look = pr.e("creative/look");
-    let look_lut = if look == 1 { crate::utility::load_lut(pr.s("creative/lookFile")) } else { None };
+    let look_lut = if look == 1 { ctx.env.plugins().load_lut(pr.s("creative/lookFile")) } else { None };
     let temp = (pr.f("basicCorrection/whiteBalance/temperature") / 100.0) as f32;
     let tint = (pr.f("basicCorrection/whiteBalance/tint") / 100.0) as f32;
     let expo = 2f32.powf(pr.f("basicCorrection/tone/exposure") as f32);

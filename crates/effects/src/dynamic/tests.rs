@@ -6,7 +6,7 @@ use effectcraft_project::ParamUi;
 
 use super::{DynamicEffect, DynamicParam, Effects, register};
 use crate::contributed::{PresetValues, lut_reference};
-use crate::{Buf, EffectCtx, Image, Params};
+use crate::{Buf, EffectCtx, EffectEnv, Image, Params};
 
 const WHITE: [f32; 4] = [1.0; 4];
 
@@ -98,4 +98,25 @@ fn contributed_presets_and_luts_belong_to_their_registry() {
     assert_eq!(other.resolve_lut(&warm), None);
     one.remove("acme.looks");
     assert!(one.presets("ec.blur.gaussian").is_empty() && one.luts().is_empty());
+}
+
+#[test]
+fn a_plugin_effect_in_one_registry_is_unknown_to_another() {
+    let (one, other) = (Effects::default(), Effects::default());
+    let id = "test.registry.known";
+    one.register(tint(id, Arc::default()));
+    let spec = one.find(id).expect("registered");
+    assert!(other.find(id).is_none() && crate::builtin(id).is_none());
+    assert!(one.all().iter().any(|spec| spec.id == id) && !other.all().iter().any(|spec| spec.id == id));
+    assert!(one.categories().contains(&"Test") && !other.categories().contains(&"Test"));
+
+    let params = Params { values: [("amount".to_string(), Value::Scalar(0.5))].into() };
+    let seen_through = |effects: &Effects| {
+        let env = EffectEnv { effects: Some(effects), ..Default::default() };
+        let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [4.0, 4.0], seed: 0, adjustment: false, env };
+        let out = crate::apply(spec, &ctx, Buf { img: Image::new(4, 4), offset: [0.0; 2], scale: 1.0 });
+        (out.img.data.iter().all(|px| *px == WHITE), crate::pixel_margin(id, &ctx, 1.0))
+    };
+    assert_eq!(seen_through(&one), (true, Some(12.0)));
+    assert_eq!(seen_through(&other), (false, None), "the other registry neither renders nor measures it");
 }

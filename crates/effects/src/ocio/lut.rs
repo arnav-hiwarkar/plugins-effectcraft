@@ -220,32 +220,38 @@ pub(crate) fn cached_files(src: &str) -> Option<Vec<String>> {
     file_cache::lock(FILES.get()).files(src)
 }
 
-/// Load (and cache) a transform from a file path or inline content. A file is stamped (one
-/// `metadata` call) on every load and read again once its size or modification time moved (see
-/// [`crate::file_cache`]); inline content is its own content.
 pub fn load_file(src: &str) -> Option<Arc<FileXform>> {
-    let resolved = crate::contributed::resolve_lut(src)?;
-    let src = resolved.as_ref();
-    let src_t = src.trim();
-    if src_t.is_empty() {
-        return None;
-    }
-    file_cache::cached(FILES.get(), src, || {
-        let parsed = if src.contains('\n') {
-            parse_file(src, "")
-        } else {
-            let ext = std::path::Path::new(src_t).extension().and_then(std::ffi::OsStr::to_str).unwrap_or("");
-            file_cache::read(src_t).ok().and_then(|t| parse_file(&t, ext))
+    crate::dynamic::shared().load_file(src)
+}
+
+impl crate::Effects {
+    /// Load (and cache) a transform from a file path or inline content. A file is stamped (one
+    /// `metadata` call) on every load and read again once its size or modification time moved (see
+    /// [`crate::file_cache`]); inline content is its own content.
+    pub fn load_file(&self, src: &str) -> Option<Arc<FileXform>> {
+        let resolved = self.resolve_lut(src)?;
+        let src = resolved.as_ref();
+        let src_t = src.trim();
+        if src_t.is_empty() {
+            return None;
         }
-        .map(Arc::new);
-        let bytes = match parsed.as_deref() {
-            Some(FileXform::Lut { lut, shaper }) => crate::utility::lut_bytes(lut)
-                .saturating_add(shaper.as_ref().map_or(0, |s| s.iter().map(Vec::len).sum::<usize>().saturating_mul(std::mem::size_of::<(f32, f32)>()))),
-            Some(FileXform::Cdl(c)) => c.len().saturating_mul(std::mem::size_of::<(String, Cdl)>()),
-            Some(FileXform::Matrix { .. }) | None => 0,
-        };
-        (parsed, bytes)
-    })
+        file_cache::cached(FILES.get(), src, || {
+            let parsed = if src.contains('\n') {
+                parse_file(src, "")
+            } else {
+                let ext = std::path::Path::new(src_t).extension().and_then(std::ffi::OsStr::to_str).unwrap_or("");
+                file_cache::read(src_t).ok().and_then(|t| parse_file(&t, ext))
+            }
+            .map(Arc::new);
+            let bytes = match parsed.as_deref() {
+                Some(FileXform::Lut { lut, shaper }) => crate::utility::lut_bytes(lut)
+                    .saturating_add(shaper.as_ref().map_or(0, |s| s.iter().map(Vec::len).sum::<usize>().saturating_mul(std::mem::size_of::<(f32, f32)>()))),
+                Some(FileXform::Cdl(c)) => c.len().saturating_mul(std::mem::size_of::<(String, Cdl)>()),
+                Some(FileXform::Matrix { .. }) | None => 0,
+            };
+            (parsed, bytes)
+        })
+    }
 }
 
 impl FileXform {

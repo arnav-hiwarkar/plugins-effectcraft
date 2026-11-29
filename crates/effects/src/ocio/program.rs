@@ -1,6 +1,6 @@
 use super::cdl::Cdl;
 use super::effects::{DISPLAYS, cdl_from_params, custom_xf, looks, parse_looks, profile, space_at};
-use super::lut::{FileXform, load_file};
+use super::lut::FileXform;
 use super::space::{ACES_CCT, D65, IDENTITY, Space, Tf, Xform, matrix};
 use super::{Arc, EffectCtx, Lut, invert, mul};
 
@@ -150,7 +150,7 @@ pub fn color_program(id: &str, ctx: &EffectCtx) -> Option<(Vec<ColorOp>, Straigh
     }
     match id {
         "ec.utility.applylut" => {
-            if let Some(lut) = crate::utility::load_lut(pr.s("lut")) {
+            if let Some(lut) = ctx.env.plugins().load_lut(pr.s("lut")) {
                 ops.push(ColorOp::Lut { lut, shaper: None, interp: 2, inverse: false });
             }
             return Some((ops, Straight::Divide));
@@ -193,7 +193,7 @@ pub fn color_program(id: &str, ctx: &EffectCtx) -> Option<(Vec<ColorOp>, Straigh
             }
         }
         "ec.color.ociofile" => {
-            if let Some(x) = load_file(pr.s("file")) {
+            if let Some(x) = ctx.env.plugins().load_file(pr.s("file")) {
                 let interp = match pr.e("interpolation") {
                     0 => 0,
                     1 => 1,
