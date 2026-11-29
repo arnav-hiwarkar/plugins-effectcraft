@@ -93,11 +93,26 @@ fn downsampled(picture: &Picture) -> Picture {
 fn a_stroke_at_half_preview_scale_matches_full_scale_downsampled() {
     let plugin = TestPlugin::of(crate::plugin);
     let render = |width: u32, height: u32, scale: f64| {
-        plugin.render("stroke").on(Pattern::Empty).size(width, height).scale(scale).mask_path(arch(0.5)).set("taper", 50.0).run().unwrap()
+        plugin.render("stroke").on(Pattern::Empty).size(width, height).scale(scale).mask_path(arch(0.5)).set("mask", 1.0).set("taper", 50.0).run().unwrap()
     };
     let full = downsampled(&render(160, 100, 1.0));
     let half = render(80, 50, 0.5);
     assert!(half.pixels.iter().any(|p| p[3] > 0.5), "the stroke is drawn");
     let worst = full.pixels.iter().zip(&half.pixels).flat_map(|(a, b)| a.iter().zip(b).map(|(a, b)| (a - b).abs())).fold(0.0f32, f32::max);
     assert!(worst <= 2.0 / 255.0, "half scale is within 2 levels of full scale downsampled, worst {}", worst * 255.0);
+}
+
+#[test]
+fn none_draws_no_mask_a_chosen_mask_draws_only_itself_and_all_masks_draws_every_one() {
+    let plugin = TestPlugin::of(crate::plugin);
+    let (upper, lower) = ([[40.0, 40.0], [280.0, 40.0]], [[40.0, 140.0], [280.0, 140.0]]);
+    let render = plugin.render("stroke").on(Pattern::Empty).mask(&upper, false).mask(&lower, false).set("glow", 0.0);
+    let drawn = |render: &craft_plugin_host::testing::Render<'_>| {
+        let picture = render.run().unwrap();
+        [alpha(&picture, [160.0, 40.0]) > 0.5, alpha(&picture, [160.0, 140.0]) > 0.5]
+    };
+    assert_eq!(drawn(&render), [false, false], "None draws nothing");
+    assert_eq!(drawn(&render.clone().set("mask", 2.0)), [false, true], "the second mask alone");
+    assert_eq!(drawn(&render.clone().set("all_masks", true)), [true, true], "every mask");
+    assert_eq!(drawn(&render.clone().set("mask", 1.0).set("all_masks", true)), [true, true], "All Masks wins over a chosen mask");
 }

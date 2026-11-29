@@ -59,7 +59,7 @@ because the ids repeat across groups.
 
 ## Stroke
 
-Pick a **Mask** (None strokes every mask of the layer). **Width** and **Colour** set the line; **Start** and **End** trim it by
+Pick a **Mask**, or tick **All Masks** to stroke every mask of the layer; with neither, nothing is drawn. **Width** and **Colour** set the line; **Start** and **End** trim it by
 arc length, **Offset** slides the trimmed part along the path (round a closed mask) and **Taper** narrows it toward the end. **Glow**
 and **Glow Radius** add a soft halo blurred from the stroke alone. The Bézier tangents are followed, not the flattened outline;
 widths and the glow scale with the preview, and coverage is sampled on a grid that halves with the scale so a half-scale preview
