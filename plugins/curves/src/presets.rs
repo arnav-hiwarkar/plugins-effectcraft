@@ -1,5 +1,5 @@
+use craft_plugin::doc_core::{self, DocEdit, DocInfo, DocOp, DocRead, DocValue, Filter, NodeRef, motion};
 use craft_plugin::prelude::*;
-use serde_json::{Value, json};
 
 use crate::curve::{Curves, Point, Spline, identity};
 use crate::{EFFECT, PARAM};
@@ -82,22 +82,32 @@ pub fn thumbnail(preset: &Preset) -> Vec<u8> {
     rgba
 }
 
-fn curves_path(tree: &Value) -> Option<String> {
-    let children = tree.pointer("/properties/children")?.as_array()?;
-    let effects = children.iter().find(|c| c["match"] == "effects")?["children"].as_array()?;
-    let wanted = format!("{PLUGIN_ID}.{EFFECT}");
-    effects.iter().find(|e| e["effect"] == wanted.as_str())?["path"].as_str().map(|path| format!("{path}/{PARAM}"))
+fn answer(read: DocRead) -> Result<Option<DocInfo>> {
+    Ok(doc_core::read(vec![read])?.pop())
+}
+
+fn selected_layer() -> Result<NodeRef> {
+    let Some(DocInfo::Nodes(selected)) = answer(DocRead::Selection)? else { return Err("the app did not say what is selected".into()) };
+    selected.into_iter().find(|node| node.kind == motion::LAYER).map(|layer| layer.node).ok_or_else(|| "select a layer first".into())
+}
+
+fn applied_to(layer: NodeRef, effect: &str) -> Result<Option<NodeRef>> {
+    let is_effect = Filter { prop: "effect".into(), equals: DocValue::Text(effect.into()) };
+    let find = DocRead::Find { kind: Some(motion::EFFECT.into()), under: Some(layer), where_: Some(is_effect) };
+    let Some(DocInfo::Nodes(found)) = answer(find)? else { return Err("the app did not list the effects of the layer".into()) };
+    Ok(found.first().map(|found| found.node))
 }
 
 pub fn apply(preset: &Preset) -> Result<String> {
-    let path = match curves_path(&host::command("layer.tree", json!({}))?) {
-        Some(path) => path,
-        None => {
-            host::command("effect.apply", json!({"effect": format!("{PLUGIN_ID}.{EFFECT}")}))?;
-            curves_path(&host::command("layer.tree", json!({}))?).ok_or("the Curves effect did not appear on the selected layer")?
-        }
+    let layer = selected_layer()?;
+    let effect = format!("{PLUGIN_ID}.{EFFECT}");
+    let mut edit = DocEdit::new(&format!("Curves: {}", preset.name));
+    let curves = match applied_to(layer, &effect)? {
+        Some(found) => found.into(),
+        None => edit.step(motion::apply_effect(layer.into(), &effect)),
     };
-    host::command("prop.set", json!({"path": path, "value": preset.curves().to_text()}))?;
+    edit.step(DocOp::Set { node: curves, prop: PARAM.into(), value: DocValue::Text(preset.curves().to_text()) });
+    doc_core::edit(edit)?;
     Ok(format!("Applied {} to the selected layer.", preset.name))
 }
 

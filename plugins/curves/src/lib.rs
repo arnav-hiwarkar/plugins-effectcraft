@@ -4,12 +4,11 @@ mod presets;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
 use std::sync::Mutex;
 
 use craft_plugin::prelude::*;
 
-use crate::control::ControlState;
+use crate::control::RecentControls;
 use crate::curve::{Curves, Luts};
 
 pub const EFFECT: &str = "curves";
@@ -23,7 +22,7 @@ params! {
 
 #[derive(Default)]
 struct CurvesEffect {
-    controls: Mutex<HashMap<u64, ControlState>>,
+    controls: Mutex<RecentControls>,
 }
 
 impl Effect for CurvesEffect {
@@ -46,7 +45,7 @@ impl Effect for CurvesEffect {
             return;
         }
         let mut states = self.controls.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        control::draw(states.entry(instance).or_default(), value, ui);
+        states.with(instance, |state| control::draw(state, value, ui));
     }
 }
 

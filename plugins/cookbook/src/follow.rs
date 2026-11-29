@@ -1,8 +1,9 @@
+use craft_plugin::doc_core::NodeRef;
 use craft_plugin::prelude::*;
 
 #[derive(Default)]
 pub struct Follow {
-    layers: Vec<u64>,
+    layers: Vec<NodeRef>,
     time: f64,
 }
 
