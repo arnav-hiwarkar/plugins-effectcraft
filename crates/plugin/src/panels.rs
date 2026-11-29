@@ -750,7 +750,7 @@ impl Panels {
     /// of the panel calls of this frame. The call carries the selected keys and nothing else of the app's state.
     fn tell_listeners(&mut self, session: &Session, event: &AppEvent) {
         let keys = effectcraft_engine::docs::selected_keys(session);
-        for loaded in running_plugins() {
+        for loaded in running_plugins(session) {
             if !loaded.plugin.contributions().listens.contains(&event.topic()) {
                 continue;
             }
