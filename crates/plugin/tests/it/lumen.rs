@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use effectcraft_engine::effects::{self, Buf, EffectCtx, EffectSpec, Params};
-use effectcraft_engine::project::ParamUi;
 use effectcraft_engine::keyframe::Value;
+use effectcraft_engine::project::ParamUi;
 use effectcraft_engine::raster::Image;
 use effectcraft_engine::render::{Accelerator, FxStep};
 use effectcraft_gpu::Gpu;
