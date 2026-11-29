@@ -61,24 +61,12 @@ pub fn selects_channels(effect: &str, param: &str) -> bool {
     CHANNEL_PARAMS.iter().any(|(e, ps)| *e == effect && ps.contains(&param))
 }
 
-pub fn reads_aux(id: &str) -> bool {
-    crate::dynamic::shared().reads_aux(id)
-}
-
 impl crate::Effects {
     /// Does effect `id` read its layer's auxiliary channels ([`crate::EffectHost::aux`])? The media
     /// layer then decodes the footage's picture together with its channels (#474).
     pub fn reads_aux(&self, id: &str) -> bool {
         READS_AUX.contains(&id) || self.get(id).is_some_and(|registered| !registered.effect.aux.is_empty())
     }
-}
-
-pub fn aux_needs(id: &str, params: &crate::Params) -> Option<Vec<AuxLookup>> {
-    crate::dynamic::shared().aux_needs(id, params)
-}
-
-pub fn aux_need(id: &str, params: &crate::Params) -> effectcraft_raster::channels3d::AuxNeed {
-    crate::dynamic::shared().aux_need(id, params)
 }
 
 impl crate::Effects {
@@ -1075,11 +1063,11 @@ mod aux_need_tests {
     /// is read whether it is on or off, so what a frame reads doesn't depend on it.
     #[test]
     fn id_matte_reads_coverage_either_way() {
-        let spec = crate::find("ec.3d.idmatte").expect("an effect");
+        let spec = crate::builtin("ec.3d.idmatte").expect("an effect");
         let mut params = crate::Params { values: spec.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
-        let off = super::aux_needs("ec.3d.idmatte", &params);
+        let off = crate::Effects::none().aux_needs("ec.3d.idmatte", &params);
         params.values.insert("useCoverage".into(), effectcraft_keyframe::Value::Bool(true));
-        let on = super::aux_needs("ec.3d.idmatte", &params);
+        let on = crate::Effects::none().aux_needs("ec.3d.idmatte", &params);
         assert_eq!(off, on);
         assert_eq!(on.map(|v| v.len()), Some(2), "the ID channel and the coverage channel");
         assert!(!super::selects_channels("ec.3d.idmatte", "useCoverage"), "animatable");
@@ -1091,9 +1079,9 @@ mod aux_need_tests {
     #[test]
     fn every_channel_effect_declares_what_it_reads() {
         for id in super::READS_AUX {
-            let spec = crate::find(id).expect("an effect");
+            let spec = crate::builtin(id).expect("an effect");
             let params = crate::Params { values: spec.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
-            assert!(super::aux_needs(id, &params).is_some(), "{id}");
+            assert!(crate::Effects::none().aux_needs(id, &params).is_some(), "{id}");
         }
     }
 }

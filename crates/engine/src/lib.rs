@@ -400,7 +400,7 @@ impl Default for Session {
             script: None,
             script_ui: scriptui::ScriptUi::default(),
             plugins: None,
-            effects: effectcraft_effects::dynamic::shared().clone(),
+            effects: Default::default(),
             effect_menu: Default::default(),
             schema: docs::SchemaCache::default(),
             plugin_items: vec![],

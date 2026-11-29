@@ -48,12 +48,14 @@ pub(super) fn aux_views(
     // layout shows them), evaluated on a snapshot of the project.
     let snap_project = app.session.project.clone();
     let snap_expr = app.session.expr.clone();
+    let snap_effects = app.session.effects.clone();
     let ectx = EvalCtx {
         project: &snap_project,
         comp_id: cid,
         comp,
         time: t,
         expr: snap_expr.as_deref(),
+        effects: Some(&snap_effects),
         footage: None,
         property_overrides: &[],
         media_overrides: &[],

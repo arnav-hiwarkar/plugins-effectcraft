@@ -103,7 +103,7 @@ pub(crate) fn aux_scene(w: u32, h: u32, scale: f64) -> AuxChannels {
 /// differ by more than 1e-3).
 pub(crate) fn direct(id: &str, vals: &[(&str, Value)], allow: f64) {
     let Some(g) = gpu() else { return };
-    let spec = effectcraft_effects::find(id).unwrap();
+    let spec = effectcraft_effects::builtin(id).unwrap();
     let size = [70.0, 44.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, size))).collect() };
@@ -212,7 +212,7 @@ fn on() -> Value {
 /// footage ([`effectcraft_effects::reads_aux`]).
 #[test]
 fn every_effect_here_reads_aux() {
-    assert!(crate::fx_depth::IDS.iter().all(|i| effectcraft_effects::reads_aux(i)));
+    assert!(crate::fx_depth::IDS.iter().all(|i| effectcraft_effects::Effects::none().reads_aux(i)));
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn cryptomatte_every_display_matches_the_cpu() {
 /// CPU: (GPU, CPU, the Cryptomatte planes the GPU uploaded, the uploads counted by the context).
 fn crypto_direct(host: &AuxHost, vals: &[(&str, Value)], scale: f64) -> Option<(Image, Image, Vec<(effectcraft_effects::CryptoOutput, u32, u32, usize)>, u64)> {
     let g = gpu()?;
-    let spec = effectcraft_effects::find("ec.3d.cryptomatte").unwrap();
+    let spec = effectcraft_effects::builtin("ec.3d.cryptomatte").unwrap();
     let size = [70.0, 44.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, size))).collect() };

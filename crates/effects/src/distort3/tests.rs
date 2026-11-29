@@ -7,7 +7,7 @@ fn img(w: u32, h: u32) -> Image {
 
 /// Run with Point defaults scaled to the layer (like `instantiate`).
 fn run(id: &str, set: &[(&str, Value)], im: Image, masks: &[MaskShape]) -> Buf {
-    let s = crate::find(id).unwrap();
+    let s = crate::builtin(id).unwrap();
     let ls = [im.width as f64, im.height as f64];
     let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
     for ps in &s.params {
@@ -90,7 +90,7 @@ fn all_deterministic() {
 
 #[test]
 fn blobbylize_defaults_match_ae() {
-    let s = crate::find("ec.distort.ccblobbylize").unwrap();
+    let s = crate::builtin("ec.distort.ccblobbylize").unwrap();
     let default = |id: &str| s.params.iter().find(|p| p.id == id).unwrap().default.clone();
     assert_eq!(default("property"), Value::Enum(0), "Property defaults to Red");
     assert_eq!(default("softness"), num(20.0));
@@ -168,7 +168,7 @@ fn blobbylize_softness_warps_a_step_matte_inward() {
 /// A text layer's buffer: 20 × 10 opaque pixels at (90, 45)–(110, 55) of its comp-sized
 /// (200 × 100) layer bounds, after `id` with `set`.
 fn on_text(id: &str, set: &[(&str, Value)]) -> Buf {
-    let s = crate::find(id).unwrap();
+    let s = crate::builtin(id).unwrap();
     let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
     for (k, v) in set {
         assert!(params.values.contains_key(*k), "{id}: {k}");
@@ -369,7 +369,7 @@ fn twirl_legacy_rotates_inside_radius() {
 #[test]
 fn half_resolution_matches_scaled_geometry() {
     // Bender at scale 0.5: the buffer is half size, parameters in layer pixels.
-    let s = crate::find("ec.distort.ccbender").unwrap();
+    let s = crate::builtin("ec.distort.ccbender").unwrap();
     let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
     params.values.insert("amount".into(), num(30.0));
     params.values.insert("top".into(), pt(20.0, 0.0));

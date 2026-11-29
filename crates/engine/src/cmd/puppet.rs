@@ -45,6 +45,7 @@ pub fn puppet_eval(s: &Session, cid: ItemId, lid: LayerId, fx_uid: Uid, t: Tick)
         comp,
         time: t,
         expr: s.expr.as_deref(),
+        effects: Some(&s.effects),
         footage: None,
         property_overrides: &[],
         media_overrides: &[],

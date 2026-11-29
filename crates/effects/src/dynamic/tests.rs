@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use effectcraft_keyframe::Value;
 use effectcraft_project::ParamUi;
 
-use super::{DynamicEffect, DynamicParam, Effects, register};
+use super::{DynamicEffect, DynamicParam, Effects};
 use crate::contributed::{PresetValues, lut_reference};
 use crate::{Buf, EffectCtx, EffectEnv, Image, Params};
 
@@ -43,10 +43,11 @@ fn tint(id: &str, renders: Arc<AtomicUsize>) -> DynamicEffect {
     }
 }
 
-fn run(id: &str, amount: f64) -> (Vec<[f32; 4]>, Option<f64>) {
+fn run(effects: &Effects, id: &str, amount: f64) -> (Vec<[f32; 4]>, Option<f64>) {
     let params = Params { values: [("amount".to_string(), Value::Scalar(amount))].into() };
-    let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [4.0, 4.0], seed: 0, adjustment: false, env: Default::default() };
-    let spec = crate::find(id).expect("registered");
+    let env = EffectEnv { effects: Some(effects), ..Default::default() };
+    let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [4.0, 4.0], seed: 0, adjustment: false, env };
+    let spec = effects.find(id).expect("registered");
     let out = crate::apply(spec, &ctx, Buf { img: Image::new(4, 4), offset: [0.0; 2], scale: 1.0 });
     (out.img.data, crate::pixel_margin(id, &ctx, 1.0))
 }
@@ -54,14 +55,15 @@ fn run(id: &str, amount: f64) -> (Vec<[f32; 4]>, Option<f64>) {
 #[test]
 fn an_identity_effect_passes_its_input_through_without_rendering() {
     let renders = Arc::new(AtomicUsize::new(0));
-    register(tint("test.identity.tint", renders.clone()));
+    let effects = Effects::default();
+    effects.register(tint("test.identity.tint", renders.clone()));
 
-    let (pixels, margin) = run("test.identity.tint", 0.0);
+    let (pixels, margin) = run(&effects, "test.identity.tint", 0.0);
     assert_eq!(renders.load(Ordering::SeqCst), 0);
     assert!(pixels.iter().all(|px| *px != WHITE));
     assert_eq!(margin, Some(0.0));
 
-    let (pixels, margin) = run("test.identity.tint", 0.5);
+    let (pixels, margin) = run(&effects, "test.identity.tint", 0.5);
     assert_eq!(renders.load(Ordering::SeqCst), 1);
     assert!(pixels.iter().all(|px| *px == WHITE));
     assert_eq!(margin, Some(12.0));

@@ -761,7 +761,7 @@ mod tests {
     use crate::Params;
 
     fn run_at(id: &str, vals: &[(&str, Value)], img: Image, time: f64) -> Buf {
-        let s = crate::find(id).unwrap();
+        let s = crate::builtin(id).unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         for (k, v) in vals {
             params.values.insert(k.to_string(), v.clone());
@@ -932,7 +932,7 @@ mod tests {
     }
 
     fn run_env(id: &str, vals: &[(&str, Value)], img: Image, env: crate::EffectEnv) -> Buf {
-        let s = crate::find(id).unwrap();
+        let s = crate::builtin(id).unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         for (k, v) in vals {
             params.values.insert(k.to_string(), v.clone());

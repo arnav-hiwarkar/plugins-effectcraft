@@ -855,7 +855,7 @@ mod tests {
     use crate::Params;
 
     fn run(id: &str, vals: &[(&str, Value)], img: Image, time: f64) -> Buf {
-        let s = crate::find(id).unwrap();
+        let s = crate::builtin(id).unwrap();
         let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         for (k, v) in vals {
             params.values.insert(k.to_string(), v.clone());
@@ -979,7 +979,7 @@ mod tests {
         }
         for id in ["ec.noise.noisehls", "ec.noise.noisehlsauto"] {
             for (param, lo, hi) in [("hue", 0.0, 1000.0), ("lightness", 0.0, 1000.0), ("saturation", 0.0, 1000.0), ("grainSize", 0.0, 100.0)] {
-                let ui = &crate::find(id).unwrap().params.iter().find(|p| p.id == param).unwrap().ui;
+                let ui = &crate::builtin(id).unwrap().params.iter().find(|p| p.id == param).unwrap().ui;
                 assert!(matches!(ui, ParamUi::Slider { min, max, .. } if *min == lo && *max == hi), "{id} {param}: {ui:?}");
             }
             let at = |amount: f64, grain: f64| {

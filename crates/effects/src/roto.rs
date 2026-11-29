@@ -2211,7 +2211,7 @@ mod tests {
     #[test]
     fn old_group_layout_is_migrated_on_load() {
         use effectcraft_project::build::Ids;
-        let spec = crate::find(ID).unwrap();
+        let spec = crate::builtin(ID).unwrap();
         let mut next = 1;
         let mut ids = Ids(&mut next);
         // The old layout: everything under Roto Brush Matte / Refine Edge Matte.

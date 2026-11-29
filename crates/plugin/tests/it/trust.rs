@@ -22,7 +22,6 @@ fn listed(plugins: &Plugins, id: &str) -> PluginInfo {
 
 #[test]
 fn plugins_that_were_live_when_the_app_closed_unexpectedly_stay_off_until_turned_back_on() {
-    let _exclusive = super::exclusive();
     let root = tempfile::tempdir().unwrap();
     let id = "test.trust-crash";
     let (first, _source) = installed(root.path(), id);
@@ -41,7 +40,6 @@ fn plugins_that_were_live_when_the_app_closed_unexpectedly_stay_off_until_turned
 
 #[test]
 fn an_uninstalled_bundle_stays_on_disk_until_its_running_handle_is_dropped() {
-    let _exclusive = super::exclusive();
     let root = tempfile::tempdir().unwrap();
     let id = "test.trust-lease";
     let (plugins, source) = installed(root.path(), id);
@@ -65,7 +63,7 @@ fn an_uninstalled_bundle_stays_on_disk_until_its_running_handle_is_dropped() {
 
 #[test]
 fn approval_requires_the_reviewed_digest_and_installation() {
-    let app = super::app_exclusive("test.trust-approval", &[]);
+    let app = super::app("test.trust-approval", &[]);
     let mut session = app.session;
     let id = "test.trust-reviewed";
     let source = tempfile::tempdir().unwrap();
@@ -100,7 +98,6 @@ fn approval_requires_the_reviewed_digest_and_installation() {
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_native_run_marker_survives_refresh_and_quarantines_the_run_after_an_unclean_exit() {
-    let _exclusive = super::exclusive();
     super::native_helper::stage_helper();
     let root = tempfile::tempdir().unwrap();
     let source = tempfile::tempdir().unwrap();
@@ -129,7 +126,6 @@ fn a_native_run_marker_survives_refresh_and_quarantines_the_run_after_an_unclean
 
 #[test]
 fn safe_mode_starts_no_plugin() {
-    let _exclusive = super::exclusive();
     let root = tempfile::tempdir().unwrap();
     let id = "test.trust-safe";
     let (first, _source) = installed(root.path(), id);
@@ -144,7 +140,6 @@ fn safe_mode_starts_no_plugin() {
 
 #[test]
 fn a_plugin_whose_files_changed_after_approval_waits_for_approval_again() {
-    let _exclusive = super::exclusive();
     let root = tempfile::tempdir().unwrap();
     let id = "test.trust-changed";
     let (plugins, _source) = installed(root.path(), id);
@@ -163,7 +158,6 @@ fn effect_ids(plugins: &Plugins, id: &str) -> Option<Vec<String>> {
 
 #[test]
 fn a_bundle_replaced_while_it_loads_never_runs_as_the_approved_one() {
-    let _exclusive = super::exclusive();
     let lumen = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/fixtures/lumen-glow-before-host-kernels.wasm")).unwrap();
     let id = "test.trust-replaced";
     for delay in 0..40u64 {
@@ -190,7 +184,6 @@ fn a_bundle_replaced_while_it_loads_never_runs_as_the_approved_one() {
 
 #[test]
 fn a_warm_start_runs_no_plugin_and_the_first_use_runs_only_the_one_used() {
-    let _exclusive = super::exclusive();
     struct NoHost;
     impl craft_plugin_host::CoreHost for NoHost {
         fn revision(&self) -> u64 {
@@ -371,7 +364,6 @@ fn a_warm_start_runs_no_plugin_and_the_first_use_runs_only_the_one_used() {
 
 #[test]
 fn a_session_plugin_reloads_the_entry_its_changed_manifest_names() {
-    let _exclusive = super::exclusive();
     let plugins = Plugins::open(tempfile::tempdir().unwrap().path(), false, Default::default());
     let source = tempfile::tempdir().unwrap();
     let id = "test.trust-session-entry";
@@ -388,7 +380,6 @@ fn a_session_plugin_reloads_the_entry_its_changed_manifest_names() {
 
 #[test]
 fn a_first_use_that_cannot_load_its_module_shows_the_plugin_as_failed_with_the_reason() {
-    let _exclusive = super::exclusive();
     struct NoHost;
     impl craft_plugin_host::CoreHost for NoHost {
         fn revision(&self) -> u64 {

@@ -2,7 +2,7 @@ use std::{borrow::Cow, path::Path};
 
 use effectcraft_keyframe::Value;
 
-use crate::dynamic::{Effects, shared};
+use crate::dynamic::Effects;
 
 pub type PresetValues = Vec<(String, Value)>;
 
@@ -83,22 +83,6 @@ impl Effects {
     }
 }
 
-pub fn replace(owner: &str, presets: Vec<(String, String, PresetValues)>, luts: Vec<(String, String, String)>) {
-    shared().replace(owner, presets, luts);
-}
-
-pub fn remove(owner: &str) {
-    shared().remove(owner);
-}
-
-pub fn presets(effect: &str) -> Vec<(String, PresetValues)> {
-    shared().presets(effect)
-}
-
-pub fn luts() -> Vec<Lut> {
-    shared().luts()
-}
-
 fn legacy_reference(path: &Path) -> Option<(&str, &Path)> {
     if !path.is_absolute() {
         return None;
@@ -119,8 +103,4 @@ fn legacy_reference(path: &Path) -> Option<(&str, &Path)> {
 
 pub fn is_lut_reference(src: &str) -> bool {
     src.starts_with(LUT_REFERENCE_PREFIX) || legacy_reference(Path::new(src.trim())).is_some()
-}
-
-pub fn resolve_lut(src: &str) -> Option<Cow<'_, str>> {
-    shared().resolve_lut(src)
 }

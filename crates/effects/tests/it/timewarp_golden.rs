@@ -6,7 +6,7 @@
 //! it bit-identical. Same hashing and re-pinning (`SIM_GOLDEN_PRINT=1`) as `sim_golden.rs`;
 //! pinned for aarch64 macOS.
 
-use effectcraft_effects::{Buf, EffectCtx, EffectEnv, EffectHost, LayerPixels, Params, apply, default_value, find};
+use effectcraft_effects::{Buf, EffectCtx, EffectEnv, EffectHost, LayerPixels, Params, apply, builtin, default_value};
 use effectcraft_keyframe::Value;
 use effectcraft_raster::Image;
 
@@ -121,7 +121,7 @@ fn fnv(img: &Image) -> u64 {
 }
 
 fn render(set: &Set, time: f64) -> Image {
-    let spec = find("ec.time.timewarp").unwrap();
+    let spec = builtin("ec.time.timewarp").unwrap();
     let size = [W as f64, H as f64];
     let mut params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), default_value(p, size))).collect() };
     for (k, v) in set {

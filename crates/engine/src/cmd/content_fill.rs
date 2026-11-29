@@ -361,7 +361,7 @@ pub(crate) async fn run_plan(
     r.expr = expr;
     r.cache = Some(cache);
     let r = &r;
-    let ctx0 = EvalCtx { expr, ..EvalCtx::new(project, cid, comp, Tick::ZERO) };
+    let ctx0 = EvalCtx { expr, effects: Some(effects), ..EvalCtx::new(project, cid, comp, Tick::ZERO) };
     let times = &plan.times;
     let n = times.len() as u64;
     let mut holes = Vec::with_capacity(times.len());

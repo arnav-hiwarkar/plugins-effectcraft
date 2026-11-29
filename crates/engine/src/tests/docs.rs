@@ -222,22 +222,23 @@ fn the_catalogue_lists_the_effects_and_commands_the_app_can_run() {
 
 #[test]
 fn the_schema_covers_the_motion_family_and_names_a_layers_transform_and_effect_parameters() {
-    let schema = docs::SchemaCache::default().schema();
+    let schema = docs::SchemaCache::default().schema(&Default::default());
     assert_eq!(schema.covers(&motion::family()), Ok(()));
     let kind = |name: &str| schema.kind(name).unwrap_or_else(|| panic!("no kind {name}"));
     assert!(kind(motion::LAYER).prop("transform").is_some_and(|transform| transform.writable));
-    let blurriness = effectcraft_effects::find("ec.blur.gaussian").unwrap().params[0].id;
+    let blurriness = effectcraft_effects::builtin("ec.blur.gaussian").unwrap().params[0].id;
     assert!(kind(motion::EFFECT).prop(blurriness).is_some_and(|param| param.animatable), "{blurriness}");
 }
 
 #[test]
 fn the_schema_names_skew_and_separated_position_and_follows_the_effect_registry() {
-    use effectcraft_effects::dynamic::{self, DynamicEffect, DynamicParam};
+    use effectcraft_effects::dynamic::{DynamicEffect, DynamicParam};
     use effectcraft_keyframe::Value;
     use effectcraft_project::ParamUi;
 
     let cache = docs::SchemaCache::default();
-    let first = cache.schema();
+    let effects = effectcraft_effects::Effects::default();
+    let first = cache.schema(&effects);
     let Some(PropType::Struct(transform)) = first.kind(motion::LAYER).unwrap().prop("transform").map(|transform| transform.ty.clone()) else {
         panic!("a layer's transform is a struct")
     };
@@ -245,9 +246,9 @@ fn the_schema_names_skew_and_separated_position_and_follows_the_effect_registry(
         assert!(transform.iter().any(|field| field.name == name && field.animatable), "{name}");
     }
     assert!(first.kind(motion::EFFECT).unwrap().prop("doc_reach").is_none());
-    assert!(std::sync::Arc::ptr_eq(&first, &cache.schema()), "the schema is built once while the effects stay the same");
+    assert!(std::sync::Arc::ptr_eq(&first, &cache.schema(&effects)), "the schema is built once while the effects stay the same");
 
-    dynamic::register(DynamicEffect {
+    effects.register(DynamicEffect {
         owner: "test.docs".into(),
         owner_name: "Test Plug-in".into(),
         version: "1.0.0".into(),
@@ -273,9 +274,9 @@ fn the_schema_names_skew_and_separated_position_and_follows_the_effect_registry(
         aux: Vec::new(),
         identity: None,
     });
-    assert!(cache.schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_some_and(|reach| reach.animatable), "an effect installed later is in");
-    dynamic::unregister("test.docs");
-    assert!(cache.schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_none(), "and out again when its plug-in leaves");
+    assert!(cache.schema(&effects).kind(motion::EFFECT).unwrap().prop("doc_reach").is_some_and(|reach| reach.animatable), "an effect installed later is in");
+    effects.unregister("test.docs");
+    assert!(cache.schema(&effects).kind(motion::EFFECT).unwrap().prop("doc_reach").is_none(), "and out again when its plug-in leaves");
 }
 
 #[test]
@@ -317,7 +318,8 @@ mod catalogue {
     use std::sync::Arc;
 
     use craft_plugin::doc_core::{CatalogueItem, CatalogueKind, DocInfo, DocRead};
-    use effectcraft_effects::dynamic::{self, DynamicEffect, DynamicParam};
+    use effectcraft_effects::Effects;
+    use effectcraft_effects::dynamic::{DynamicEffect, DynamicParam};
     use effectcraft_keyframe::Value;
     use effectcraft_project::ParamUi;
 
@@ -343,8 +345,8 @@ mod catalogue {
         items.iter().filter(|item| item.id == id).collect()
     }
 
-    fn register_glow() {
-        dynamic::register(DynamicEffect {
+    fn register_glow(effects: &Effects) {
+        effects.register(DynamicEffect {
             owner: PROBE.into(),
             owner_name: "Catalogue Probe".into(),
             version: "1.0.0".into(),
@@ -415,7 +417,7 @@ mod catalogue {
     #[test]
     fn catalogue_lists_built_in_and_plugin_effects_once() {
         let mut doc = doc();
-        register_glow();
+        register_glow(&doc.s.effects);
         let effects = listed(&mut doc, &[CatalogueKind::Effect]);
         let (built_in, brought) = (named(&effects, "ec.blur.gaussian"), named(&effects, GLOW));
         assert!(built_in.len() == 1 && built_in[0].owner.is_none(), "{built_in:?}");
@@ -425,14 +427,14 @@ mod catalogue {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), count, "no effect is listed twice");
-        dynamic::unregister(PROBE);
+        doc.s.effects.unregister(PROBE);
         assert!(named(&listed(&mut doc, &[CatalogueKind::Effect]), GLOW).is_empty(), "an effect leaves with its plugin");
     }
 
     #[test]
     fn the_catalogue_names_plugin_commands_and_presets_with_their_owner() {
         let mut doc = doc();
-        register_glow();
+        register_glow(&doc.s.effects);
         doc.s.plugins = Some(Arc::new(Packs));
         doc.s.user_presets = Some(Arc::new(Saved));
         let item = |id: &str, title: &str, panel: bool| PluginItem {
@@ -466,7 +468,7 @@ mod catalogue {
             presets.iter().any(|item| item.owner.is_none() && !item.id.contains('/') && !item.category.is_empty()),
             "the app's own animation presets are listed"
         );
-        dynamic::unregister(PROBE);
+        doc.s.effects.unregister(PROBE);
     }
 
     #[test]
@@ -474,7 +476,7 @@ mod catalogue {
         use craft_plugin::doc_core::{DocEdit, DocMade, DocOp, DocValue, NodeRef};
 
         let mut doc = doc();
-        register_glow();
+        register_glow(&doc.s.effects);
         let (solid, null) = (doc.solid, doc.null);
         let presets = listed(&mut doc, &[CatalogueKind::Preset]);
         let calm = named(&presets, "test.cat.glow/Calm")[0].clone();
@@ -517,15 +519,15 @@ mod catalogue {
         doc.s.execute("edit.undo", serde_json::json!({})).unwrap();
         doc.s.execute("edit.undo", serde_json::json!({})).unwrap();
         assert_eq!(docs::kind_of(&doc.s.project, on_solid), None, "one undo takes the effects of that edit off both layers");
-        dynamic::unregister(PROBE);
+        doc.s.effects.unregister(PROBE);
     }
 
     #[test]
     fn a_catalogue_preset_of_one_effect_names_the_schema_property_that_applies_it() {
         let mut doc = doc();
-        register_glow();
+        register_glow(&doc.s.effects);
         let presets = listed(&mut doc, &[CatalogueKind::Preset]);
-        let schema = docs::SchemaCache::default().schema();
+        let schema = docs::SchemaCache::default().schema(&doc.s.effects);
         let effect = schema.kind(motion::EFFECT).unwrap();
         let calm = named(&presets, "test.cat.glow/Calm")[0];
         assert_eq!(calm.apply_prop.as_deref(), Some(docs::APPLY_PRESET), "the entry carries the engine's own name for it");
@@ -539,7 +541,7 @@ mod catalogue {
         }
         let others = listed(&mut doc, &[CatalogueKind::Effect, CatalogueKind::Command]);
         assert!(others.iter().all(|item| item.apply_prop.is_none()), "an effect or a command names none");
-        dynamic::unregister(PROBE);
+        doc.s.effects.unregister(PROBE);
     }
 
     #[test]
@@ -643,7 +645,7 @@ mod edits {
     }
 
     fn blurriness() -> &'static str {
-        effectcraft_effects::find("ec.blur.gaussian").unwrap().params[0].id
+        effectcraft_effects::builtin("ec.blur.gaussian").unwrap().params[0].id
     }
 
     #[test]
@@ -725,7 +727,7 @@ mod edits {
             (motion::COMP, "background") => DocValue::Color([0.25, 0.5, 0.75, 1.0]),
             other => panic!("no sample for {other:?}"),
         };
-        let schema = docs::SchemaCache::default().schema();
+        let schema = docs::SchemaCache::default().schema(&doc.s.effects);
         let mut checked = 0;
         for (node, kind) in [(solid, motion::LAYER), (mask, motion::MASK), (expression, motion::EXPRESSION), (comp, motion::COMP)] {
             let props = schema.kind(kind).unwrap().props.clone();

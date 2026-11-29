@@ -83,19 +83,19 @@ fn param_type(ui: &ParamUi, value: &Value) -> Option<PropType> {
 }
 
 #[derive(Clone, Default)]
-pub struct SchemaCache(Arc<Mutex<Option<(u64, Arc<Schema>)>>>);
+pub struct SchemaCache(Arc<Mutex<Option<((u64, u64), Arc<Schema>)>>>);
 
 impl SchemaCache {
     /// What EffectCraft's documents are made of: the motion family, a layer's transform, and every parameter of
     /// every effect the app can run now. Two effects that give one parameter name different types keep the first.
     /// It is built again when an effect is registered or leaves, so a plug-in's effect is in it once it is loaded.
-    pub fn schema(&self) -> Arc<Schema> {
-        let now = effectcraft_effects::dynamic::generation();
+    pub fn schema(&self, effects: &effectcraft_effects::Effects) -> Arc<Schema> {
+        let now = (effects.id(), effects.generation());
         let mut built = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         match &*built {
             Some((at, schema)) if *at == now => schema.clone(),
             _ => {
-                let schema = Arc::new(build_schema());
+                let schema = Arc::new(build_schema(effects));
                 *built = Some((now, schema.clone()));
                 schema
             }
@@ -103,7 +103,7 @@ impl SchemaCache {
     }
 }
 
-fn build_schema() -> Schema {
+fn build_schema(effects: &effectcraft_effects::Effects) -> Schema {
     let mut schema = motion::schema("effectcraft");
     let animated = |name: &str, ty: PropType| PropSpec::new(name, ty).animatable();
     let mut transform: Vec<PropSpec> = TRANSFORM.iter().map(|(name, size)| animated(name, PropType::Point(*size))).collect();
@@ -111,7 +111,7 @@ fn build_schema() -> Schema {
     transform.extend(ANGLES.iter().map(|name| animated(name, number(Unit::Degrees))));
     transform.extend([animated("orientation", PropType::Point(3)), animated("opacity", number(Unit::Percent))]);
     let mut params: Vec<PropSpec> = Vec::new();
-    for spec in effectcraft_effects::all() {
+    for spec in effects.all() {
         for param in &spec.params {
             let Some(ty) = param_type(&param.ui, &param.default) else { continue };
             if !params.iter().any(|known| known.name == param.id) {
@@ -647,11 +647,11 @@ fn catalogue(session: &Session, kinds: &BTreeSet<CatalogueKind>) -> Vec<Catalogu
         owner: owner.map(str::to_string),
         apply_prop: None,
     };
-    let brought = effectcraft_effects::dynamic::snapshot();
+    let brought = session.effects.snapshot();
     let bringer = |effect: &str| brought.iter().find(|registered| registered.spec.id == effect).map(|registered| &registered.effect);
     let mut items = Vec::new();
     if kinds.contains(&CatalogueKind::Effect) {
-        for spec in effectcraft_effects::all() {
+        for spec in session.effects.all() {
             let owner = bringer(spec.id).map(|effect| effect.owner.as_str());
             items.push(item(spec.id.to_string(), spec.name, spec.category, CatalogueKind::Effect, owner));
         }

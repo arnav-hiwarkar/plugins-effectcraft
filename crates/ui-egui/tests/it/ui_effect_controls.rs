@@ -1648,12 +1648,12 @@ fn effect_controls_lock_over_the_control_channel() {
     assert_eq!(h.state().ui.effect_controls_lock, None);
 }
 
-fn register_gain_effect() {
-    use effectcraft_engine::effects::dynamic::{self, DynamicEffect, DynamicParam};
+fn register_gain_effect(effects: &effectcraft_engine::effects::Effects) {
+    use effectcraft_engine::effects::dynamic::{DynamicEffect, DynamicParam};
     use effectcraft_engine::project::ParamUi;
     let log = ParamUi::Scaled { min: 0.0, max: 1000.0, slider_min: 1.0, slider_max: 1000.0, decimals: 1, log: true, percent: false };
     let mix = ParamUi::Scaled { min: -100.0, max: 300.0, slider_min: -100.0, slider_max: 300.0, decimals: 1, log: false, percent: true };
-    dynamic::register(DynamicEffect {
+    effects.register(DynamicEffect {
         owner: "test.ui.gain".into(),
         owner_name: "Test Plug-in".into(),
         version: "1.0.0".into(),
@@ -1686,8 +1686,8 @@ fn register_gain_effect() {
 
 #[test]
 fn a_log_slider_row_maps_the_track_by_ratio() {
-    register_gain_effect();
     let mut s = Session::default();
+    register_gain_effect(&s.effects);
     s.execute("comp.new", json!({"name": "Main", "width": 640, "height": 360, "frameRate": 30, "duration": 10})).unwrap();
     let layer_id = s.execute("layer.newSolid", json!({"name": "Small", "color": "#ff0000", "width": 200, "height": 100})).unwrap()["layer"].as_u64().unwrap();
     let fx = s.execute("effect.apply", json!({"layers": [layer_id], "effect": "test.ui.gain.gain"})).unwrap()["effects"][0].as_u64().unwrap();
@@ -1711,9 +1711,10 @@ fn a_log_slider_row_maps_the_track_by_ratio() {
 
 #[test]
 fn a_plugin_group_row_shows_the_name_its_author_gave_and_twirls_closed() {
-    use effectcraft_engine::effects::dynamic::{self, DynamicEffect, DynamicParam};
+    use effectcraft_engine::effects::dynamic::{DynamicEffect, DynamicParam};
     use effectcraft_engine::project::ParamUi;
-    dynamic::register(DynamicEffect {
+    let mut s = Session::default();
+    s.effects.register(DynamicEffect {
         owner: "test.ui.tuned".into(),
         owner_name: "Test Plug-in".into(),
         version: "1.0.0".into(),
@@ -1739,7 +1740,6 @@ fn a_plugin_group_row_shows_the_name_its_author_gave_and_twirls_closed() {
         aux: Vec::new(),
         identity: None,
     });
-    let mut s = Session::default();
     s.execute("comp.new", json!({"name": "Main", "width": 640, "height": 360, "frameRate": 30, "duration": 10})).unwrap();
     let layer_id = s.execute("layer.newSolid", json!({"name": "Small", "color": "#ff0000", "width": 200, "height": 100})).unwrap()["layer"].as_u64().unwrap();
     let fx = s.execute("effect.apply", json!({"layers": [layer_id], "effect": "test.ui.tuned.tuned"})).unwrap()["effects"][0].as_u64().unwrap();
@@ -1761,8 +1761,9 @@ fn a_plugin_group_row_shows_the_name_its_author_gave_and_twirls_closed() {
 
 #[test]
 fn an_effect_whose_plugin_is_missing_is_marked_in_effect_controls() {
-    use effectcraft_engine::effects::dynamic::{self, DynamicEffect};
-    dynamic::register(DynamicEffect {
+    use effectcraft_engine::effects::dynamic::DynamicEffect;
+    let mut s = Session::default();
+    s.effects.register(DynamicEffect {
         owner: "test.ui.refs".into(),
         owner_name: "Test Plug-in".into(),
         version: "1.0.0".into(),
@@ -1788,13 +1789,12 @@ fn an_effect_whose_plugin_is_missing_is_marked_in_effect_controls() {
         aux: Vec::new(),
         identity: None,
     });
-    let mut s = Session::default();
     s.execute("comp.new", json!({"name": "Refs", "width": 32, "height": 18, "frameRate": 30, "duration": 2})).unwrap();
     let lid = s.execute("layer.newSolid", json!({"name": "Tinted"})).unwrap()["layer"].as_u64().unwrap();
     let fx = s.execute("effect.apply", json!({"layers": [lid], "effect": "test.ui.refs.tint"})).unwrap()["effects"][0].as_u64().unwrap();
     std::sync::Arc::make_mut(&mut s.project).plugins =
         vec![effectcraft_engine::project::PluginUse { id: "test.ui.refs".into(), version: "1.0.0".into(), digest: None, name: None }];
-    dynamic::unregister("test.ui.refs");
+    s.effects.unregister("test.ui.refs");
     s.state.selected_layers = vec![LayerId(lid)];
     let mut app = EffectcraftApp::new(s);
     app.show_panel(PanelKind::EffectControls);
@@ -1814,8 +1814,9 @@ fn an_effect_whose_plugin_is_missing_is_marked_in_effect_controls() {
 
 #[test]
 fn a_missing_plugin_effect_shows_a_placeholder_with_a_find_action_and_keeps_its_values() {
-    use effectcraft_engine::effects::dynamic::{self, DynamicEffect, DynamicParam};
-    dynamic::register(DynamicEffect {
+    use effectcraft_engine::effects::dynamic::{DynamicEffect, DynamicParam};
+    let mut s = Session::default();
+    s.effects.register(DynamicEffect {
         owner: "test.ui.gone".into(),
         owner_name: "Test Plug-in".into(),
         version: "3.0.0".into(),
@@ -1841,7 +1842,6 @@ fn a_missing_plugin_effect_shows_a_placeholder_with_a_find_action_and_keeps_its_
         aux: Vec::new(),
         identity: None,
     });
-    let mut s = Session::default();
     s.execute("comp.new", json!({"name": "Gone", "width": 32, "height": 18, "frameRate": 30, "duration": 2})).unwrap();
     let lid = s.execute("layer.newSolid", json!({"name": "Bloomed"})).unwrap()["layer"].as_u64().unwrap();
     let fx = s.execute("effect.apply", json!({"layers": [lid], "effect": "test.ui.gone.bloom"})).unwrap()["effects"][0].as_u64().unwrap();
@@ -1849,7 +1849,7 @@ fn a_missing_plugin_effect_shows_a_placeholder_with_a_find_action_and_keeps_its_
     std::sync::Arc::make_mut(&mut s.project).plugin_refs = vec!["test.ui.gone/bloom@3.0.0".into()];
     std::sync::Arc::make_mut(&mut s.project).plugins =
         vec![effectcraft_engine::project::PluginUse { id: "test.ui.gone".into(), version: "3.0.0".into(), digest: None, name: Some("Ghost Pack".into()) }];
-    dynamic::unregister("test.ui.gone");
+    s.effects.unregister("test.ui.gone");
     s.state.selected_layers = vec![LayerId(lid)];
     let mut app = EffectcraftApp::new(s);
     app.show_panel(PanelKind::EffectControls);
@@ -1872,14 +1872,13 @@ fn a_missing_plugin_effect_shows_a_placeholder_with_a_find_action_and_keeps_its_
 
 #[test]
 fn lut_library_opens_by_keyboard_and_entries_are_chosen_by_id() {
-    use effectcraft_engine::effects::contributed;
     let owner = "lut-library-ids-test";
-    contributed::replace(
+    let mut s = Session::default();
+    s.effects.replace(
         owner,
         Vec::new(),
         vec![("warm".into(), "warm.cube".into(), "/packs/warm.cube".into()), ("cool".into(), "cool.cube".into(), "/packs/cool.cube".into())],
     );
-    let mut s = Session::default();
     s.execute("comp.new", json!({"name": "Main", "width": 64, "height": 36, "frameRate": 30, "duration": 2})).unwrap();
     let lid = s.execute("layer.newSolid", json!({"name": "Grey", "color": "#808080"})).unwrap()["layer"].as_u64().unwrap();
     let fx = s.execute("effect.apply", json!({"layers": [lid], "effect": "Apply Color LUT"})).unwrap()["effects"][0].as_u64().unwrap();
@@ -1920,7 +1919,7 @@ fn lut_library_opens_by_keyboard_and_entries_are_chosen_by_id() {
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
     assert_eq!(value(&h), "craft-lut:lut-library-ids-test/warm.cube");
-    contributed::remove(owner);
+    h.state().session.effects.remove(owner);
     h.run_steps(3);
     assert_eq!(value(&h), "craft-lut:lut-library-ids-test/warm.cube");
     assert!(

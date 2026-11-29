@@ -378,7 +378,7 @@ fn convert_to_bezier(s: &mut Session, p: &Value) -> Result<Value> {
     // screen, not to the property's underlying value.
     let prepared = {
         let comp = s.project.comp(cid).ok_or(EngineError::NoComp)?;
-        let ctx = EvalCtx { expr: s.expr.as_deref(), ..EvalCtx::new(&s.project, cid, comp, t) };
+        let ctx = EvalCtx { expr: s.expr.as_deref(), effects: Some(&s.effects), ..EvalCtx::new(&s.project, cid, comp, t) };
         let mut prepared = Vec::new();
         for (lid, uid) in &shapes {
             let Some(l) = comp.layer(*lid) else { continue };

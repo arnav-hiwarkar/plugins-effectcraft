@@ -88,7 +88,7 @@ fn outlines() -> Vec<MaskShape> {
 /// The effect alone on a buffer with masks (`effect_direct` with the layer's masks).
 fn direct_with_masks(id: &str, vals: &[(&str, Value)]) {
     let Some(g) = gpu() else { return };
-    let spec = effectcraft_effects::find(id).unwrap();
+    let spec = effectcraft_effects::builtin(id).unwrap();
     let size = [70.0, 44.0];
     let masks = outlines();
     let mut params =

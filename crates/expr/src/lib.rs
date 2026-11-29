@@ -169,6 +169,7 @@ fn evaluate_out(
         comp: ctx.comp,
         time: ctx.time,
         expr: Some(host),
+        effects: ctx.effects,
         footage: ctx.footage,
         property_overrides: ctx.property_overrides,
         media_overrides: ctx.media_overrides,

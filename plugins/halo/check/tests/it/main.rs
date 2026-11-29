@@ -1,13 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use effectcraft_engine::effects::{self, Buf, EffectCtx, EffectSpec, Params};
+use effectcraft_engine::effects::{self, Buf, EffectCtx, EffectEnv, EffectSpec, Effects, Params};
 use effectcraft_engine::keyframe::Value;
 use effectcraft_engine::raster::Image;
 use effectcraft_engine::render::{Accelerator, FxStep};
 use effectcraft_gpu::Gpu;
+use effectcraft_plugin::Plugins;
 
 const SIZE: [u32; 2] = [1920, 1080];
 const EFFECT: &str = "org.craftkit.halo.flare";
@@ -47,15 +48,19 @@ fn bundle() -> &'static Path {
     path
 }
 
-fn spec() -> &'static EffectSpec {
-    static LOADED: OnceLock<()> = OnceLock::new();
+fn loaded() -> &'static (Arc<Effects>, Arc<Plugins>) {
+    static LOADED: OnceLock<(Arc<Effects>, Arc<Plugins>)> = OnceLock::new();
     LOADED.get_or_init(|| {
         let config = tempfile::tempdir().expect("temp dir").keep();
         let mut session = effectcraft_host::session();
         let plugins = effectcraft_plugin::install(&mut session, Some(&config));
         plugins.load_for_session(bundle()).expect("Halo Flares loads");
-    });
-    effects::find(EFFECT).expect("Halo Flares registered its effect")
+        (session.effects.clone(), plugins)
+    })
+}
+
+fn spec() -> &'static EffectSpec {
+    loaded().0.find(EFFECT).expect("Halo Flares registered its effect")
 }
 
 fn gradient() -> Buf {
@@ -81,7 +86,8 @@ fn params(spec: &EffectSpec, choices: &[(&str, &str)]) -> Params {
 }
 
 fn ctx(params: &Params, time: f64) -> EffectCtx<'_> {
-    EffectCtx { params, time, layer_size: [f64::from(SIZE[0]), f64::from(SIZE[1])], seed: 5, adjustment: false, env: Default::default() }
+    let env = EffectEnv { effects: Some(&loaded().0), ..Default::default() };
+    EffectCtx { params, time, layer_size: [f64::from(SIZE[0]), f64::from(SIZE[1])], seed: 5, adjustment: false, env }
 }
 
 fn worst(a: &Image, b: &Image) -> f32 {
@@ -96,7 +102,7 @@ fn worst(a: &Image, b: &Image) -> f32 {
 fn every_look_renders_on_the_gpu_as_its_cpu_render_does_at_1080p() {
     let spec = spec();
     let Some(gpu) = gpu() else { return };
-    assert!(spec.gpu && gpu.supports_effect(spec.id), "Halo Flares is offered to the GPU");
+    assert!(spec.gpu && gpu.supports_effect(&loaded().0, spec.id), "Halo Flares is offered to the GPU");
     for name in LOOKS {
         for (time, blend) in [(0.0, "add"), (1.7, "screen")] {
             let params = params(spec, &[("look", name), ("Composite/blend", blend)]);

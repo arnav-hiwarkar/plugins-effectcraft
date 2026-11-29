@@ -10,6 +10,7 @@ fn render_at(app: &App, time: f64) {
     let session = &app.session;
     let comp = session.active_comp_id().expect("an active comp");
     let mut renderer = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default());
+    renderer.effects = &session.effects;
     renderer.expr = session.expr.as_deref();
     renderer.comp_frame(comp, Tick::from_seconds_f64(time));
 }
@@ -204,7 +205,9 @@ fn a_reordered_choice_keeps_saved_projects() {
 fn centre(app: &App) -> [f32; 4] {
     let session = &app.session;
     let comp = session.active_comp_id().unwrap();
-    let image = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default()).comp_frame(comp, Tick::ZERO);
+    let mut renderer = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts::default());
+    renderer.effects = &session.effects;
+    let image = renderer.comp_frame(comp, Tick::ZERO);
     image.data[(image.height / 2 * image.width + image.width / 2) as usize]
 }
 

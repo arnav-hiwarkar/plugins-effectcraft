@@ -238,6 +238,7 @@ struct Args {
     opts: Vec<(String, Option<String>)>,
     /// `--project F` or a positional `*.ecproj`.
     project: Option<String>,
+    plugin_runs: std::sync::Mutex<Vec<std::sync::Arc<effectcraft_plugin::Plugins>>>,
 }
 
 impl Args {
@@ -270,7 +271,7 @@ impl Args {
             let s = if unknown.len() == 1 { "" } else { "s" };
             return Err(format!("unknown option{s} {}", unknown.join(", ")));
         }
-        let mut a = Args { pos, opts, project: None };
+        let mut a = Args { pos, opts, project: None, plugin_runs: Default::default() };
         a.project = match a.opt("--project") {
             Some(p) => Some(p.to_string()),
             None => a.pos.iter().position(|x| x.ends_with(".ecproj")).map(|i| a.pos.remove(i)),
@@ -348,7 +349,7 @@ fn main() {
     }
     let cmd = args.pos.remove(0);
     let result = run(&cmd, &args, json_out);
-    end_plugin_runs();
+    end_plugin_runs(&args);
     match result {
         Ok(()) if stdout_broken() => std::process::exit(1),
         Ok(()) => {}
@@ -485,11 +486,9 @@ fn backend(args: &Args, default_demo: bool) -> Result<Backend, Failure> {
     Ok(b)
 }
 
-static PLUGIN_RUNS: std::sync::Mutex<Vec<std::sync::Arc<effectcraft_plugin::Plugins>>> = std::sync::Mutex::new(Vec::new());
-
-/// Ends the plug-in run of every session this process opened, so the next launch does not take it for a crash.
-fn end_plugin_runs() {
-    let runs = std::mem::take(&mut *PLUGIN_RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+/// Ends the plug-in run of every session this command opened, so the next launch does not take it for a crash.
+fn end_plugin_runs(args: &Args) {
+    let runs = std::mem::take(&mut *args.plugin_runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
     runs.iter().for_each(|plugins| plugins.end_run());
 }
 
@@ -500,7 +499,7 @@ fn session(args: &Args) -> Result<effectcraft_engine::Session, Failure> {
     let mut s = effectcraft_host::headless_session();
     let plugins =
         effectcraft_plugin::install_shared(&mut s, effectcraft_host::config_dir().as_deref(), effectcraft_host::private_plugin_suite().as_deref(), false);
-    PLUGIN_RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(plugins);
+    args.plugin_runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(plugins);
     if args.flag("--autosave") {
         let dir = effectcraft_host::config_dir().ok_or_else(|| Failure::Error("--autosave: no config directory; set EFFECTCRAFT_CONFIG_DIR".into()))?;
         // Read only auto-save settings. Opting in must not change headless rendering or load
@@ -585,7 +584,7 @@ fn script_cmd(args: &Args, json_out: bool) -> Result<(), Failure> {
         };
         let msg = format!("{}{pos}: {}", e["file"].as_str().unwrap_or(&name), e["message"].as_str().unwrap_or("script error"));
         if json_out {
-            end_plugin_runs();
+            end_plugin_runs(args);
             std::process::exit(1);
         }
         return Err(Failure::Error(msg));
@@ -641,7 +640,7 @@ fn replay_cmd(args: &Args, json_out: bool) -> Result<(), Failure> {
     );
     if json_out {
         note!("effectcraft-cli replay: {msg}");
-        end_plugin_runs();
+        end_plugin_runs(args);
         std::process::exit(1);
     }
     Err(Failure::Error(msg))

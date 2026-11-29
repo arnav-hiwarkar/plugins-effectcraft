@@ -65,14 +65,20 @@ struct Loaded {
     before: &'static EffectSpec,
 }
 
+impl Loaded {
+    fn env(&self) -> effects::EffectEnv<'_> {
+        effects::EffectEnv { effects: Some(&self.session.effects), ..Default::default() }
+    }
+}
+
 fn loaded() -> Loaded {
     let config = crate::process_dir::ProcessDir::new().path().to_path_buf();
     let mut session = effectcraft_host::session();
     let plugins = effectcraft_plugin::install(&mut session, Some(&config));
     plugins.load_for_session(bundle()).expect("Lumen Glow loads");
     plugins.load_for_session(before_bundle()).expect("Lumen Glow as built before host kernels loads");
-    let spec = effects::find(EFFECT).expect("Lumen Glow registered its effect");
-    let before = effects::find(&format!("{BEFORE}.glow")).expect("the old Lumen Glow registered its effect");
+    let spec = session.effects.find(EFFECT).expect("Lumen Glow registered its effect");
+    let before = session.effects.find(&format!("{BEFORE}.glow")).expect("the old Lumen Glow registered its effect");
     Loaded { session, spec, before }
 }
 
@@ -121,8 +127,8 @@ fn params_for(spec: &EffectSpec, size: [u32; 2], values: &[(&str, f64)]) -> Para
     params
 }
 
-fn ctx(params: &Params) -> EffectCtx<'_> {
-    EffectCtx { params, time: 0.0, layer_size: [f64::from(SIZE[0]), f64::from(SIZE[1])], seed: 11, adjustment: false, env: Default::default() }
+fn ctx<'a>(lumen: &'a Loaded, params: &'a Params) -> EffectCtx<'a> {
+    EffectCtx { params, time: 0.0, layer_size: [f64::from(SIZE[0]), f64::from(SIZE[1])], seed: 11, adjustment: false, env: lumen.env() }
 }
 
 fn differences(a: &Image, b: &Image) -> (f64, f32) {
@@ -153,13 +159,12 @@ fn cases() -> [(&'static str, Vec<(&'static str, f64)>); 10] {
 
 #[test]
 fn lumen_glow_on_host_kernels_matches_the_build_before_them_and_that_build_still_renders() {
-    let _shared = crate::shared();
     let lumen = loaded();
     let (spec, before) = (lumen.spec, lumen.before);
     for (name, values) in cases() {
         let params = params(spec, &values);
-        let new = effects::apply(spec, &ctx(&params), picture());
-        let old = effects::apply(before, &ctx(&params), picture());
+        let new = effects::apply(spec, &ctx(&lumen, &params), picture());
+        let old = effects::apply(before, &ctx(&lumen, &params), picture());
         let mut unchanged = picture();
         unchanged.pad(old.offset[0] as u32);
         assert!(differences(&old.img, &unchanged.img).1 > 0.05, "{name}: the old build renders a glow");
@@ -172,7 +177,6 @@ fn lumen_glow_on_host_kernels_matches_the_build_before_them_and_that_build_still
 
 #[test]
 fn negative_colour_screens_and_encodes_as_the_build_before_host_kernels_did() {
-    let _shared = crate::shared();
     let lumen = loaded();
     let (spec, before) = (lumen.spec, lumen.before);
     let flat = |pixel: [f32; 4]| Buf { img: Image { width: 32, height: 32, data: vec![pixel; 32 * 32] }, offset: [0.0, 0.0], scale: 1.0 };
@@ -182,7 +186,7 @@ fn negative_colour_screens_and_encodes_as_the_build_before_host_kernels_did() {
     let cases = [("Screen", screen, [-0.25, 0.5, 0.0, 1.0], -0.75), ("Glow Only encoded", encoded.to_vec(), [-0.5, 0.5, 0.0, 1.0], -1.0)];
     for (name, values, pixel, red) in cases {
         let params = params_for(spec, [32, 32], &values);
-        let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [32.0; 2], seed: 11, adjustment: false, env: Default::default() };
+        let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [32.0; 2], seed: 11, adjustment: false, env: lumen.env() };
         let centre = |out: Buf| out.img.data[(out.img.width * out.img.height / 2 + out.img.width / 2) as usize][0];
         let (new, old) = (centre(effects::apply(spec, &ctx, flat(pixel))), centre(effects::apply(before, &ctx, flat(pixel))));
         assert!((old - red).abs() < 1e-5 && (new - old).abs() < 1e-5, "{name}: red {new}, the build before host kernels {old}, expected {red}");
@@ -191,13 +195,12 @@ fn negative_colour_screens_and_encodes_as_the_build_before_host_kernels_did() {
 
 #[test]
 fn a_frame_as_wide_as_the_app_grows_one_glows_at_the_largest_radius_on_the_cpu_and_the_gpu() {
-    let _shared = crate::shared();
     let lumen = loaded();
     let spec = lumen.spec;
     let mut img = Image::new(16384, 1);
     img.set(8000, 0, [4.0, 4.0, 4.0, 1.0]);
     let params = params_for(spec, [16384, 1], &[("Glow/radius", 3000.0)]);
-    let ctx = || EffectCtx { params: &params, time: 0.0, layer_size: [16384.0, 1.0], seed: 11, adjustment: false, env: Default::default() };
+    let ctx = || EffectCtx { params: &params, time: 0.0, layer_size: [16384.0, 1.0], seed: 11, adjustment: false, env: lumen.env() };
     let input = Buf { img, offset: [0.0, 0.0], scale: 1.0 };
     let cpu = effects::apply(spec, &ctx(), input.clone());
     assert_eq!((cpu.img.width, cpu.img.height), (16384, 1), "the app grows the frame no wider");
@@ -210,29 +213,27 @@ fn a_frame_as_wide_as_the_app_grows_one_glows_at_the_largest_radius_on_the_cpu_a
 
 #[test]
 fn a_stored_radius_of_zero_asks_for_no_padding() {
-    let _shared = crate::shared();
     let lumen = loaded();
     let spec = lumen.spec;
     let params = params(spec, &[("Glow/radius", 0.0)]);
-    let out = effects::apply(spec, &ctx(&params), picture());
+    let out = effects::apply(spec, &ctx(&lumen, &params), picture());
     assert_eq!((out.offset, out.img.width, out.img.height), ([0.0, 0.0], SIZE[0], SIZE[1]));
     assert!(out.img.data.iter().flatten().all(|v| v.is_finite()), "a zero radius renders finite pixels");
 }
 
 #[test]
 fn lumen_glow_renders_on_the_gpu_as_its_cpu_render_does() {
-    let _shared = crate::shared();
     let lumen = loaded();
     let spec = lumen.spec;
     let Some(gpu) = gpu() else { return };
     assert!(spec.gpu && gpu.supports_effect(&lumen.session.effects, spec.id), "Lumen Glow is offered to the GPU");
     for (name, values) in cases() {
         let params = params(spec, &values);
-        let cpu = effects::apply(spec, &ctx(&params), picture());
+        let cpu = effects::apply(spec, &ctx(&lumen, &params), picture());
         let mut unchanged = picture();
         unchanged.pad(cpu.offset[0] as u32);
         assert!(differences(&cpu.img, &unchanged.img).1 > 0.05, "{name}: the glow changes the picture");
-        let out = gpu.effects(&[FxStep { spec, ctx: ctx(&params) }], &picture(), None).unwrap_or_else(|| panic!("{name}: the GPU ran the plan"));
+        let out = gpu.effects(&[FxStep { spec, ctx: ctx(&lumen, &params) }], &picture(), None).unwrap_or_else(|| panic!("{name}: the GPU ran the plan"));
         assert_eq!((out.offset, out.img.width, out.img.height), (cpu.offset, cpu.img.width, cpu.img.height), "{name}: frame geometry");
         let (mean, worst) = differences(&cpu.img, &out.img);
         eprintln!("lumen glow {name}: mean {mean:.2e} worst {worst:.2e}");
@@ -249,7 +250,7 @@ fn glow(values: &[(&str, f64)], img: Image, scale: f64, layer: u32) -> Image {
     let base = [("Output/view", 1.0), ("Output/dither", 0.0)];
     let values: Vec<(&str, f64)> = base.iter().chain(values).copied().collect();
     let params = params_for(spec, [layer; 2], &values);
-    let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [f64::from(layer); 2], seed: 11, adjustment: false, env: Default::default() };
+    let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [f64::from(layer); 2], seed: 11, adjustment: false, env: lumen.env() };
     let pad = |buf: &Buf| buf.offset[0] as usize;
     let out = effects::apply(spec, &ctx, Buf { img, offset: [0.0, 0.0], scale });
     let mut cropped = Image::new(out.img.width - 2 * pad(&out) as u32, out.img.height - 2 * pad(&out) as u32);
@@ -273,7 +274,6 @@ fn at(img: &Image, dx: isize, dy: isize) -> f32 {
 
 #[test]
 fn a_single_bright_pixel_glows_radially_symmetric() {
-    let _shared = crate::shared();
     let glow = glow_of_point(1.0, &[("Glow/radius", 120.0)]);
     for d in [8, 20, 50, 90] {
         let axis = [at(&glow, d, 0), at(&glow, -d, 0), at(&glow, 0, d), at(&glow, 0, -d)];
@@ -287,7 +287,6 @@ fn a_single_bright_pixel_glows_radially_symmetric() {
 
 #[test]
 fn glow_falls_off_monotonically_from_the_core() {
-    let _shared = crate::shared();
     let glow = glow_of_point(1.0, &[("Glow/radius", 120.0), ("Output/gamma", 0.0)]);
     let profile: Vec<f32> = (0..120).map(|d| at(&glow, d, 0)).collect();
     assert!(profile.windows(2).all(|w| w[1] <= w[0]), "{profile:?}");
@@ -295,7 +294,6 @@ fn glow_falls_off_monotonically_from_the_core() {
 
 #[test]
 fn hdr_sources_glow_in_proportion_to_their_energy() {
-    let _shared = crate::shared();
     let linear = [("Glow/radius", 60.0), ("Output/gamma", 0.0)];
     let (dim, hot) = (glow_of_point(1.0, &linear), glow_of_point(16.0, &linear));
     for d in [4, 15, 40] {
@@ -320,7 +318,6 @@ fn disc(size: u32, radius: f32) -> Image {
 
 #[test]
 fn half_resolution_matches_the_full_resolution_glow() {
-    let _shared = crate::shared();
     let values = [("Glow/radius", 80.0), ("Output/gamma", 0.0)];
     let full = glow(&values, disc(256, 24.0), 1.0, 256);
     let half = glow(&values, disc(128, 12.0), 0.5, 256);

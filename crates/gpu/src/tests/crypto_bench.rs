@@ -45,7 +45,7 @@ fn aux_1080p() -> AuxChannels {
 fn crypto_bench() {
     let Some(g) = gpu() else { return };
     let host = AuxHost(Arc::new(aux_1080p()));
-    let spec = effectcraft_effects::find("ec.3d.cryptomatte").unwrap();
+    let spec = effectcraft_effects::builtin("ec.3d.cryptomatte").unwrap();
     let size = [1920.0, 1080.0];
     for (label, display, matte_only) in [("Matte", 1u32, false), ("Matte Only", 1, true), ("Colors", 0, false)] {
         let mut params =

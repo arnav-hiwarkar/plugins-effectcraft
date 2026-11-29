@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 
 use effectcraft_keyframe::Value;
 use effectcraft_project::ParamUi;
@@ -137,12 +137,6 @@ impl Default for Effects {
     }
 }
 
-/// The one registry the free functions use until every caller holds its own.
-pub fn shared() -> &'static Arc<Effects> {
-    static SHARED: OnceLock<Arc<Effects>> = OnceLock::new();
-    SHARED.get_or_init(Arc::default)
-}
-
 fn passthrough(_: &EffectCtx, buf: Buf) -> Buf {
     buf
 }
@@ -256,46 +250,6 @@ impl Effects {
     pub fn specs(&self) -> Vec<&'static EffectSpec> {
         self.registered.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().map(|r| r.spec).collect()
     }
-}
-
-pub fn generation() -> u64 {
-    shared().generation()
-}
-
-pub fn register(effect: DynamicEffect) {
-    shared().register(effect);
-}
-
-pub fn unregister(owner: &str) {
-    shared().unregister(owner);
-}
-
-pub fn get(id: &str) -> Option<Arc<Registered>> {
-    shared().get(id)
-}
-
-pub fn plugin_version(owner: &str) -> Option<String> {
-    shared().plugin_version(owner)
-}
-
-pub fn plugin_name(owner: &str) -> Option<String> {
-    shared().plugin_name(owner)
-}
-
-pub fn owners() -> Vec<String> {
-    shared().owners()
-}
-
-pub fn snapshot() -> Vec<Arc<Registered>> {
-    shared().snapshot()
-}
-
-pub fn changed_since(before: &[Arc<Registered>]) -> std::collections::BTreeSet<String> {
-    shared().changed_since(before)
-}
-
-pub fn specs() -> Vec<&'static EffectSpec> {
-    shared().specs()
 }
 
 #[cfg(test)]

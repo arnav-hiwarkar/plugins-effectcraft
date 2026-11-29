@@ -182,7 +182,7 @@ impl<'a> Renderer<'a> {
     pub fn new(project: &'a Project, footage: &'a dyn FootageSource, opts: RenderOpts) -> Renderer<'a> {
         Renderer {
             project,
-            effects: effectcraft_effects::dynamic::shared(),
+            effects: Effects::none(),
             footage,
             expr: None,
             opts,
@@ -596,6 +596,7 @@ impl<'a> Renderer<'a> {
             comp,
             time: t,
             expr: self.expr,
+            effects: Some(self.effects),
             footage: Some(self.footage),
             property_overrides: &[],
             media_overrides: &[],

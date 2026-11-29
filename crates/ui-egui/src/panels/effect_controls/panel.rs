@@ -279,6 +279,7 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let comp_name = app.session.project.item(cid).map(|i| i.name.clone()).unwrap_or_default();
     let snap_project = app.session.project.clone();
     let snap_expr = app.session.expr.clone();
+    let snap_effects = app.session.effects.clone();
     let snap_footage = app.session.footage.clone();
     let ectx = EvalCtx {
         project: &snap_project,
@@ -286,6 +287,7 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
         comp: &comp,
         time: app.session.time(),
         expr: snap_expr.as_deref(),
+        effects: Some(&snap_effects),
         footage: Some(snap_footage.as_ref()),
         property_overrides: &[],
         media_overrides: &[],

@@ -120,6 +120,7 @@ pub(crate) fn scene(p: &Project, cid: ItemId) -> Scene {
         comp: p.comp(cid).unwrap(),
         time: Tick::ZERO,
         expr: None,
+        effects: None,
         footage: None,
         property_overrides: &[],
         media_overrides: &[],
@@ -313,6 +314,7 @@ pub(crate) fn run_of(p: &Project, cid: ItemId) -> (EvalCtx<'_>, Vec<&effectcraft
         comp: p.comp(cid).unwrap(),
         time: Tick::ZERO,
         expr: None,
+        effects: None,
         footage: None,
         property_overrides: &[],
         media_overrides: &[],
@@ -560,8 +562,8 @@ fn gpu_compositor_draws_split_advanced_3d_runs_and_skies() {
         // A varying environment image (so the sky's lookup shows; a CPU effect, so the frame's
         // only readback is its own).
         let mut next = p.next_id;
-        let spec = effectcraft_effects::find("ec.generate.fractal").unwrap();
-        let ramp = effectcraft_effects::instantiate(spec, &mut build::Ids(&mut next), spec.name, [32.0, 16.0]);
+        let spec = effectcraft_effects::builtin("ec.generate.fractal").unwrap();
+        let ramp = effectcraft_effects::builtin_instance(spec, &mut build::Ids(&mut next), spec.name, [32.0, 16.0]);
         p.next_id = next;
         if case == 3 {
             // A 2D track matte layer above the run.

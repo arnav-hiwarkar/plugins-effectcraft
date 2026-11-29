@@ -9,10 +9,6 @@ use crate::{CATEGORIES, registry};
 /// as the public behaviour documentation describes it.
 pub const PARTIAL: &[(&str, &str)] = &[];
 
-pub fn param_state(effect: &str, param: &str, value: &dyn Fn(&str) -> Option<effectcraft_keyframe::Value>) -> [bool; 2] {
-    crate::dynamic::shared().param_state(effect, param, value)
-}
-
 impl crate::Effects {
     /// Whether Effect Controls shows parameter (or twirl-down group) `param` (spec id path,
     /// `group/param`) of an instance of effect `effect`, given the instance's current values
@@ -217,7 +213,7 @@ mod tests {
     fn cpu_only_controls_keep_effects_off_the_gpu() {
         use effectcraft_keyframe::Value;
         let ctx_with = |id: &str, set: &[(&str, Value)]| {
-            let s = crate::find(id).unwrap();
+            let s = crate::builtin(id).unwrap();
             let mut values: std::collections::HashMap<String, Value> =
                 s.params.iter().map(|p| (p.id.to_string(), crate::default_value(p, [64.0, 64.0]))).collect();
             for (k, v) in set {
@@ -284,7 +280,7 @@ mod tests {
     #[test]
     fn partial_notes_name_registered_effects() {
         for (id, note) in super::PARTIAL {
-            assert!(crate::find(id).is_some(), "PARTIAL names unknown effect {id}");
+            assert!(crate::builtin(id).is_some(), "PARTIAL names unknown effect {id}");
             assert!(!note.trim().is_empty());
         }
     }

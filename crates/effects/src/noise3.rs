@@ -562,7 +562,7 @@ mod tests {
     fn old_fractal_noise_instances_upgrade() {
         use effectcraft_project::build::Ids;
         use effectcraft_project::{GroupKind, Property};
-        let spec = crate::find("ec.noise.fractal").unwrap();
+        let spec = crate::builtin("ec.noise.fractal").unwrap();
         let mut next = 1;
         let mut ids = Ids(&mut next);
         let mut g = ids.group(spec.id, "Fractal Noise");
@@ -722,7 +722,7 @@ mod tests {
     #[test]
     fn sub_scaling_takes_the_after_effects_range() {
         for id in ["ec.noise.fractal", "ec.noise.turbulent"] {
-            let ui = &crate::find(id).unwrap().params.iter().find(|p| p.id == "subSettings/subScaling").unwrap().ui;
+            let ui = &crate::builtin(id).unwrap().params.iter().find(|p| p.id == "subSettings/subScaling").unwrap().ui;
             assert!(
                 matches!(ui, ParamUi::Slider { min, max, slider_min, slider_max, .. }
                     if *min == 10.0 && *max == 10000.0 && *slider_min == 25.0 && *slider_max == 100.0),

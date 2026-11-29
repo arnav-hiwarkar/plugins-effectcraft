@@ -669,7 +669,7 @@ pub struct GpuContext {
     /// leaves its effects to the CPU.
     effect_pipelines: EffectPipelines,
     plugin: std::sync::OnceLock<Result<PluginGpu, String>>,
-    plugin_registries: Mutex<HashMap<usize, (u64, BTreeSet<String>)>>,
+    plugin_registries: Mutex<HashMap<u64, (u64, BTreeSet<String>)>>,
     display_bgl: wgpu::BindGroupLayout,
     display: wgpu::ComputePipeline,
     /// The display texture's next mip level from the one above (`display.wgsl` `mip`).
@@ -1524,9 +1524,14 @@ impl GpuContext {
         let gpu = self.plugin_gpu()?;
         let generation = effects.generation();
         let mut registries = self.plugin_registries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (seen, had) = registries.entry(std::ptr::from_ref(effects).addr()).or_insert_with(|| (u64::MAX, BTreeSet::new()));
+        let (seen, had) = registries.entry(effects.id()).or_insert_with(|| (u64::MAX, BTreeSet::new()));
         if *seen != generation {
-            gpu.retain(|effect, revision| !had.contains(effect) || effects.get(effect).is_some_and(|r| r.effect.revision == revision));
+            let current = |effect: &str| {
+                let registered = effects.get(effect)?;
+                let wgsl = registered.effect.shader.as_deref()?;
+                Some(crate::fx_plugin::program_revision(effects.id(), registered.effect.revision, wgsl))
+            };
+            gpu.retain(|effect, revision| !had.contains(effect) || current(effect) == Some(revision));
             *had = effects.snapshot().iter().map(|r| r.spec.id.to_string()).collect();
             *seen = generation;
         }

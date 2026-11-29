@@ -972,6 +972,7 @@ mod tests {
 #[derive(Clone)]
 pub struct HeldRender {
     project: Arc<effectcraft_engine::project::Project>,
+    effects: Arc<Effects>,
     footage: Arc<dyn effectcraft_engine::render::FootageSource>,
     comp: effectcraft_engine::project::ItemId,
     layer: effectcraft_engine::project::LayerId,
@@ -984,11 +985,13 @@ impl HeldRender {
     pub fn of(session: &effectcraft_engine::Session, layer: effectcraft_engine::project::LayerId, index: usize, spec: EffectSpec) -> Option<HeldRender> {
         let comp = session.active_comp_id()?;
         let time = session.time_of(comp);
-        Some(HeldRender { project: session.project.clone(), footage: session.footage.clone(), comp, layer, index, time, spec })
+        let (project, effects, footage) = (session.project.clone(), session.effects.clone(), session.footage.clone());
+        Some(HeldRender { project, effects, footage, comp, layer, index, time, spec })
     }
 
     fn with<T>(&self, run: impl FnOnce(&mut RenderHost) -> T) -> Option<T> {
-        let renderer = effectcraft_engine::render::Renderer::new(&self.project, self.footage.as_ref(), effectcraft_engine::render::RenderOpts::default());
+        let mut renderer = effectcraft_engine::render::Renderer::new(&self.project, self.footage.as_ref(), effectcraft_engine::render::RenderOpts::default());
+        renderer.effects = &self.effects;
         let ctx = renderer.eval_ctx(self.comp, self.time)?;
         let layer = ctx.comp.layer(self.layer)?;
         renderer.with_effect_ctx(&ctx, layer, self.index, |effect| {

@@ -1,4 +1,5 @@
-use effectcraft_effects::dynamic::{self, DynamicEffect, DynamicParam};
+use effectcraft_effects::Effects;
+use effectcraft_effects::dynamic::{DynamicEffect, DynamicParam};
 use effectcraft_keyframe::Value as KV;
 use effectcraft_project::{LayerId, ParamUi};
 use effectcraft_time::Tick;
@@ -9,8 +10,8 @@ use crate::{KeyRef, Session};
 const OWNER: &str = "test.greyed";
 const EFFECT: &str = "test.greyed.manual";
 
-fn register() {
-    dynamic::register(DynamicEffect {
+fn register(effects: &Effects) {
+    effects.register(DynamicEffect {
         owner: OWNER.into(),
         owner_name: "Test Plug-in".into(),
         version: "1.0.0".into(),
@@ -42,8 +43,8 @@ fn register() {
 }
 
 fn setup() -> (Session, u64, u64) {
-    register();
     let mut s = Session::default();
+    register(&s.effects);
     s.execute_checked("comp.new", json!({"width": 64, "height": 64, "frameRate": 30, "duration": 4})).unwrap();
     let layer = s.execute_checked("layer.newSolid", json!({"name": "S", "color": "#000"})).unwrap()["layer"].as_u64().unwrap();
     s.execute_checked("effect.apply", json!({"layer": layer, "effect": EFFECT})).unwrap();

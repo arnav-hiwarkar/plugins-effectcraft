@@ -63,6 +63,7 @@ pub fn text_target(app: &EffectcraftApp) -> Option<TextTarget> {
         comp,
         time: app.session.time(),
         expr: app.session.expr.as_deref(),
+        effects: Some(&app.session.effects),
         footage: None,
         property_overrides: &[],
         media_overrides: &[],

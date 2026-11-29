@@ -256,6 +256,7 @@ pub(crate) fn rekey_imported_object_mattes(
     offset: u64,
     freezes: HashSet<EffectId>,
     expr: Option<&dyn ExprHost>,
+    effects: &effectcraft_effects::Effects,
     services: &dyn Services,
     paths: &StoredPaths,
 ) -> HashSet<EffectId> {
@@ -295,7 +296,7 @@ pub(crate) fn rekey_imported_object_mattes(
                 let media = inputs.media_fingerprint(services, paths, &mut files)?;
                 // Use the same reference time as Freeze, including animated parameters.
                 let t = comp_time_of(c, l, om::reference_frame(&params_static(g)));
-                let params = params_at(p, cid, l, g, t, expr);
+                let params = params_at(p, cid, l, g, t, expr, effects);
                 om::rekey_frozen_input(&params, layer_size(p, c, l), c.frame_rate.as_f64(), &next, &media)
             });
             let inputs = inputs.map(|inputs| inputs.effects);
@@ -388,10 +389,18 @@ pub(crate) fn params_static(g: &PropGroup) -> Params {
 }
 
 /// Evaluated parameters of an instance at comp time `t`.
-pub(crate) fn params_at(p: &Project, cid: ItemId, layer: &Layer, g: &PropGroup, t: Tick, expr: Option<&dyn ExprHost>) -> Params {
+pub(crate) fn params_at(
+    p: &Project,
+    cid: ItemId,
+    layer: &Layer,
+    g: &PropGroup,
+    t: Tick,
+    expr: Option<&dyn ExprHost>,
+    effects: &effectcraft_effects::Effects,
+) -> Params {
     match p.comp(cid) {
         Some(c) => {
-            let ctx = EvalCtx { expr, ..EvalCtx::new(p, cid, c, t) };
+            let ctx = EvalCtx { expr, effects: Some(effects), ..EvalCtx::new(p, cid, c, t) };
             flatten_params(g, &mut |pr| ctx.value(layer, pr))
         }
         None => params_static(g),
@@ -474,7 +483,7 @@ impl<'a> FrameSource<'a> {
         r.effects = effects;
         r.expr = expr;
         r.cache = Some(cache);
-        let ctx0 = EvalCtx { expr, ..EvalCtx::new(project, cid, comp, Tick::ZERO) };
+        let ctx0 = EvalCtx { expr, effects: Some(effects), ..EvalCtx::new(project, cid, comp, Tick::ZERO) };
         FrameSource { r, accel: None, order: Default::default(), ctx0, comp, layer, index, size, memo: HashMap::new() }
     }
 
@@ -750,7 +759,7 @@ impl Session {
         let g = l.effects()?.groups().find(|g| g.uid == effect && is_roto(g))?;
         let d = fx::data(&params_static(g));
         let t = comp_time_of(c, l, d.base?);
-        let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref());
+        let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref(), &self.effects);
         Some(fx::Chain::new(&params, layer_size(&self.project, c, l), c.frame_rate.as_f64(), 1.0))
     }
 
@@ -772,7 +781,7 @@ impl Session {
     fn om_params(&self, comp: ItemId, l: &Layer, g: &PropGroup) -> Option<Params> {
         let c = self.project.comp(comp)?;
         let t = comp_time_of(c, l, om::reference_frame(&params_static(g)));
-        Some(params_at(&self.project, comp, l, g, t, self.expr.as_deref()))
+        Some(params_at(&self.project, comp, l, g, t, self.expr.as_deref(), &self.effects))
     }
 
     pub fn stop_roto(&mut self) -> bool {
@@ -799,7 +808,7 @@ impl Session {
             return false;
         }
         let t = comp_time_of(c, l, d.base.unwrap_or(0));
-        let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref());
+        let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref(), &self.effects);
         fx::saved_covers(&params, layer_size(&self.project, c, l), c.frame_rate.as_f64(), &job_frames(&d, Direction::Both))
     }
 
@@ -863,7 +872,7 @@ impl Session {
                 return Err("draw a foreground stroke with the Roto Brush tool first".into());
             }
             let t = comp_time_of(c, l, d.base.unwrap_or(0));
-            let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref());
+            let params = params_at(&self.project, comp, l, g, t, self.expr.as_deref(), &self.effects);
             (params, job_frames(&d, if task == RotoTask::Freeze { Direction::Both } else { dir }))
         };
         let n = frames.len();

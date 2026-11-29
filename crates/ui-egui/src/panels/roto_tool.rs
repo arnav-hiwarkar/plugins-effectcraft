@@ -111,6 +111,7 @@ pub fn draw_overlay(
                 comp,
                 time,
                 expr: app.session.expr.as_deref(),
+                effects: Some(&app.session.effects),
                 footage: None,
                 property_overrides: &[],
                 media_overrides: &[],

@@ -207,7 +207,7 @@ fn gradient_ramp_matches_the_cpu() {
 #[test]
 fn levels_ic_is_finite_at_the_ends_of_its_ranges() {
     let Some(g) = crate::tests::gpu() else { return };
-    let spec = effectcraft_effects::find("ec.color.levelsic").unwrap();
+    let spec = effectcraft_effects::builtin("ec.color.levelsic").unwrap();
     let size = [16.0, 8.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, size))).collect() };

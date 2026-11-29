@@ -237,7 +237,7 @@ async fn run_work(w: CamWork, shared: &CameraShared) {
             r.cache = Some(&w.cache);
             let r = &r;
             let ctx0 = EvalCtx::new(&w.project, w.comp, comp, Tick::ZERO);
-            let ctx0 = EvalCtx { expr: w.expr.as_deref(), ..ctx0 };
+            let ctx0 = EvalCtx { expr: w.expr.as_deref(), effects: Some(&w.effects), ..ctx0 };
             let ctx0 = &ctx0;
             let frame_at = |t: Tick| crate::offload::in_passes(accel, move |a| input_frame(&r.with_accel(a), &ctx0.at(t), layer, w.effect_index));
             {

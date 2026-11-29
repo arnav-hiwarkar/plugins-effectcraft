@@ -293,9 +293,9 @@ fn precomp_and_3d_render() {
 fn effects_run_in_pipeline() {
     let (mut p, cid, comp) = setup();
     let mut l = solid(&mut p, &comp, [1.0, 1.0, 1.0], 50, 50);
-    let spec = effectcraft_effects::find("ec.color.tint").unwrap();
+    let spec = effectcraft_effects::builtin("ec.color.tint").unwrap();
     let mut next = p.next_id;
-    let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), "Tint", [50.0, 50.0]);
+    let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), "Tint", [50.0, 50.0]);
     p.next_id = next;
     if let Some(pr) = g.prop_mut("white") {
         pr.value = Value::Color([0.0, 1.0, 0.0, 1.0]);
@@ -309,10 +309,37 @@ fn effects_run_in_pipeline() {
 
 #[test]
 fn a_plugin_effect_is_seen_only_through_the_frames_registry() {
-    use effectcraft_effects::dynamic::DynamicEffect;
     let id = "test.render.own-registry";
     let (one, other) = (crate::Effects::default(), crate::Effects::default());
-    one.register(DynamicEffect {
+    one.register(painted_green(id));
+    let (mut p, cid, comp) = setup();
+    let mut l = solid(&mut p, &comp, [1.0, 0.0, 0.0], 200, 100);
+    add_plugin_effect(&one, &mut p, &mut l, id);
+    p.comp_mut(cid).unwrap().layers.push(l);
+    let cache = crate::LayerCache::default();
+    let seen = |effects: &crate::Effects| {
+        let new = crate::Renderer::new(&p, &crate::NoFootage, crate::RenderOpts::default());
+        crate::Renderer { effects, cache: Some(&cache), ..new }.comp_frame(cid, Tick::ZERO).get(100, 50)
+    };
+    assert_eq!(seen(&one), [0.0, 1.0, 0.0, 1.0]);
+    assert_eq!(seen(&other), [1.0, 0.0, 0.0, 1.0], "a renderer without the plug-in draws the solid, not the other renderer's cached buffer");
+}
+
+#[test]
+fn a_render_with_no_session_effects_draws_built_ins_and_refuses_a_plugin_effect() {
+    let id = "test.render.no-session";
+    let effects = crate::Effects::default();
+    effects.register(painted_green(id));
+    let (mut p, cid, comp) = setup();
+    let mut l = solid(&mut p, &comp, [1.0, 0.0, 0.0], 200, 100);
+    add_effect_200(&mut p, &mut l, "ec.channel.invert", &[]);
+    add_plugin_effect(&effects, &mut p, &mut l, id);
+    p.comp_mut(cid).unwrap().layers.push(l);
+    assert_eq!(render_frame(&p, cid, Tick::ZERO, 1.0).get(100, 50), [0.0, 1.0, 1.0, 1.0], "the solid inverted, the plug-in effect skipped");
+}
+
+fn painted_green(id: &str) -> effectcraft_effects::dynamic::DynamicEffect {
+    effectcraft_effects::dynamic::DynamicEffect {
         owner: "test.render".into(),
         owner_name: "Test Plug-in".into(),
         version: "1.0.0".into(),
@@ -340,21 +367,14 @@ fn a_plugin_effect_is_seen_only_through_the_frames_registry() {
         param_state: None,
         aux: Vec::new(),
         identity: None,
-    });
-    let (mut p, cid, comp) = setup();
-    let mut l = solid(&mut p, &comp, [1.0, 0.0, 0.0], 200, 100);
+    }
+}
+
+fn add_plugin_effect(effects: &crate::Effects, p: &mut Project, l: &mut effectcraft_project::Layer, id: &str) {
     let mut next = p.next_id;
-    let effect = one.instantiate(one.find(id).unwrap(), &mut Ids(&mut next), "Green", [200.0, 100.0]);
+    let effect = effects.instantiate(effects.find(id).unwrap(), &mut Ids(&mut next), id, [200.0, 100.0]);
     p.next_id = next;
     l.props.sub_mut("effects").unwrap().children.push(effect.into());
-    p.comp_mut(cid).unwrap().layers.push(l);
-    let cache = crate::LayerCache::default();
-    let seen = |effects: &crate::Effects| {
-        let new = crate::Renderer::new(&p, &crate::NoFootage, crate::RenderOpts::default());
-        crate::Renderer { effects, cache: Some(&cache), ..new }.comp_frame(cid, Tick::ZERO).get(100, 50)
-    };
-    assert_eq!(seen(&one), [0.0, 1.0, 0.0, 1.0]);
-    assert_eq!(seen(&other), [1.0, 0.0, 0.0, 1.0], "a renderer without the plug-in draws the solid, not the other renderer's cached buffer");
 }
 
 /// After Effects 2026, sRGB working space (not linearised), Tint at its defaults on full-frame
@@ -833,9 +853,9 @@ fn add_effect_200(p: &mut Project, l: &mut effectcraft_project::Layer, id: &str,
 }
 
 fn add_effect(p: &mut Project, l: &mut effectcraft_project::Layer, id: &str, size: [f64; 2], vals: &[(&str, Value)]) {
-    let spec = effectcraft_effects::find(id).unwrap();
+    let spec = effectcraft_effects::builtin(id).unwrap();
     let mut next = p.next_id;
-    let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, size);
+    let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, size);
     p.next_id = next;
     for (k, v) in vals {
         g.prop_mut(k).unwrap().value = v.clone();

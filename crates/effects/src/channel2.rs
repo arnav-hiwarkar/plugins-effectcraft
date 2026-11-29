@@ -465,7 +465,7 @@ mod original_tests {
     }
     #[test]
     fn composite_preserves_alpha_opacity_and_padded_alignment() {
-        let spec = crate::find("ec.channel.cccomposite").unwrap();
+        let spec = crate::builtin("ec.channel.cccomposite").unwrap();
         let mut params = crate::Params { values: spec.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
         let host = Original(Buf { img: Image::filled(1, 1, [0.5, 0.0, 0.0, 0.5]), offset: [0.0; 2], scale: 1.0 });
         for (mode, opacity, rgb, want) in [

@@ -466,7 +466,7 @@ fn check_lut_files_notices_a_configs_lut() {
     std::fs::write(&config, "ocio_profile_version: 2\ncolorspaces:\n  - !<ColorSpace>\n    name: lin\n  - !<ColorSpace>\n    name: graded\n    to_reference: !<FileTransform> {src: watched.cube}\n").unwrap();
     let src = config.to_string_lossy().into_owned();
     // A config not read yet is read: its files name its LUT from the first render on.
-    let files = crate::lut_files(&src);
+    let files = crate::Effects::none().lut_files(&src);
     assert!(files.contains(&lut.to_string_lossy().into_owned()), "{files:?}");
     assert!(load_config(&src).is_ok());
     let before = crate::check_lut_files();

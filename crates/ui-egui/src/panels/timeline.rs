@@ -2006,12 +2006,14 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
     reveal_scroll(app, g);
     let snap_project = app.session.project.clone();
     let snap_expr = app.session.expr.clone();
+    let snap_effects = app.session.effects.clone();
     let ectx = EvalCtx {
         project: &snap_project,
         comp_id: cid,
         comp: &comp,
         time: g.time,
         expr: snap_expr.as_deref(),
+        effects: Some(&snap_effects),
         footage: None,
         property_overrides: &[],
         media_overrides: &[],

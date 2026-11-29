@@ -165,7 +165,8 @@ pub(crate) fn matches(effects: &effectcraft_engine::effects::Effects, id: &str, 
 pub(super) fn missing(language: &str) -> Vec<String> {
     let table = catalog(language);
     let effects = effectcraft_engine::effects::registry().iter().filter(|spec| table.and_then(|c| c.row(spec.id)).is_none()).map(|spec| spec.name.to_string());
-    let categories = effectcraft_engine::effects::categories()
+    let categories = effectcraft_engine::effects::Effects::none()
+        .categories()
         .into_iter()
         .filter(|source| table.and_then(|c| c.category(source)).is_none())
         .map(|source| format!("{source} (category)"));
@@ -2340,7 +2341,7 @@ mod tests {
     /// Effect menu and Effects & Presets would carry a label no folder has.
     #[test]
     fn every_category_row_names_a_category() {
-        let categories = effects::categories();
+        let categories = effects::Effects::none().categories();
         for (language, rows) in [
             ("zh-hans", SIMPLIFIED_CHINESE_CATEGORIES),
             ("zh-hant", TRADITIONAL_CHINESE_CATEGORIES),

@@ -238,6 +238,7 @@ pub(super) fn create_shape(app: &mut EffectcraftApp, tool: Tool, a: [f64; 2], b:
                 comp: &comp,
                 time: app.session.time(),
                 expr: None,
+                effects: None,
                 footage: None,
                 property_overrides: &[],
                 media_overrides: &[],

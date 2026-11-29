@@ -128,7 +128,7 @@ fn refers_to_a_step(value: Option<&Value>) -> bool {
 
 impl<'a> SessionHost<'a> {
     pub fn new(session: &'a mut Session, plugin: &'a Loaded) -> Self {
-        let schema = session.schema.schema();
+        let schema = session.schema.schema(&session.effects);
         SessionHost { session, plugin, schema }
     }
 

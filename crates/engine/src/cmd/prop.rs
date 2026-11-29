@@ -108,6 +108,7 @@ pub(crate) fn keys_turned_on(s: &Session, cmd: &'static str) -> impl Fn(&effectc
             let ctx = effectcraft_render::EvalCtx {
                 footage: Some(footage.as_ref()),
                 expr: expr.as_deref(),
+                effects: Some(&effects),
                 ..effectcraft_render::EvalCtx::new(project, cid, comp, time)
             };
             turned_on(&effects, &ctx, layer, key.prop, cmd)?;
@@ -1592,6 +1593,7 @@ fn convert_one_expr(s: &mut Session, cid: ItemId, lid: LayerId, uid: Uid) -> Res
             comp: &comp,
             time: t,
             expr: s.expr.as_deref(),
+            effects: Some(&s.effects),
             footage: Some(s.footage.as_ref()),
             property_overrides: &[],
             media_overrides: &[],

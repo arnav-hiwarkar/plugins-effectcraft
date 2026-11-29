@@ -68,8 +68,8 @@ fn a_renamed_parameter_moves_on_open_and_state_from_a_newer_plugin_is_kept_and_r
 
 #[test]
 fn two_sessions_in_one_process_keep_their_own_plugins() {
-    let mut first = crate::app_with_its_own_effects("test.sessions-first", &[]);
-    let mut second = crate::app_with_its_own_effects("test.sessions-second", &[]);
+    let mut first = crate::app("test.sessions-first", &[]);
+    let mut second = crate::app("test.sessions-second", &[]);
     assert!(!std::sync::Arc::ptr_eq(&first.plugins, &second.plugins));
     let listed = |app: &mut crate::App| {
         let list = app.session.execute("plugin.list", serde_json::json!({})).unwrap();

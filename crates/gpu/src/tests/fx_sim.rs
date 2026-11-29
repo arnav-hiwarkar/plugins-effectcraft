@@ -25,7 +25,7 @@ pub(crate) fn off() -> Value {
 /// The effect alone on a buffer at layer time `t` (`allow` = fraction of pixels over 1e-3).
 pub(crate) fn direct(id: &str, vals: &[(&str, Value)], t: f64, allow: f64) {
     let Some(g) = gpu() else { return };
-    let spec = effectcraft_effects::find(id).unwrap();
+    let spec = effectcraft_effects::builtin(id).unwrap();
     let size = [70.0, 44.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, size))).collect() };
@@ -110,7 +110,7 @@ fn bubbles_drizzle_mercury() {
 #[test]
 fn bubbles_on_padded_buffers() {
     let Some(g) = gpu() else { return };
-    let spec = effectcraft_effects::find("ec.sim.ccbubbles").unwrap();
+    let spec = effectcraft_effects::builtin("ec.sim.ccbubbles").unwrap();
     let size = [70.0, 44.0];
     for reflection in [0, 1] {
         let mut params =

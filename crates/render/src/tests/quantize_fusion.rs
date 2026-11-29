@@ -37,7 +37,7 @@ fn fused_and_plain_effects_give_the_bytes_of_quantising_after_each_effect() {
         let mut ran = 0;
         for g in layer.effects().unwrap().groups() {
             let GroupKind::Effect { effect } = &g.kind else { continue };
-            let spec = effectcraft_effects::find(effect).unwrap();
+            let spec = effectcraft_effects::builtin(effect).unwrap();
             let params = effectcraft_effects::flatten_params(g, &mut |pr| ctx.value(layer, pr));
             let env = EffectEnv { float_depth: pipe.levels.is_none(), ..EffectEnv::default() };
             let ectx = EffectCtx { params: &params, time: 0.5, layer_size, seed: g.uid as u32, adjustment: false, env };

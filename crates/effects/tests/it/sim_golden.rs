@@ -21,7 +21,7 @@
 //! here and at the commit that pinned the hash, and compare the frames: identical frames mean
 //! the code didn't change, and the new hash goes into [`LIBM_VARIANTS`].
 
-use effectcraft_effects::{Buf, EffectCtx, EffectEnv, EffectHost, LayerPixels, Params, apply, default_value, find};
+use effectcraft_effects::{Buf, EffectCtx, EffectEnv, EffectHost, LayerPixels, Params, apply, builtin, default_value};
 use effectcraft_keyframe::Value;
 use effectcraft_raster::Image;
 
@@ -244,7 +244,7 @@ fn fnv(img: &Image) -> u64 {
 }
 
 fn render(id: &str, set: &Set, time: f64, bpc8: bool, half: bool) -> Image {
-    let spec = find(id).unwrap_or_else(|| panic!("no effect {id}"));
+    let spec = builtin(id).unwrap_or_else(|| panic!("no effect {id}"));
     let size = [W as f64, H as f64];
     let mut params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), default_value(p, size))).collect() };
     for (k, v) in set {

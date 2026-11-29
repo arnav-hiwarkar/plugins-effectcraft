@@ -220,10 +220,6 @@ pub(crate) fn cached_files(src: &str) -> Option<Vec<String>> {
     file_cache::lock(FILES.get()).files(src)
 }
 
-pub fn load_file(src: &str) -> Option<Arc<FileXform>> {
-    crate::dynamic::shared().load_file(src)
-}
-
 impl crate::Effects {
     /// Load (and cache) a transform from a file path or inline content. A file is stamped (one
     /// `metadata` call) on every load and read again once its size or modification time moved (see

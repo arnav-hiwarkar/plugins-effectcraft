@@ -672,8 +672,8 @@ fn effects_expressions_and_warnings() {
         let mut ids = Ids(&mut next);
         let fx = l.props.sub_mut("effects").unwrap();
         for id in ["ec.blur.gaussian", "ec.color.tint", "ec.perspective.dropshadow", "ec.control.slider", "ec.distort.twirl"] {
-            if let Some(spec) = effectcraft_effects::find(id) {
-                let mut g = effectcraft_effects::instantiate(spec, &mut ids, spec.name, [80.0, 60.0]);
+            if let Some(spec) = effectcraft_effects::builtin(id) {
+                let mut g = effectcraft_effects::builtin_instance(spec, &mut ids, spec.name, [80.0, 60.0]);
                 if let Some(b) = g.get_mut("blurriness") {
                     b.keys = vec![Keyframe::new(s(0.0), Value::Scalar(0.0)), Keyframe::new(s(1.0), Value::Scalar(8.0))];
                 }

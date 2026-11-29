@@ -199,6 +199,7 @@ struct Remote {
     tickets: craft_plugin_host::Tickets,
     asked: Arc<crate::forms::Forms>,
     schemas: effectcraft_engine::docs::SchemaCache,
+    effects: Arc<effectcraft_engine::effects::Effects>,
     wake: Waker,
     gesture: Option<Gesture>,
     forms: bool,
@@ -402,7 +403,7 @@ impl craft_plugin_host::DocHost for Remote {
 
 impl CoreCallHost for Remote {
     fn doc(&mut self) -> Option<&mut dyn craft_plugin_host::DocHost> {
-        self.schema = self.schemas.schema();
+        self.schema = self.schemas.schema(&self.effects);
         Some(self)
     }
 
@@ -558,7 +559,7 @@ fn run(request: &Request, wake: &Waker, forms: bool, plugins: &Plugins) -> Resul
         _ => None,
     };
     let spec = effect.and_then(|effect| plugin.contributions().effects.iter().find(|spec| spec.id == *effect)).cloned().unwrap_or_default();
-    let schema = plugins.schemas().schema();
+    let schema = plugins.schemas().schema(plugins.effects());
     let tickets = plugins.tickets().clone();
     let mut host = Remote {
         bound: request.bound.clone(),
@@ -566,6 +567,7 @@ fn run(request: &Request, wake: &Waker, forms: bool, plugins: &Plugins) -> Resul
         tickets: tickets.clone(),
         asked: plugins.forms().clone(),
         schemas: plugins.schemas().clone(),
+        effects: plugins.effects().clone(),
         wake: wake.clone(),
         gesture: request.gesture.clone(),
         forms,

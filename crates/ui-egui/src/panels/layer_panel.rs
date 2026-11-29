@@ -110,6 +110,7 @@ fn render_tex(
                 comp,
                 time,
                 expr: app.session.expr.as_deref(),
+                effects: Some(&app.session.effects),
                 footage: None,
                 property_overrides: &[],
                 media_overrides: &[],

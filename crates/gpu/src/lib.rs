@@ -195,14 +195,14 @@ impl Gpu {
             .collect();
         let registered: Vec<_> = used.iter().filter_map(|id| effects.get(id)).collect();
         let mut hasher = std::hash::DefaultHasher::new();
-        std::hash::Hash::hash(&(std::ptr::from_ref(effects).addr(), effects.generation(), &used), &mut hasher);
+        std::hash::Hash::hash(&(effects.id(), effects.generation(), &used), &mut hasher);
         let key = std::hash::Hasher::finish(&hasher);
         if self.warmed.swap(key, std::sync::atomic::Ordering::AcqRel) == key || registered.is_empty() {
             return None;
         }
         self.ctx.plugin_gpu_for(effects).ok()?;
-        let ctx = self.ctx.clone();
-        let warm = move || registered.iter().for_each(|registered| fx_plugin::warm(&ctx, registered));
+        let (ctx, registry) = (self.ctx.clone(), effects.id());
+        let warm = move || registered.iter().for_each(|registered| fx_plugin::warm(&ctx, registry, registered));
         std::thread::Builder::new().name("gpu plugin warm-up".into()).spawn(warm).ok()
     }
 

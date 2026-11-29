@@ -175,6 +175,10 @@ impl Plugins {
         &self.lifecycle.app().forms
     }
 
+    pub(crate) fn effects(&self) -> &Arc<Effects> {
+        &self.lifecycle.app().effects
+    }
+
     pub(crate) fn schemas(&self) -> &SchemaCache {
         &self.schemas
     }
@@ -225,7 +229,7 @@ impl Plugins {
     }
 
     pub fn poll_store(&self, session: &mut Session) {
-        let before = self.lifecycle.app().effects.snapshot();
+        let before = self.effects().snapshot();
         let loaded = self.loaded_since_listed.swap(false, std::sync::atomic::Ordering::AcqRel);
         if self.lifecycle.poll() != Changed::default() || loaded {
             self.refresh_session(session, &before);
@@ -234,7 +238,7 @@ impl Plugins {
 
     fn refresh_session(&self, session: &mut Session, effects_before: &[Arc<Registered>]) {
         session.set_plugin_items(self.items());
-        let changed = self.lifecycle.app().effects.changed_since(effects_before);
+        let changed = self.effects().changed_since(effects_before);
         if !changed.is_empty() {
             let upgraded = session.upgrade_plugin_effects(&changed);
             upgraded.lost.iter().for_each(|lost| log::warn!("{lost} lost its animation when its plug-in started"));
@@ -586,7 +590,7 @@ impl Drop for Plugins {
 
 impl PluginSide for Plugins {
     fn command(&self, session: &mut Session, id: &str, params: &Value) -> effectcraft_engine::Result<Value> {
-        let effects_before = self.lifecycle.app().effects.snapshot();
+        let effects_before = self.effects().snapshot();
         let result = match self.lifecycle.store_command(id, params) {
             Some(answer) => answer.map(|(value, _)| value),
             None => session_command(session, self, id, params),

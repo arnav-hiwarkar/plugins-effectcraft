@@ -52,7 +52,7 @@ fn posterize_thresholds_strobe_vignette() {
 #[test]
 fn posterize_quantized_premultiplied_boundaries() {
     let Some(g) = crate::tests::gpu() else { return };
-    let spec = effectcraft_effects::find("ec.stylize.posterize").unwrap();
+    let spec = effectcraft_effects::builtin("ec.stylize.posterize").unwrap();
     for level in [4.0, 9.0] {
         let params = effectcraft_effects::Params { values: [("level".into(), n(level))].into() };
         let ctx =
@@ -77,7 +77,7 @@ fn posterize_quantized_premultiplied_boundaries() {
 #[test]
 fn arbitrary_map_signed_fractional_and_near_zero_wraps() {
     let Some(g) = crate::tests::gpu() else { return };
-    let spec = effectcraft_effects::find("ec.color.psarbitrarymap").unwrap();
+    let spec = effectcraft_effects::builtin("ec.color.psarbitrarymap").unwrap();
     for phase in [-1000.0, -20.5, 0.0, 40.0, 1000.0, 255.99999999999997] {
         let params = effectcraft_effects::Params {
             values: [
@@ -304,7 +304,7 @@ fn transform_motion_blur() {
 #[test]
 fn posterize_matches_the_cpu_on_every_8bpc_pair() {
     let Some(g) = crate::tests::gpu() else { return };
-    let spec = effectcraft_effects::find("ec.stylize.posterize").unwrap();
+    let spec = effectcraft_effects::builtin("ec.stylize.posterize").unwrap();
     let size = [256.0, 255.0];
     let mut params =
         effectcraft_effects::Params { values: spec.params.iter().map(|ps| (ps.id.to_string(), effectcraft_effects::default_value(ps, size))).collect() };

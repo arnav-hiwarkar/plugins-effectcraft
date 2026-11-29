@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use effectcraft_engine::effects::{self, Buf, EffectCtx, EffectEnv, EffectHost, Image, LayerPixels, Params, dynamic};
+use effectcraft_engine::effects::{self, Buf, EffectCtx, EffectEnv, EffectHost, Image, LayerPixels, Params};
 use effectcraft_engine::raster::AuxChannels;
 use effectcraft_engine::render::LayerCache;
 use serde_json::json;
@@ -88,15 +88,21 @@ impl EffectHost for CountedAux {
 
 #[test]
 fn a_banded_render_reads_each_rows_depth_from_one_source_and_its_margin_is_unknown() {
-    let _app = app("test.aux-bands", &[]);
-    let spec = effects::find("test.aux-bands.aux-depth").expect("the probe effect is registered");
+    let app = app("test.aux-bands", &[]);
+    let spec = app.session.effects.find("test.aux-bands.aux-depth").expect("the probe effect is registered");
     let (width, height) = (48u32, 300u32);
     let depth = (0..height).flat_map(|y| (0..width).map(move |_| y as f32 * 3.0)).collect();
     let host = CountedAux(AuxChannels { width, height, scale: 1.0, channels: vec![("Z".into(), depth)], ..Default::default() }, AtomicUsize::new(0));
     let size = [f64::from(width), f64::from(height)];
     let params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), effects::default_value(p, size))).collect() };
-    let ctx =
-        EffectCtx { params: &params, time: 0.0, layer_size: size, seed: 1, adjustment: false, env: EffectEnv { host: Some(&host), ..EffectEnv::default() } };
+    let ctx = EffectCtx {
+        params: &params,
+        time: 0.0,
+        layer_size: size,
+        seed: 1,
+        adjustment: false,
+        env: EffectEnv { effects: Some(&app.session.effects), host: Some(&host), ..EffectEnv::default() },
+    };
     let out = effects::apply(spec, &ctx, Buf { img: Image::new(width, height), offset: [3.0, 7.0], scale: 1.0 });
     let at = |y: u32| out.img.data[(y * width + 20) as usize][0];
     for y in [10, 100, 170, 299] {
@@ -104,7 +110,7 @@ fn a_banded_render_reads_each_rows_depth_from_one_source_and_its_margin_is_unkno
     }
     assert_eq!(at(2), 1.0e10 / 1000.0, "rows above the layer read the background depth");
     assert_eq!(host.1.load(Ordering::SeqCst), 1, "every band and the layout share one source");
-    let margin = dynamic::get(spec.id).and_then(|registered| registered.effect.margin.as_ref().map(|margin| margin(&ctx, 1.0)));
+    let margin = app.session.effects.get(spec.id).and_then(|registered| registered.effect.margin.as_ref().map(|margin| margin(&ctx, 1.0)));
     assert_eq!(margin, Some(None), "a layout that may read depth has no known margin");
 }
 

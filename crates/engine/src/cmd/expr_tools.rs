@@ -51,7 +51,7 @@ pub fn errors(s: &Session, cid: ItemId, t: Tick) -> Vec<ExprError> {
 /// #3231). `expr.errors`, `prop.get`, [`Session::expression_errors`] and the script value query
 /// all evaluate through this one context.
 pub fn eval_ctx<'a>(s: &'a Session, cid: ItemId, comp: &'a Comp, t: Tick) -> EvalCtx<'a> {
-    EvalCtx { footage: Some(s.footage.as_ref()), expr: s.expr.as_deref(), ..EvalCtx::new(&s.project, cid, comp, t) }
+    EvalCtx { footage: Some(s.footage.as_ref()), expr: s.expr.as_deref(), effects: Some(&s.effects), ..EvalCtx::new(&s.project, cid, comp, t) }
 }
 
 /// The effect instance holding property `uid` of `layer` and the parameter's spec id in it

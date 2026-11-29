@@ -69,9 +69,9 @@ fn comp_with(id: Option<&str>, vals: &[(&str, Value)], solid: bool) -> (Project,
     let mut l = build::layer(&mut p, &comp, "a", src, (64, 64), None);
     l.out_point = Tick::from_seconds_f64(1.0);
     if let Some(id) = id {
-        let spec = effectcraft_effects::find(id).unwrap();
+        let spec = effectcraft_effects::builtin(id).unwrap();
         let mut next = p.next_id;
-        let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [64.0, 64.0]);
+        let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [64.0, 64.0]);
         p.next_id = next;
         for (k, v) in vals {
             g.prop_mut(k).unwrap_or_else(|| panic!("{k}")).value = v.clone();
@@ -481,9 +481,9 @@ fn audio_spectrum_follows_time_through_the_layer_cache() {
     let a = build::layer(&mut p, &comp, "a", LayerSource::Footage { item: audio }, (64, 64), None);
     let sid = p.add_item("S", effectcraft_color::Label::Red, None, ItemKind::Solid(Solid { color: [0.0; 3], width: 64, height: 64, pixel_aspect: 1.0 }));
     let mut s = build::layer(&mut p, &comp, "s", LayerSource::Solid { item: sid }, (64, 64), None);
-    let spec = effectcraft_effects::find("ec.generate.audiospectrum").unwrap();
+    let spec = effectcraft_effects::builtin("ec.generate.audiospectrum").unwrap();
     let mut next = p.next_id;
-    let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), spec.name, [64.0, 64.0]);
+    let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [64.0, 64.0]);
     p.next_id = next;
     g.prop_mut("audioLayer").unwrap().value = Value::Layer(Some(a.id.0));
     s.props.sub_mut("effects").unwrap().children.push(g.into());
