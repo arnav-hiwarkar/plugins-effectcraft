@@ -416,3 +416,16 @@ fn save_a_copy_asks_the_save_hook() {
     let noted = f.s.drain_events().into_iter().any(|e| matches!(e, crate::Event::Toast { message, .. } if message == "Tidy: unused footage"));
     assert!(noted, "the save hook's note is shown");
 }
+
+#[test]
+fn an_export_vetoed_by_a_hook_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("frame.bin").to_string_lossy().into_owned();
+    let mut s = crate::Session { plugins: crate::plugin_hooks::Asks::side(refuse_exports), ..Default::default() };
+    let refused = s.write_output(&path, b"pixels").unwrap_err().to_string();
+    assert!(refused.contains("Watermark Guard: no watermark yet"), "{refused}");
+    assert!(!std::path::Path::new(&path).exists(), "the vetoed export left a file");
+    s.plugins = None;
+    s.write_output(&path, b"pixels").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"pixels");
+}

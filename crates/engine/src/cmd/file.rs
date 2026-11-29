@@ -148,9 +148,11 @@ pub(crate) fn project_json(
 }
 
 fn save_to(s: &mut Session, path: &str) -> Result<Value> {
-    s.plugins_before_save(path);
     let json = file_text(s, path)?;
-    s.services.write_file(path, json.as_bytes()).map_err(|e| EngineError::Other(format!("cannot write {path}: {e}")))?;
+    let objections = s.guarded().save(path, json.as_bytes()).map_err(|refused| EngineError::Other(refused.to_string()))?;
+    for objection in objections.iter().flat_map(|told| told.lines()) {
+        s.toast(objection);
+    }
     s.path = Some(path.to_string());
     s.mark_saved();
     s.note_project_path(path);

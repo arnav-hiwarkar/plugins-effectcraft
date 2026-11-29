@@ -1,3 +1,6 @@
+use craft_plugin::{HookKind, HookReply};
+use craft_plugin_adapter::Guarded;
+
 use crate::Session;
 
 /// When the app tells or asks its plugins about a project or the files it writes.
@@ -62,6 +65,24 @@ impl PluginSide for Asks {
 }
 
 impl Session {
+    /// The one writer of a file the plugins are asked about first: an export a plugin vetoes writes nothing, and a
+    /// save goes ahead and answers the objections, one to a line.
+    pub(crate) fn guarded(&self) -> Guarded<impl FnMut(HookKind, &str) -> HookReply + '_, impl FnMut(&str, &[u8]) -> Result<(), String> + '_> {
+        let ask = move |kind: HookKind, path: &str| {
+            let hook = match kind {
+                HookKind::BeforeSave => PluginHook::BeforeSave,
+                HookKind::BeforeExport => PluginHook::BeforeExport,
+                HookKind::AfterOpen => PluginHook::AfterOpen,
+                HookKind::BeforeClose => PluginHook::BeforeClose,
+                HookKind::AfterRender => PluginHook::AfterRender,
+            };
+            let vetoes: Vec<String> = self.plugin_vetoes(hook, [path]).iter().map(ToString::to_string).collect();
+            if vetoes.is_empty() { HookReply::Continue } else { HookReply::Veto { reason: vetoes.join("\n") } }
+        };
+        let write = move |path: &str, bytes: &[u8]| self.services.write_file(path, bytes).map_err(|e| format!("cannot write {path}: {e}"));
+        Guarded::new(ask, write)
+    }
+
     /// Asks the plugins before a save to `path`. A save always goes ahead; each veto shows as a notice.
     pub(crate) fn plugins_before_save(&mut self, path: &str) {
         for veto in self.plugin_vetoes(PluginHook::BeforeSave, [path]) {
