@@ -20,19 +20,13 @@ fn bench(kind: Kind, label: &str) {
     let bundle = bundle(kind);
     let loaded = scenario.load(&bundle);
     let cold = loaded.timed(90).1;
-    println!("{label}: cold frame 90 (catch-up from frame 0): layout {:.1} ms, render {:.1} ms", cold[0], cold[1]);
+    println!("{label}: cold frame 90 (catch-up from frame 0): {cold:.1} ms");
     let loaded = scenario.load(&bundle);
     (0..80).for_each(|f| {
         loaded.timed(f);
     });
-    let times: Vec<_> = (80..100).map(|f| loaded.timed(f).1).collect();
-    let mean = |pick: fn(&[f64; 2]) -> f64| times.iter().map(pick).sum::<f64>() / times.len() as f64;
-    println!(
-        "{label}: 1920x1080, ~20k live particles, frames 80..100 in order: layout {:.1} ms + render {:.1} ms = {:.1} ms per frame",
-        mean(|t| t[0]),
-        mean(|t| t[1]),
-        mean(|t| t[0] + t[1])
-    );
+    let times: Vec<f64> = (80..100).map(|f| loaded.timed(f).1).collect();
+    println!("{label}: 1920x1080, ~20k live particles, frames 80..100 in order: {:.1} ms per frame", times.iter().sum::<f64>() / times.len() as f64);
 }
 
 fn main() {
