@@ -866,6 +866,56 @@ impl<'a> Renderer<'a> {
         effectcraft_effects::flatten_params(g, &mut |pr| ctx.value(layer, pr))
     }
 
+    fn layer_env<'e>(
+        &self,
+        ctx: &EvalCtx,
+        layer: &Layer,
+        masks: &'e [effectcraft_effects::MaskShape],
+        host: &'e dyn effectcraft_effects::EffectHost,
+    ) -> EffectEnv<'e>
+    where
+        'a: 'e,
+    {
+        EffectEnv {
+            masks,
+            host: Some(host),
+            comp_time: ctx.time.seconds(),
+            frame_rate: ctx.comp.frame_rate.as_f64(),
+            effect_index: 0,
+            working_space: self.pipe.space,
+            working_linear: self.pipe.linear,
+            float_depth: self.pipe.levels.is_none(),
+            shutter: self.mb_on(ctx, layer).then_some((ctx.comp.shutter_angle, ctx.comp.shutter_phase, ctx.comp.motion_blur_samples)),
+            layer_span: crate::eval::layer_span(self.project, layer),
+            comp: Some(effectcraft_effects::CompFrame {
+                pixel_aspect: ctx.comp.pixel_aspect,
+                duration: ctx.comp.duration.seconds(),
+                layer_in_out: [layer.in_point.seconds(), layer.out_point.seconds()],
+            }),
+            instance: 0,
+            quantize_output: None,
+            input_quantized: false,
+            effects: Some(self.effects),
+        }
+    }
+
+    pub fn with_effect_ctx<T>(&self, ctx: &EvalCtx, layer: &Layer, index: usize, run: impl FnOnce(&EffectCtx) -> T) -> Option<T> {
+        let group = layer.effects()?.groups().nth(index).filter(|group| group.enabled && matches!(group.kind, GroupKind::Effect { .. }))?;
+        let params = self.effect_params(ctx, layer, group);
+        let masks = masks::shapes(ctx, layer);
+        let host = FxHost { r: self, ctx, layer, origin: [0.0; 2], index, original: None, shown: None };
+        let env = EffectEnv { effect_index: index, instance: effect_instance(layer, group), ..self.layer_env(ctx, layer, &masks, &host) };
+        let time = layer.layer_time(ctx.time).seconds();
+        let effect =
+            EffectCtx { params: &params, time, layer_size: ctx.effect_bounds(layer).0, seed: group.uid as u32, adjustment: layer.switches.adjustment, env };
+        Some(run(&effect))
+    }
+
+    pub fn layer_cache_key(&self, ctx: &EvalCtx, layer: &Layer) -> Option<u64> {
+        let key = cache::layer_key(self.effects, ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer));
+        self.content_key(ctx, layer, self.clipped_key(ctx, layer, key))
+    }
+
     pub(crate) fn apply_effects(&self, ctx: &EvalCtx, layer: &Layer, buf: Buf, adjustment: bool) -> Buf {
         self.apply_effects_timed(ctx, layer, buf, EffectStack { adjustment, limit: usize::MAX, origin: [0.0; 2], shown: None }, None)
     }
@@ -956,27 +1006,7 @@ impl<'a> Renderer<'a> {
             });
         }
         let host = FxHost { r: self, ctx, layer, origin, index: 0, original: original.as_ref(), shown: None };
-        let env = EffectEnv {
-            masks: &mask_shapes,
-            host: Some(&host),
-            comp_time: ctx.time.seconds(),
-            frame_rate: ctx.comp.frame_rate.as_f64(),
-            effect_index: 0,
-            working_space: self.pipe.space,
-            working_linear: self.pipe.linear,
-            float_depth: self.pipe.levels.is_none(),
-            shutter: self.mb_on(ctx, layer).then_some((ctx.comp.shutter_angle, ctx.comp.shutter_phase, ctx.comp.motion_blur_samples)),
-            layer_span: crate::eval::layer_span(self.project, layer),
-            comp: Some(effectcraft_effects::CompFrame {
-                pixel_aspect: ctx.comp.pixel_aspect,
-                duration: ctx.comp.duration.seconds(),
-                layer_in_out: [layer.in_point.seconds(), layer.out_point.seconds()],
-            }),
-            instance: 0,
-            quantize_output: None,
-            input_quantized: false,
-            effects: Some(self.effects),
-        };
+        let env = self.layer_env(ctx, layer, &mask_shapes, &host);
         // Video effects in stack order (index, group, spec); disabled and audio effects skipped.
         let stack: Vec<(usize, &effectcraft_project::PropGroup, &'static effectcraft_effects::EffectSpec)> = fx
             .groups()
@@ -1636,8 +1666,8 @@ impl<'a> Renderer<'a> {
     }
 
     fn content_cache_key(&self, ctx: &EvalCtx, layer: &Layer) -> Option<u64> {
-        let key = self.cache.and_then(|_| cache::layer_key(self.effects, ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer)));
-        self.content_key(ctx, layer, self.clipped_key(ctx, layer, key))
+        self.cache?;
+        self.layer_cache_key(ctx, layer)
     }
 
     /// [`Self::content_buf`], its cache key and the source files it was made of.

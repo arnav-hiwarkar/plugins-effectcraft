@@ -193,6 +193,10 @@ impl EffectHost for FxHost<'_, '_, '_> {
         self.r.layer_aux(self.ctx, self.layer)
     }
 
+    fn aux_for(&self, need: &effectcraft_raster::channels3d::AuxNeed) -> Option<Arc<effectcraft_raster::AuxChannels>> {
+        self.r.layer_aux_with(self.ctx, self.layer, need)
+    }
+
     fn params_at(&self, layer_time: f64) -> Option<Params> {
         let g = self.layer.effects()?.groups().nth(self.index)?;
         let ctx = self.ctx.at(self.layer.comp_time(Tick::from_seconds_f64(layer_time)));

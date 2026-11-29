@@ -4619,7 +4619,7 @@ fn background_menus(app: &mut EffectcraftApp, ui: &mut egui::Ui, g: &mut Rw) {
                 ui.close();
             }
             let prefix = format!("timeline.context.{area}");
-            if let Some(params) = crate::menus::plugin_context_section(ui, &app.session.plugin_items, PluginContext::Timeline, &mut app.auto, &prefix) {
+            if let Some(params) = crate::menus::plugin_context_section(ui, &app.session.plugin_items, PluginContext::Timeline, None, &mut app.auto, &prefix) {
                 actions.push(("plugin.run".into(), params));
             }
         });
@@ -5692,7 +5692,9 @@ fn layer_context_menu(
     let caps = LayerMenuCaps { source: caps.source || any_source, ..caps };
     crate::widgets::context_menu(resp, |ui| {
         layer_menu(ui, &app.session.effects, &targets, caps, (&mut app.auto, "timeline.layerMenu"), actions);
-        if let Some(params) = crate::menus::plugin_context_section(ui, &app.session.plugin_items, PluginContext::Layers, &mut app.auto, "timeline.layerMenu") {
+        if let Some(params) =
+            crate::menus::plugin_context_section(ui, &app.session.plugin_items, PluginContext::Layers, Some(layer.id.0), &mut app.auto, "timeline.layerMenu")
+        {
             actions.push(("layer.select".into(), json!({"layers": targets})));
             actions.push(("plugin.run".into(), params));
         }

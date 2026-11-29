@@ -66,7 +66,7 @@ fn only_layer(project: &Project, comp: ItemId, layer: LayerId, video: bool) -> R
     Ok(solo)
 }
 
-pub(crate) struct SessionHost<'a> {
+pub struct SessionHost<'a> {
     session: &'a mut Session,
     plugin: &'a Loaded,
     schema: std::sync::Arc<Schema>,

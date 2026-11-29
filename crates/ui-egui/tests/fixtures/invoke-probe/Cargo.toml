@@ -1,0 +1,13 @@
+[package]
+name = "invoke-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+craft-plugin = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "85982bbafa479eb0733e019fcd71c276dabb961c" }
+
+[workspace]

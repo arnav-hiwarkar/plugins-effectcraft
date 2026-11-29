@@ -196,8 +196,14 @@ pub fn invoke(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, params: V
         return frontend(app, ctx, id, params);
     }
     if id == "plugin.run" {
+        let from: craft_plugin::Trigger = params.get("from").and_then(|from| serde_json::from_value(from.clone()).ok()).unwrap_or_default();
+        if from == craft_plugin::Trigger::Automation {
+            return app.session.execute(id, params).map_err(|error| error.to_string());
+        }
+        let clicked = params.get("clicked").and_then(Value::as_u64).map(craft_plugin::NodeRef);
+        let invoke = effectcraft_plugin::invoke_of(&app.session, from, clicked, Value::Null);
         let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
-        return app.plugin_ui.panels.command(&app.session, text("plugin"), text("command")).map(|()| Value::Null);
+        return app.plugin_ui.panels.command(&app.session, text("plugin"), text("command"), invoke).map(|()| Value::Null);
     }
     if id == "plugin.press" {
         let number = |key: &str| params.get(key).and_then(Value::as_u64).ok_or_else(|| format!("`plugin.press` needs `{key}`, a number"));
