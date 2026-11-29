@@ -422,10 +422,12 @@ fn set_mask(session: &mut Session, (comp, layer, mask): (ItemId, LayerId, u64), 
 
 fn new_layer(session: &mut Session, comp: ItemId, props: &[(PropPath, DocValue)], made: &[DocMade]) -> Result<DocMade, String> {
     let mut params = json!({"comp": comp.0});
-    if let Some(name) = word(given(props, "name")) {
+    let name = word(given(props, "name"));
+    let kind = word(given(props, "kind")).unwrap_or("null");
+    if let Some(name) = name.filter(|_| kind != "footage") {
         params["name"] = json!(name);
     }
-    let command = match word(given(props, "kind")).unwrap_or("null") {
+    let command = match kind {
         "null" => "layer.newNull",
         "solid" => {
             if let Some(DocValue::Color(colour)) = given(props, "solid_colour") {
@@ -458,6 +460,9 @@ fn new_layer(session: &mut Session, comp: ItemId, props: &[(PropPath, DocValue)]
     let layer = result.get("layer").and_then(Json::as_u64).ok_or_else(|| format!("`{command}` did not say which layer it made"))?;
     if session.project.comp(comp).and_then(|comp| comp.layer(LayerId(layer))).is_none() {
         return Err("EffectCraft makes a layer in the open composition only".into());
+    }
+    if let Some(name) = name.filter(|_| kind == "footage") {
+        run(session, "layer.rename", json!({"comp": comp.0, "layer": layer, "name": name}))?;
     }
     Ok(DocMade::Node(NodeRef(layer)))
 }

@@ -620,7 +620,7 @@ mod edits {
     }
 
     #[test]
-    fn a_layer_moves_within_its_composition_and_not_into_another() {
+    fn a_layer_moves_within_its_composition_and_into_another() {
         let mut doc = doc();
         let (solid, null) = (doc.solid, doc.null);
         let comp = doc.comp;
@@ -636,8 +636,10 @@ mod edits {
 
         let made = apply(&mut doc, "Other", vec![create(motion::COMP, ROOT, vec![("name", text("Other"))])]).unwrap();
         let DocMade::Node(other) = made[0] else { panic!("{made:?}") };
-        assert!(apply(&mut doc, "Across", vec![DocOp::Move { node: solid.into(), parent: other.into(), index: None }]).is_err());
-        assert_eq!(index(&mut doc, solid), layer_count(&doc) as i64);
+        let layers = layer_count(&doc);
+        apply(&mut doc, "Across", vec![DocOp::Move { node: solid.into(), parent: other.into(), index: None }]).unwrap();
+        assert_eq!((parent_of(&mut doc, solid), layers_of(&mut doc, other)), (Some(other), vec![solid]), "the layer is in the other composition");
+        assert_eq!(layer_count(&doc), layers - 1, "and no longer in its own");
     }
 
     #[test]
@@ -811,7 +813,8 @@ mod edits {
         let mut doc = doc();
         let (comp, solid, null) = (doc.comp, doc.solid, doc.null);
         let follower = NodeRef(doc.s.execute_checked("layer.newNull", json!({"name": "Follower"})).unwrap()["layer"].as_u64().unwrap());
-        doc.s.execute_checked("layer.setParent", json!({"layers": [follower.0], "parent": null.0})).unwrap();
+        let control = null.0;
+        doc.s.execute_checked("layer.setParent", json!({"layers": [follower.0], "parent": control})).unwrap();
         let (steps, layers) = (undo_steps(&doc), layer_count(&doc));
 
         let ops = vec![
