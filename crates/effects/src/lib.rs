@@ -658,6 +658,10 @@ pub trait EffectHost: Sync {
     fn aux(&self) -> Option<std::sync::Arc<AuxChannels>> {
         None
     }
+
+    fn aux_for(&self, _need: &effectcraft_raster::channels3d::AuxNeed) -> Option<std::sync::Arc<AuxChannels>> {
+        None
+    }
     /// The composition's camera and first light relative to the effect's layer (Card
     /// Dance / Shatter / Card Wipe's Comp Camera and First Comp Light). `None` when unknown.
     fn comp_scene(&self) -> Option<CompScene> {

@@ -507,7 +507,10 @@ impl RenderHost<'_, '_> {
     }
 
     fn host_aux(&mut self, channels: &[Channel], rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<AuxPlanes>, String> {
-        let Some(aux) = source_aux(self.aux, self.ctx) else { return Ok(None) };
+        let wanted: Vec<AuxLookup> = channels.iter().flat_map(aux_lookups).collect();
+        let held = source_aux(self.aux, self.ctx).filter(|aux| wanted.iter().all(|lookup| aux_plane(aux, lookup).is_some()));
+        let asked = || self.ctx.env.host.and_then(|host| host.aux_for(&channels3d::AuxNeed::Lookups(wanted.clone())));
+        let Some(aux) = held.or_else(asked).or_else(|| source_aux(self.aux, self.ctx)) else { return Ok(None) };
         let Grid { width: frame_width, height: frame_height, offset, scale } = self.grid;
         let [width, height] = size.unwrap_or([frame_width, frame_height]);
         let [first, count] = rows.unwrap_or([0, height]);

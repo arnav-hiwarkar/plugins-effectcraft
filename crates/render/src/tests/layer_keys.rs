@@ -214,3 +214,22 @@ fn a_layers_cache_key_is_known_without_a_cache_and_changes_with_its_effects() {
     layer(&mut p, cid).props.prop_mut("effects/#2/rgb").unwrap().value = Value::Str("0,0 0.5,0.7 1,1".into());
     assert_ne!(renderer_key(&p, cid), base, "an effect edit changes it");
 }
+
+#[test]
+fn a_file_parameter_edited_on_disk_changes_the_layers_key() {
+    let file = std::env::temp_dir().join(format!("ec-file-param-{}.bin", std::process::id()));
+    std::fs::write(&file, [1u8, 2, 3]).unwrap();
+    let (mut p, cid) = scene();
+    let mut prop = layer(&mut p, cid).props.prop("effects/#1/blurriness").unwrap().clone();
+    prop.uid = 9_999;
+    prop.match_id = "table".into();
+    prop.value = Value::Str(file.to_string_lossy().into_owned());
+    prop.keys.clear();
+    prop.ui = effectcraft_project::ParamUi::File { filters: Vec::new() };
+    layer(&mut p, cid).props.group_mut("effects/#1").unwrap().children.push(prop.into());
+    let before = key(&p, cid);
+    std::fs::write(&file, [9u8, 9, 9, 9]).unwrap();
+    let after = key(&p, cid);
+    let _ = std::fs::remove_file(&file);
+    assert_ne!(before, after, "the bytes a file parameter names are part of the key");
+}
