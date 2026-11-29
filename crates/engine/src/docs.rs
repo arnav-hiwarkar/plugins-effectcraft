@@ -10,7 +10,7 @@ use craft_plugin::doc_core::motion;
 use craft_plugin::doc_core::{
     CatalogueItem, CatalogueKind, DocInfo, DocRead, DocValue, Filter, Key, NodeInfo, NodeRef, PropPath, PropSpec, PropType, Schema, Seg, Time, Unit,
 };
-use effectcraft_keyframe::{Interp, Keyframe, Value};
+use effectcraft_keyframe::{Interp, Value};
 use effectcraft_project::{GroupKind, Item, ItemId, ItemKind, Layer, LayerId, LayerSource, Marker, ParamUi, Project, PropGroup, Property};
 
 use crate::Session;
@@ -538,11 +538,21 @@ fn interp(interp: Interp) -> DocValue {
     })
 }
 
-/// A keyframe of `layer` as the motion family reads it back: its time in the composition's seconds, an ease's
-/// influence in percent, the spatial tangents it was given (none when the app works them out), and its flags.
-pub(crate) fn key(layer: &Layer, key: &Keyframe) -> Option<Key> {
+/// How many of a layer's own seconds pass in one second of its composition: speeds the project keeps per layer
+/// second are multiplied by it to be per composition second.
+pub(crate) fn pace(layer: &Layer) -> f64 {
+    100.0 / layer.effective_stretch()
+}
+
+/// The key at `at` of `prop` on `layer` as the motion family reads it back. Its time is in the composition's
+/// seconds and its speeds are per composition second, an ease's influence is in percent, and its spatial tangents
+/// are given only when they are its own. With it comes what the app knows of the key: whether the property is
+/// spatial, the length of the path to the next key, and the eases that play while its ease is automatic.
+pub(crate) fn key(layer: &Layer, prop: &Property, at: usize) -> Option<Key> {
+    let key = prop.keys.get(at)?;
+    let pace = pace(layer);
     let pair = |first: DocValue, second: DocValue| DocValue::List(vec![first, second]);
-    let ease = |side: &effectcraft_keyframe::Ease| point(side.speed, side.influence * 100.0);
+    let ease = |side: &effectcraft_keyframe::Ease| point(side.speed * pace, side.influence * 100.0);
     let mut more = BTreeMap::from([("interp".to_string(), pair(interp(key.in_interp), interp(key.out_interp)))]);
     let eases: Vec<DocValue> = key.in_ease.iter().zip(&key.out_ease).map(|(coming, going)| pair(ease(coming), ease(going))).collect();
     if !eases.is_empty() {
@@ -556,7 +566,20 @@ pub(crate) fn key(layer: &Layer, key: &Keyframe) -> Option<Key> {
             more.insert(name.into(), DocValue::Bool(true));
         }
     }
-    Some(Key { time: Time::Seconds(layer.comp_time(key.time).seconds()), value: doc_value(&key.value)?, more })
+    let spatial = prop.spatial && matches!(key.value, Value::Vec2(_) | Value::Vec3(_));
+    let between = at > 0 && at + 1 < prop.keys.len();
+    let played = |dimension: usize, out: bool| {
+        let side = effectcraft_keyframe::effective_ease(&prop.keys, at, dimension, spatial, out);
+        craft_plugin::doc::Ease { speed: side.speed * pace, influence: side.influence * 100.0 }
+    };
+    let dimensions = if spatial { 1 } else { key.value.components().len() };
+    let info = motion::KeyInfo {
+        spatial,
+        path_length: (spatial && at + 1 < prop.keys.len()).then(|| effectcraft_keyframe::spatial_segment_length(&prop.keys, at)),
+        auto_ease: (key.auto_bezier && between).then(|| (0..dimensions).map(|dimension| [played(dimension, false), played(dimension, true)]).collect()),
+    };
+    let told = Key { time: Time::Seconds(layer.comp_time(key.time).seconds()), value: doc_value(&key.value)?, more };
+    Some(motion::with_info(told, &info))
 }
 
 /// The property a path names under a layer or an effect node.
@@ -633,7 +656,7 @@ pub fn read(session: &mut Session, own: Option<NodeRef>, read: &DocRead) -> Resu
         }
         DocRead::Keys { node, prop } => {
             let (layer, found) = property(&project, *node, prop).ok_or_else(|| format!("node {} has no such property", node.0))?;
-            DocInfo::Keys(found.keys.iter().filter_map(|held| key(layer, held)).collect())
+            DocInfo::Keys((0..found.keys.len()).filter_map(|at| key(layer, found, at)).collect())
         }
         DocRead::Find { kind, under, where_ } => {
             let mut found = Vec::new();

@@ -709,4 +709,53 @@ mod edits {
         apply(&mut doc, "Rewrite", vec![rewrite(keys)]).unwrap();
         assert_eq!(kept(&doc), before, "a key written without tangents keeps the ones it had");
     }
+
+    #[test]
+    fn a_key_on_a_stretched_offset_layer_is_read_per_composition_second_with_what_the_app_knows_of_it() {
+        let mut doc = doc();
+        let solid = doc.solid;
+        for (time, x) in [(0, 10), (1, 30), (2, 50)] {
+            doc.s.execute_checked("prop.addKey", json!({"layer": solid.0, "path": "transform/position", "time": time, "value": [x, 18, 0]})).unwrap();
+        }
+        in_layer(&mut doc, solid, |layer| {
+            let keys = &mut layer.props.find_mut(layer.props.prop("transform/position").unwrap().uid).unwrap().keys;
+            keys[1].auto_bezier = true;
+            (keys[0].out_interp, keys[0].in_ease, keys[0].out_ease) =
+                (effectcraft_keyframe::Interp::Bezier, vec![Default::default()], vec![Default::default()]);
+            keys[0].out_ease[0].speed = 12.0;
+        });
+        let stored = held(&doc, solid, "transform/position");
+        let seconds = |key: &Key| match key.time {
+            Time::Seconds(seconds) => seconds,
+            other => panic!("{other:?}"),
+        };
+        let out_speed = |key: &Key| motion::motion_key(key).unwrap().ease[0][1].speed;
+        let plain = read_keys(&mut doc, solid, "transform/position");
+        let plain_info: Vec<motion::KeyInfo> = plain.iter().map(motion::key_info).collect();
+        assert!(plain_info.iter().all(|info| info.spatial), "position moves along a path");
+        assert!(plain_info[0].path_length.is_some_and(|length| length > 0.0) && plain_info[2].path_length.is_none(), "{plain_info:?}");
+        assert!(plain_info[0].auto_ease.is_none() && plain_info[2].auto_ease.is_none(), "only a key between two others plays an automatic ease");
+        let auto = plain_info[1].auto_ease.clone().expect("the middle key's ease is automatic");
+        assert_eq!(auto.len(), 1, "one ease for the whole path");
+        assert!(auto[0][0].speed > 0.0 && auto[0][0].influence > 1.0, "{auto:?}");
+        assert!(read_keys(&mut doc, solid, "transform/opacity").iter().all(|key| motion::key_info(key) == motion::KeyInfo::default()));
+
+        in_layer(&mut doc, solid, |layer| (layer.start_time, layer.stretch) = (Tick::from_seconds_f64(1.0), 200.0));
+        let slow = read_keys(&mut doc, solid, "transform/position");
+        let slow_info: Vec<motion::KeyInfo> = slow.iter().map(motion::key_info).collect();
+        for (slow, plain) in slow.iter().zip(&plain) {
+            assert!((seconds(slow) - (1.0 + 2.0 * seconds(plain))).abs() < 1e-9, "a key is where the stretched layer plays it");
+        }
+        let slow_auto = slow_info[1].auto_ease.clone().unwrap();
+        assert!((slow_auto[0][1].speed - auto[0][1].speed / 2.0).abs() < 1e-9, "at half the pace the path is crossed at half the speed");
+        assert!((slow_auto[0][1].influence - auto[0][1].influence).abs() < 1e-9);
+        assert!((out_speed(&slow[0]) - out_speed(&plain[0]) / 2.0).abs() < 1e-9);
+        assert_eq!(slow_info[0].path_length, plain_info[0].path_length, "the path is as long as it was");
+
+        let rewrite = DocOp::SetKeys { node: solid.into(), prop: "transform/position".into(), keys: slow, replace: true };
+        apply(&mut doc, "Rewrite", vec![rewrite]).unwrap();
+        let after = held(&doc, solid, "transform/position");
+        assert_eq!(after.iter().map(|key| key.time).collect::<Vec<_>>(), stored.iter().map(|key| key.time).collect::<Vec<_>>());
+        assert!((after[0].out_ease[0].speed - stored[0].out_ease[0].speed).abs() < 1e-9, "keys written back as read are the keys the layer had");
+    }
 }

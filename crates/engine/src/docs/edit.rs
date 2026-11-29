@@ -133,10 +133,11 @@ fn both(value: Option<&DocValue>) -> Option<(&DocValue, &DocValue)> {
     }
 }
 
-/// The keyframe `key` asks for at the layer time `time`. `was` is the key the property has there now: what the
+/// The keyframe `key` asks for at the layer time `time`, on a layer whose seconds pass `pace` to one of the
+/// composition's, so a speed given per composition second is kept per layer second. `was` is the key the property has there now: what the
 /// motion family does not carry (its label, its mute, how its tangents join) stays as it is, and so do its
 /// spatial tangents when `key` gives none.
-fn keyframe(key: &Key, time: Tick, like: &Value, made: &[DocMade], was: Option<&Keyframe>) -> Result<Keyframe, String> {
+fn keyframe(key: &Key, (time, pace): (Tick, f64), like: &Value, made: &[DocMade], was: Option<&Keyframe>) -> Result<Keyframe, String> {
     let mut frame = Keyframe::new(time, held(&key.value, like, made)?);
     if let Some(was) = was {
         (frame.label, frame.muted, frame.spatial_continuous) = (was.label, was.muted, was.spatial_continuous);
@@ -146,7 +147,7 @@ fn keyframe(key: &Key, time: Tick, like: &Value, made: &[DocMade], was: Option<&
         (frame.in_interp, frame.out_interp) = (interp(coming).unwrap_or_default(), interp(going).unwrap_or_default());
     }
     let ease = |value: &DocValue| match value {
-        DocValue::Point(point) if point.len() == 2 => Some(Ease { speed: point[0], influence: point[1] / 100.0 }),
+        DocValue::Point(point) if point.len() == 2 => Some(Ease { speed: point[0] / pace, influence: point[1] / 100.0 }),
         _ => None,
     };
     if let Some(DocValue::List(eases)) = key.more.get("ease") {
@@ -607,9 +608,10 @@ fn apply(
             let (keys, replace, made) = (keys.clone(), *replace, made.to_vec());
             change(session, "Set Keyframes", move |project| {
                 let layer = layer_mut(project, at.0, at.1)?;
+                let pace = super::pace(layer);
                 let times = keys.iter().map(|key| seconds(key.time).map(|time| layer.layer_time(time))).collect::<Result<Vec<Tick>, String>>()?;
                 let prop = layer.props.find_mut(at.2).ok_or("the property left the layer")?;
-                let frame = |(key, time): (&Key, Tick)| keyframe(key, time, &prop.value, &made, prop.keys.iter().find(|was| was.time == time));
+                let frame = |(key, time): (&Key, Tick)| keyframe(key, (time, pace), &prop.value, &made, prop.keys.iter().find(|was| was.time == time));
                 let frames = keys.iter().zip(times).map(frame).collect::<Result<Vec<_>, String>>()?;
                 if replace {
                     prop.keys.clear();
