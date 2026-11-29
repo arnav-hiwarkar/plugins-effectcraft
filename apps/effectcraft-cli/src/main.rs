@@ -19,7 +19,8 @@
 //!     [--keyint FRAMES] [--webm-codec vp9|av1] [--audio-bitrate KBPS] [--opus-app audio|voice]
 //!     [--exr-compression none|rle|zips|zip|piz|pxr24|b44|b44a|dwaa|dwab] [--exr-depth half|float]
 //!     (a relative --out is relative to the working directory; --queue outputs follow the project's own settings)
-//!     [--progress]  report progress on stderr when it is not a terminal, up to four lines a second:
+//!     [--progress]  report progress on stderr when it is not a terminal, up to four lines a second
+//!     and where the render got to when it ends:
 //!     `progress <frames done> <frames total> <seconds elapsed> <seconds left, or - when unknown>`
 //! effectcraft-cli render --template T.ectemplate [--values V.json] --out FILE
 //! effectcraft-cli render-frame --template T.ectemplate [--values V.json] [--time S] [--out F.png]
@@ -924,6 +925,11 @@ fn from_cwd(path: &str) -> Result<String, Failure> {
     std::path::absolute(path).map(|p| p.to_string_lossy().into_owned()).map_err(|e| Failure::Error(format!("render: cannot resolve --out {path}: {e}")))
 }
 
+fn progress_line(p: &effectcraft_engine::JobState) {
+    let left = p.remaining.map_or_else(|| "-".to_string(), |r| format!("{r:.1}"));
+    note!("progress {} {} {:.1} {left}", p.done, p.total, p.item_elapsed);
+}
+
 /// `render`: queue `--comp` (or the active comp) with the given settings unless `--queue`, then
 /// render the queue with a progress line on stderr. Fails if any item fails.
 fn render(args: &Args, json_out: bool) -> Result<(), Failure> {
@@ -1020,19 +1026,18 @@ fn render(args: &Args, json_out: bool) -> Result<(), Failure> {
     let tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
     // `--progress`: one line per update for a program reading stderr (a terminal gets the live line).
     let lines = args.flag("--progress") && !tty;
-    let (mut last_line, mut last_done) = (std::time::Instant::now(), u64::MAX);
+    let (mut last_line, mut reported) = (std::time::Instant::now(), None);
     while s.is_rendering() {
         std::thread::sleep(std::time::Duration::from_millis(100));
         effectcraft_plugin::pump(&mut s);
         if lines
             && last_line.elapsed() >= std::time::Duration::from_millis(250)
             && let Some(p) = s.render_progress()
-            && p.done != last_done
+            && reported != Some((p.done, p.total))
         {
             last_line = std::time::Instant::now();
-            last_done = p.done;
-            let left = p.remaining.map_or_else(|| "-".to_string(), |r| format!("{r:.1}"));
-            note!("progress {} {} {:.1} {left}", p.done, p.total, p.item_elapsed);
+            reported = Some((p.done, p.total));
+            progress_line(&p);
         }
         if tty && let Some(p) = s.render_progress() {
             let left = p.remaining.map(|r| format!(", ~{r:.1}s left")).unwrap_or_default();
@@ -1050,6 +1055,13 @@ fn render(args: &Args, json_out: bool) -> Result<(), Failure> {
         s.poll_render();
     }
     s.poll_render();
+    if lines
+        && let Some(p) = &s.last_render
+        && p.total > 0
+        && reported != Some((p.done, p.total))
+    {
+        progress_line(p);
+    }
     if tty {
         note!();
     }

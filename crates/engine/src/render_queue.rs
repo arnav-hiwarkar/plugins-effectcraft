@@ -849,6 +849,7 @@ impl Session {
                 self.events.push(Event::Frontend { command: "renderQueue.notify".into(), params: serde_json::json!({"message": msg, "error": failed > 0}) });
             }
             self.events.push(Event::Toast { message: msg, error: failed > 0 });
+            self.last_render = Some(st);
             completed = Some(job.shared);
         }
         for (id, path) in post {

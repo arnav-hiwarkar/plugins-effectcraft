@@ -149,6 +149,7 @@ pub struct Session {
     pub storage_quota: Option<Arc<dyn effectcraft_project::render_queue::StorageQuota>>,
     /// The running (or finished, not yet polled) render.
     pub render_job: Option<render_queue::RenderJob>,
+    pub last_render: Option<JobState>,
     /// The running (or finished, not yet polled) track analysis.
     pub track_job: Option<tracking::TrackJob>,
     /// The running (or finished, not yet polled) mask track.
@@ -370,6 +371,7 @@ impl Default for Session {
             exporter: None,
             storage_quota: None,
             render_job: None,
+            last_render: None,
             track_job: None,
             mask_job: None,
             warp_job: None,
