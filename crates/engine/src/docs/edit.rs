@@ -3,7 +3,7 @@
 
 use craft_plugin::doc_core::motion;
 use craft_plugin::doc_core::{DocEdit, DocMade, DocOp, DocValue, Key, NodeRef, PropPath, Ref, Time};
-use effectcraft_keyframe::{Ease, Interp, Keyframe, ShapePath, Value, set_key};
+use effectcraft_keyframe::{Ease, Interp, Keyframe, ShapePath, Value};
 use effectcraft_project::{GroupKind, ItemId, LayerId, MaskMode, Node, Project, PropGroup, Property};
 use effectcraft_time::Tick;
 use serde_json::{Value as Json, json};
@@ -168,6 +168,26 @@ fn keyframe(key: &Key, (time, pace): (Tick, f64), like: &Value, made: &[DocMade]
     let on = |name: &str| matches!(key.more.get(name), Some(DocValue::Bool(true)));
     (frame.continuous, frame.auto_bezier, frame.roving) = (on("continuous"), on("auto_bezier"), on("roving"));
     Ok(frame)
+}
+
+/// A key whose ease was automatic plays eases the app computed, not the ones it stores. When `frame` releases such a
+/// held key and gives back a side's stored ease unchanged, that side keeps the ease it played, so only the sides the
+/// edit changed play differently.
+fn keep_played(held: &[Keyframe], spatial: bool, frame: &mut Keyframe) {
+    let Ok(at) = held.binary_search_by(|key| key.time.cmp(&frame.time)) else { return };
+    let was = &held[at];
+    if !was.auto_bezier || frame.auto_bezier {
+        return;
+    }
+    let spatial = spatial && matches!(was.value, Value::Vec2(_) | Value::Vec3(_));
+    let same = |a: &Ease, b: &Ease| (a.speed - b.speed).abs() <= 1e-9 * a.speed.abs().max(1.0) && (a.influence - b.influence).abs() <= 1e-9;
+    for (out, given, stored) in [(false, &mut frame.in_ease, &was.in_ease), (true, &mut frame.out_ease, &was.out_ease)] {
+        for (dimension, side) in given.iter_mut().enumerate() {
+            if stored.get(dimension).is_some_and(|stored| same(side, stored)) {
+                *side = effectcraft_keyframe::effective_ease(held, at, dimension, spatial, out);
+            }
+        }
+    }
 }
 
 /// The property a path names under a layer, effect or mask node, as the ids an edit needs.
@@ -612,12 +632,19 @@ fn apply(
                 let times = keys.iter().map(|key| seconds(key.time).map(|time| layer.layer_time(time))).collect::<Result<Vec<Tick>, String>>()?;
                 let prop = layer.props.find_mut(at.2).ok_or("the property left the layer")?;
                 let frame = |(key, time): (&Key, Tick)| keyframe(key, (time, pace), &prop.value, &made, prop.keys.iter().find(|was| was.time == time));
-                let frames = keys.iter().zip(times).map(frame).collect::<Result<Vec<_>, String>>()?;
+                let mut frames = keys.iter().zip(times).map(frame).collect::<Result<Vec<_>, String>>()?;
+                let spatial = prop.spatial;
+                for frame in &mut frames {
+                    keep_played(&prop.keys, spatial, frame);
+                }
                 if replace {
                     prop.keys.clear();
                 }
                 for frame in frames {
-                    set_key(&mut prop.keys, frame);
+                    match prop.keys.binary_search_by(|held| held.time.cmp(&frame.time)) {
+                        Ok(at) => prop.keys[at] = frame,
+                        Err(at) => prop.keys.insert(at, frame),
+                    }
                 }
                 Ok(())
             })?;

@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "A plugin with one good effect, one effect id the app refuses and one effect whose render always fails.",
   "license": "MIT OR Apache-2.0",
-  "api": 2,
+  "api": 3,
   "entry": { "wasm": "plugin.wasm" },
   "permissions": []
 }

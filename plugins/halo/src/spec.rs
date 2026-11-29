@@ -2,9 +2,14 @@ use craft_plugin::Value;
 use craft_plugin::prelude::*;
 
 use crate::flare::wgsl_constants;
-use crate::looks;
+use crate::looks::{self, Named};
 
-pub const BLENDS: [&str; 2] = ["Add", "Screen"];
+options! {
+    pub enum Blend {
+        Add = ("add", "Add"),
+        Screen = ("screen", "Screen"),
+    }
+}
 
 const WHITE: [f64; 4] = [1.0, 1.0, 1.0, 1.0];
 
@@ -30,8 +35,8 @@ macro_rules! element {
         }
 
         impl $name {
-            pub fn own(&self) -> Own {
-                Own { enable: self.enable, brightness: self.brightness, size: self.size, colour: self.color }
+            pub fn own(&self, cx: &Cx) -> Own {
+                Own { enable: self.enable, brightness: self.brightness, size: self.size, colour: cx.space.of_srgb(self.color) }
             }
         }
     };
@@ -39,7 +44,7 @@ macro_rules! element {
 
 params! {
     pub struct Overall {
-        pub look: usize = popup("Look", &looks::NAMES, 1),
+        pub look: Named = choice("Look", Named::Sun),
         pub light: [f64; 2] = point("Light Position", [0.3, 0.3]),
         pub brightness: f64 = percent("Brightness", 100.0),
         pub scale: f64 = percent("Scale", 100.0),
@@ -85,7 +90,7 @@ params! {
 params! {
     pub struct Composite {
         "Composite" {
-            pub blend: usize = popup("Blend", &BLENDS, 0),
+            pub blend: Blend = choice("Blend", Blend::Add),
             pub flare_only: bool = checkbox("Flare Only", false),
         }
     }
@@ -109,10 +114,11 @@ pub fn spec() -> EffectSpec {
 }
 
 fn with_look_presets(spec: EffectSpec) -> EffectSpec {
-    (1..looks::NAMES.len()).fold(spec, |spec, index| {
-        let look = looks::look(index);
-        let counts = [("look", index as u32), ("Rays/count", look.ray_count), ("Ghosts/count", look.ghost_count), ("Ghosts/blades", look.blades)];
-        spec.preset(looks::NAMES[index], counts.map(|(id, count)| (id, Value::Number(f64::from(count)))))
+    Named::OPTIONS.iter().filter(|(_, _, named)| *named != Named::Custom).fold(spec, |spec, (id, label, named)| {
+        let look = looks::look(*named);
+        let counts = [("Rays/count", look.ray_count), ("Ghosts/count", look.ghost_count), ("Ghosts/blades", look.blades)];
+        let values = counts.map(|(id, count)| (id, Value::Number(f64::from(count))));
+        spec.preset(label, [("look", Value::Text(id.to_string()))].into_iter().chain(values))
     })
 }
 
@@ -128,9 +134,10 @@ mod tests {
 
     #[test]
     fn a_look_preset_writes_the_look_and_its_counts_and_leaves_the_element_controls_alone() {
-        let sun: BTreeMap<String, Value> = [("look", 1.0), ("Rays/count", 14.0), ("Ghosts/count", 7.0), ("Ghosts/blades", 6.0)]
+        let sun: BTreeMap<String, Value> = [("Rays/count", 14.0), ("Ghosts/count", 7.0), ("Ghosts/blades", 6.0)]
             .into_iter()
             .map(|(id, value)| (id.to_string(), Value::Number(value)))
+            .chain([("look".to_string(), Value::Text("sun".into()))])
             .collect();
         assert_eq!(preset("Sun"), sun);
         assert_eq!(preset("Night Street").get("Rays/count"), Some(&Value::Number(16.0)));

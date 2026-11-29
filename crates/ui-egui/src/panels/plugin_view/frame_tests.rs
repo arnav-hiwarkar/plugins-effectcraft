@@ -85,8 +85,8 @@ fn a_plugin_frame_shows_the_red_comp_rendered_by_the_app_and_redraws_on_an_edit_
 #[test]
 fn a_plugin_frame_of_a_missing_comp_says_so_in_a_weak_label() {
     let _shared_preview = crate::frames::gpu_slot_test();
-    let mut harness = open_preview("Nowhere");
-    until(&mut harness, "the missing comp named", |h| shows(h, "no composition `Nowhere`"));
+    let mut harness = open_preview("987654");
+    until(&mut harness, "the missing comp named", |h| shows(h, "no composition with id 987654"));
     let frames = harness.query_all_by_label("Frame").filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Image).count();
     assert_eq!(frames, 0, "no frame is drawn for a comp that is not there");
 }

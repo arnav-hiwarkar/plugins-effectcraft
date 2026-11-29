@@ -1,5 +1,7 @@
+use craft_plugin_wgpu::{Counted, EffectKey};
 use effectcraft_effects::dynamic::{self, DynamicEffect, GpuPass, GpuProgram, GpuSlot};
 use effectcraft_effects::{Buf, EffectCtx, Params};
+use effectcraft_keyframe::Value;
 use effectcraft_render::{Accelerator, FxStep};
 
 use super::{diff, gpu, pattern};
@@ -64,6 +66,17 @@ fn effect(id: &str, wgsl: &str, program: GpuProgram) -> DynamicEffect {
     }
 }
 
+fn reports(g: &crate::Gpu, id: &str) -> Vec<String> {
+    g.ctx.plugin_gpu().expect("the device runs plugin programs").reports(id)
+}
+
+fn shader_modules_built(g: &crate::Gpu, id: &str, wgsl: &str, program: &GpuProgram) -> usize {
+    let mut built = 0;
+    let executor = g.ctx.plugin_gpu().expect("the device runs plugin programs");
+    executor.warm(EffectKey { id, revision: 1, wgsl }, program, &mut |event| built += usize::from(event == Counted::ShaderModule)).expect("the program builds");
+    built
+}
+
 fn input() -> Buf {
     Buf { img: pattern(5, 53, 37), offset: [0.0, 0.0], scale: 1.0 }
 }
@@ -123,7 +136,7 @@ fn a_plain_pass_cannot_run_a_built_in_kernel() {
     raw.u = vec![1025];
     register("test.gpu.raw-host", TINT_WGSL, GpuProgram { passes: vec![raw], ..Default::default() });
     assert!(run("test.gpu.raw-host").is_none(), "a plain pass naming a built-in kernel declines");
-    let reports = g.ctx.plugin_reports("test.gpu.raw-host");
+    let reports = reports(g, "test.gpu.raw-host");
     assert!(reports.iter().any(|why| why.contains("craft_convolve_x")), "{reports:?}");
 }
 
@@ -156,7 +169,7 @@ fn compile_errors_quote_lines_of_the_plugin_source() {
         "fn helper() -> f32 {\n    return 1.0;\n}\n@compute @workgroup_size(16, 16) fn tint(@builtin(global_invocation_id) id: vec3<u32>) { let x = ; }\n";
     register("test.gpu.lines", wgsl, tint_program());
     assert!(run("test.gpu.lines").is_none());
-    let reports = g.ctx.plugin_reports("test.gpu.lines");
+    let reports = reports(g, "test.gpu.lines");
     let report = reports.first().unwrap_or_else(|| panic!("the failure is reported: {reports:?}"));
     assert!(report.contains("wgsl:4:"), "the error points at line 4 of the plugin's source: {report}");
     assert!(report.lines().any(|line| line.trim_start().starts_with("4 │")), "the quoted line is numbered 4: {report}");
@@ -167,12 +180,13 @@ fn the_shader_cache_forgets_an_unloaded_plugin() {
     let Some(g) = gpu() else { return };
     dynamic::register(DynamicEffect { owner: "test.unload".into(), ..effect("test.gpu.unloaded", TINT_WGSL, tint_program()) });
     assert!(run("test.gpu.unloaded").is_some());
-    assert!(g.ctx.plugin_shader_cached("test.gpu.unloaded"));
+    let built = |id: &str| shader_modules_built(g, id, TINT_WGSL, &tint_program());
+    assert_eq!(built("test.gpu.unloaded"), 0, "the shader of a frame that ran is kept");
     dynamic::unregister("test.unload");
     register("test.gpu.after-unload", TINT_WGSL, tint_program());
     assert!(run("test.gpu.after-unload").is_some());
-    assert!(!g.ctx.plugin_shader_cached("test.gpu.unloaded"), "the unloaded plugin's shader is dropped");
-    assert!(g.ctx.plugin_shader_cached("test.gpu.after-unload"));
+    assert_eq!(built("test.gpu.after-unload"), 0);
+    assert_eq!(built("test.gpu.unloaded"), 1, "the unloaded plugin's shader was dropped, so asking for it builds it again");
 }
 
 const FLIP_WGSL: &str = r#"
@@ -234,19 +248,39 @@ fn a_plan_that_fails_leaves_no_work_of_its_own_and_keeps_the_work_before_it() {
     assert_eq!((earlier > 0, e.recorded()), (true, earlier), "the earlier effect's work stays and the failed plan's first pass is not recorded");
 }
 
+const SIZE_WGSL: &str = r#"
+@compute @workgroup_size(16, 16)
+fn size(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (!inside_out(id.xy)) { return; }
+    let size = textureDimensions(src);
+    store(id.xy, vec4<f32>(f32(size.x), f32(size.y), 0.0, 1.0));
+}
+"#;
+
 #[test]
 fn a_plugin_texture_cached_under_one_size_is_uploaded_again_under_another() {
     let Some(g) = gpu() else { return };
     let bytes: std::sync::Arc<[u8]> = vec![0u8; 64 * 16].into();
-    let program = |size: [u32; 2]| GpuProgram { textures: vec![dynamic::GpuPicture { name: "lut".into(), size, bytes: bytes.clone() }], ..Default::default() };
-    let sizes: Vec<[u32; 2]> = [program([16, 4]), program([8, 8])]
-        .iter()
-        .map(|p| {
-            let image = crate::plugin_draw::Stage::new("test.gpu.reshape", 1, "", p, None).texture(&g.ctx, 0).expect("the texture uploads");
-            [image.width, image.height]
+    let mut effect = effect("test.gpu.reshape", SIZE_WGSL, GpuProgram::default());
+    effect.gpu = Some(Box::new(move |ctx: &EffectCtx, _, _| {
+        Some(GpuProgram {
+            textures: vec![dynamic::GpuPicture { name: "lut".into(), size: if ctx.seed == 1 { [16, 4] } else { [8, 8] }, bytes: bytes.clone() }],
+            passes: vec![GpuPass { f: Vec::new(), ..pass("size", GpuSlot::Texture(0), GpuSlot::Output) }],
+            ..Default::default()
+        })
+    }));
+    dynamic::register(effect);
+    let spec = effectcraft_effects::find("test.gpu.reshape").expect("registered");
+    let params = Params::default();
+    let sizes: Vec<[f32; 4]> = [1, 2]
+        .into_iter()
+        .map(|seed| {
+            let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [4.0, 4.0], seed, adjustment: false, env: Default::default() };
+            let frame = Buf { img: pattern(2, 4, 4), offset: [0.0, 0.0], scale: 1.0 };
+            g.effects(&[FxStep { spec, ctx }], &frame, None).expect("the texture uploads and the kernel reads it").img.data[0]
         })
         .collect();
-    assert_eq!(sizes, [[16, 4], [8, 8]]);
+    assert_eq!(sizes, [[16.0, 4.0, 0.0, 1.0], [8.0, 8.0, 0.0, 1.0]]);
 }
 
 #[test]
@@ -254,12 +288,16 @@ fn the_sixty_fifth_host_module_evicts_only_the_least_recently_used() {
     gpu();
     let Some(g) = crate::Gpu::headless() else { return };
     let source = |i: usize| format!("@compute @workgroup_size(16, 16)\nfn craft_probe_{i}(@builtin(global_invocation_id) id: vec3<u32>) {{}}\n");
-    let build = |i: usize| g.ctx.host_pipeline(&source(i), &format!("craft_probe_{i}")).expect("the module builds");
-    (0..64).for_each(|i| drop(build(i)));
-    drop(build(0));
-    drop(build(64));
-    let kept: Vec<bool> = [0, 1, 2, 64].iter().map(|i| g.ctx.host_module_kept(&source(*i))).collect();
-    assert_eq!(kept, [true, false, true, true], "module 1 was used least recently");
+    let program = |i: usize| GpuProgram {
+        passes: vec![GpuPass { host: Some(source(i)), ..pass(&format!("craft_probe_{i}"), GpuSlot::Source, GpuSlot::Output) }],
+        ..Default::default()
+    };
+    let built = |i: usize| shader_modules_built(&g, "test.gpu.host-modules", TINT_WGSL, &program(i));
+    assert_eq!(built(0), 2, "the plugin's own module and the first host module");
+    assert!((1..64).all(|i| built(i) == 1), "each new host module is built once");
+    assert_eq!((built(0), built(64)), (0, 1), "module 0 is still kept, and module 64 is new");
+    let kept: Vec<bool> = [0, 2, 64, 1].into_iter().map(|i| built(i) == 0).collect();
+    assert_eq!(kept, [true, true, true, false], "module 1 was used least recently, so it alone was evicted");
 }
 
 const SPIN_WGSL: &str = r#"
@@ -312,10 +350,36 @@ fn a_loop_that_never_ends_stops_at_the_cap_then_its_shader_is_turned_off_and_rep
     let registered = dynamic::get("test.gpu.spin").expect("registered");
     let stopped = registered.gpu_stopped.get().expect("the effect carries the reason");
     assert!(stopped.starts_with("a loop in this shader ran past 1048576 iterations in one invocation"), "{stopped}");
-    assert!(g.ctx.plugin_reports("test.gpu.spin").contains(stopped), "the GPU log names it");
+    assert!(reports(g, "test.gpu.spin").contains(stopped), "the GPU log names it");
     assert!(g.ctx.check_health().is_ok(), "the device stays usable");
     register("test.gpu.after-spin", TINT_WGSL, tint_program());
     renders_on_the_gpu_like_the_cpu("test.gpu.after-spin");
+}
+
+#[test]
+fn an_instance_the_gpu_declined_renders_on_the_cpu_until_its_params_change() {
+    let Some(g) = gpu() else { return };
+    let mut declining = effect("test.gpu.declined-instance", "fn helper() {}", tint_program());
+    declining.params = vec![dynamic::DynamicParam { id: "amount".into(), name: "Amount".into(), default: Value::Scalar(1.0), ui: Default::default() }];
+    dynamic::register(declining);
+    let frame = |amount: f64| {
+        let mut scene = crate::tests::Scene::new(effectcraft_project::BitDepth::Bpc32);
+        let mut layer = scene.footage(8, 8);
+        scene.effect(&mut layer, "test.gpu.declined-instance", &[("amount", Value::Scalar(amount))]);
+        scene.push(layer);
+        let mut r = effectcraft_render::Renderer::new(
+            &scene.p,
+            &crate::tests::Pattern,
+            effectcraft_render::RenderOpts { backend: effectcraft_render::Backend::Gpu, ..crate::tests::opts() },
+        );
+        r.accel = Some(g);
+        let before = g.ctx.counters().uploads;
+        r.comp_frame_cpu(scene.cid, effectcraft_time::Tick::ZERO);
+        g.ctx.counters().uploads - before
+    };
+    assert!(frame(1.0) > 0, "the first frame offers the effect to the GPU, which declines it");
+    assert_eq!(frame(1.0), 0, "the next frame does no GPU work for it");
+    assert!(frame(2.0) > 0, "new params offer it to the GPU again");
 }
 
 pub(crate) fn register_spin(id: &str, variant: &str) {
@@ -329,9 +393,12 @@ fn a_capped_frame_declines_while_another_encoder_holds_a_flag_read_of_the_same_s
     let Some(g) = gpu() else { return };
     let wgsl = format!("{SPIN_WGSL}\n");
     register("test.gpu.spin-shared", &wgsl, spin_program(Vec::new()));
-    let guard = g.ctx.plugin_guard("test.gpu.spin-shared", 1, &wgsl).expect("the shader has a loop guard");
+    let params = Params::default();
+    let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [4.0, 4.0], seed: 1, adjustment: false, env: Default::default() };
+    let frame = crate::effects::GBuf { img: g.ctx.upload_image(&pattern(2, 4, 4)).expect("uploads"), offset: [0.0, 0.0], scale: 1.0 };
     let mut other = crate::context::Enc::new(&g.ctx);
-    other.read_loop_flag(&guard);
+    let recorded = crate::fx_plugin::apply(&mut other, &dynamic::get("test.gpu.spin-shared").expect("registered"), &ctx, frame);
+    assert!(recorded.is_some(), "another encoder records the shader and holds its flag read without submitting");
     assert!(small("test.gpu.spin-shared").is_none(), "the capped frame renders on the CPU");
 }
 
@@ -390,10 +457,12 @@ fn a_plugin_effect_the_project_uses_is_built_before_its_first_frame_and_an_unuse
     let mut layer = scene.solid([1.0; 3], 8, 8);
     scene.effect(&mut layer, "test.gpu.warm", &[]);
     scene.push(layer);
-    assert!(!g.ctx.plugin_shader_cached("test.gpu.warm"), "a fresh context has built nothing");
+    let modules = || g.ctx.counters().shader_modules;
+    let before = modules();
     g.warm_plugins(&scene.p).expect("a newly used plugin effect starts a warm-up").join().expect("the warm-up finishes");
-    assert!(g.ctx.plugin_shader_cached("test.gpu.warm"), "the shader was built off the frame path");
-    assert!(!g.ctx.plugin_shader_cached("test.gpu.unused"), "an effect the project does not use was built");
+    assert_eq!(modules() - before, 1, "the warm-up built the one shader the project uses, off the frame path");
+    assert_eq!(shader_modules_built(&g, "test.gpu.warm", FLIP_WGSL, &flip()), 0, "its first frame builds no shader");
+    assert_eq!(shader_modules_built(&g, "test.gpu.unused", FLIP_WGSL, &flip()), 1, "an effect the project does not use was not built");
     assert!(g.warm_plugins(&scene.p).is_none(), "an unchanged project warms again");
 }
 
@@ -423,8 +492,12 @@ fn warming_up_leaves_the_buffers_of_a_live_render_alone() {
         })
     }));
     dynamic::register(effect);
+    let mesh_uploads = || g.ctx.counters().buffer_uploads;
+    let before = mesh_uploads();
     assert!(small("test.gpu.warm-draw").is_some(), "the live frame draws on the GPU");
-    assert_eq!(g.ctx.plugin_draw.kept_bytes("test.gpu.warm-draw", "mesh"), Some(24), "the live render keeps its one triangle");
+    assert_eq!(mesh_uploads() - before, 1, "the live render uploads its one triangle");
     crate::fx_plugin::warm(&g.ctx, &dynamic::get("test.gpu.warm-draw").expect("registered"));
-    assert_eq!(g.ctx.plugin_draw.kept_bytes("test.gpu.warm-draw", "mesh"), Some(24), "the warm-up's two triangles do not replace it");
+    let warmed = mesh_uploads();
+    assert!(small("test.gpu.warm-draw").is_some(), "the live frame draws again");
+    assert_eq!(mesh_uploads() - warmed, 0, "the kept triangle is still the live one: the warm-up's two triangles did not replace it");
 }

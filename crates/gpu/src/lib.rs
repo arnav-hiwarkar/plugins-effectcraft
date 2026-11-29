@@ -82,12 +82,10 @@ mod fx_tone;
 mod fx_transition;
 mod fx_vr;
 mod fx_warp;
-mod guard;
 mod inpaint;
 mod memcap;
 mod ops;
 mod particles;
-mod plugin_draw;
 mod readback;
 mod upload;
 mod walk;
@@ -97,13 +95,13 @@ use std::sync::Arc;
 
 pub use context::{GpuContext, GpuImage};
 pub use counters::GpuCounters;
+pub use craft_plugin_wgpu::LoopCheck;
 pub use diagnostics::{ScopedError, ScopedErrorObserver};
 use effectcraft_effects::Buf;
 use effectcraft_project::ItemId;
 use effectcraft_raster::Image;
 use effectcraft_render::{Accelerator, FxStep, Renderer};
 use effectcraft_time::Tick;
-pub use guard::LoopCheck;
 pub use wgpu;
 
 use crate::context::Enc;

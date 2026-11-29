@@ -6,12 +6,12 @@ use harness::{Kind, Scenario, bundle, camera};
 
 fn trail() -> Scenario {
     let mut scenario = Scenario::new([480, 270])
-        .param("Emitter/type", 3.0)
+        .choice("Emitter/type", "layer-masks")
         .param("Emitter/rate", 1500.0)
         .param("Emitter/spread", 60.0)
         .param("Physics/turbulence", 250.0)
-        .param("Particle/shape", 1.0)
-        .param("Render/blend", 1.0)
+        .choice("Particle/shape", "streak")
+        .choice("Render/blend", "normal")
         .scene(camera([480.0, 270.0], 0.6, 600.0));
     scenario.masks.push(MaskPath::polyline("Mask", &[[40.0, 200.0], [200.0, 120.0], [440.0, 160.0]], false));
     scenario
@@ -45,10 +45,10 @@ fn a_frame_is_identical_cold_in_order_and_again_natively() {
 #[test]
 fn the_comp_camera_changes_where_particles_land_and_flat_view_ignores_it() {
     let bundle = bundle(Kind::Wasm);
-    let burst = Scenario::new([320, 180]).param("Emitter/type", 2.0).list("Emitter/position", &[160.0, 90.0, 0.0]).param("Emitter/spread", 100.0);
+    let burst = Scenario::new([320, 180]).choice("Emitter/type", "sphere").list("Emitter/position", &[160.0, 90.0, 0.0]).param("Emitter/spread", 100.0);
     let flat = burst.clone().load(&bundle).frame(15);
     let seen = burst.clone().scene(camera([320.0, 180.0], 0.6, 400.0)).load(&bundle).frame(15);
-    let flat_view = burst.scene(camera([320.0, 180.0], 0.6, 400.0)).param("Render/view", 1.0).load(&bundle).frame(15);
+    let flat_view = burst.scene(camera([320.0, 180.0], 0.6, 400.0)).choice("Render/view", "flat").load(&bundle).frame(15);
     assert!(flat != seen);
     assert!(flat == flat_view);
 }

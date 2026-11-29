@@ -1,5 +1,6 @@
+use craft_plugin::doc::CompInfo;
+use craft_plugin::doc_core::{self, DocInfo, DocRead, NodeRef, motion};
 use craft_plugin::{Canvas, Paint, Panel, TaskStatus, Ui, host};
-use serde_json::json;
 
 use crate::analyse::{Analysis, Request};
 
@@ -29,12 +30,10 @@ pub struct PulsePanel {
 
 impl PulsePanel {
     fn request(&self) -> Result<Request, String> {
-        let info = host::command("comp.info", json!({})).map_err(|e| e.0)?;
-        let fps = info["frameRate"].as_f64().ok_or("the composition has no frame rate")?;
-        let duration = info["duration"].as_f64().ok_or("the composition has no duration")?;
+        let (node, comp) = active_comp()?;
         let (_, low, high) = BANDS[self.band.min(BANDS.len() - 1)];
         let layer = (!self.layer.trim().is_empty()).then(|| self.layer.trim().to_string());
-        Ok(Request { layer, low, high, fps, duration, write: true })
+        Ok(Request { comp: node, layer, low, high, fps: comp.frame_rate, duration: comp.duration, write: true })
     }
 
     fn start(&mut self) {
@@ -70,6 +69,13 @@ impl PulsePanel {
             }
         }
     }
+}
+
+fn active_comp() -> Result<(NodeRef, CompInfo), String> {
+    let read = |read: DocRead| doc_core::read(vec![read]).map_err(|e| e.0).map(|mut answers| answers.pop());
+    let Some(DocInfo::Node(Some(active))) = read(DocRead::Active)? else { return Err("there is no active composition".into()) };
+    let answer = read(motion::comp_read(active.node))?.ok_or("the app did not describe the composition")?;
+    Ok((active.node, motion::comp_info(active.node, &answer)?))
 }
 
 impl Panel for PulsePanel {

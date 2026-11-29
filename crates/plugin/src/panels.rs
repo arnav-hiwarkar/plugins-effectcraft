@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use craft_plugin::{CoreCall, EffectSpec, NodeRef, RasterCall};
+use craft_plugin::{CoreCall, EffectSpec, Invoke, NodeRef, RasterCall, Trigger};
 use craft_plugin_host::forward::{AppQueue, Lanes, Queued, Waker, merges};
 use craft_plugin_host::ui::{AppEvent, ControlsReply, PanelReply, Topic, UiEvent, UiInput, Widget};
 use craft_plugin_host::viewer::Overlay;
@@ -32,16 +32,11 @@ pub(crate) fn run_command(session: &mut Session, loaded: Arc<Loaded>, command: &
     let asking = Arc::new(());
     let plugin = loaded.bundle.manifest.id.clone();
     let gesture = Some(Gesture::command(&loaded, command));
+    let invoke = Invoke { keys: effectcraft_engine::docs::selected_keys(session), ..Default::default() };
     let bound = bound(loaded, session, Arc::downgrade(&asking));
     run_now(
         session,
-        Request {
-            key: Key::Command(plugin),
-            bound,
-            call: Call::Core(CoreCall::Command { command: command.to_string(), invoke: Default::default() }),
-            edit: None,
-            gesture,
-        },
+        Request { key: Key::Command(plugin), bound, call: Call::Core(CoreCall::Command { command: command.to_string(), invoke }), edit: None, gesture },
         deadline,
     )
 }
@@ -424,6 +419,7 @@ pub(crate) enum Key {
     Effect(String, u64),
     Tool(String, String),
     Command(String),
+    Listener(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -536,6 +532,7 @@ fn run(request: &Request, wake: &Waker, forms: bool, plugins: &Plugins) -> Resul
         Call::Raster(RasterCall::Drag { .. }) => plugin.call_on_lane(call, None, CallHost::Raster(&mut host), &tickets).map(Reply::Value),
         Call::Core(CoreCall::Command { .. }) => plugin.call_on_lane::<Value>(call, None, CallHost::Core(&mut host), &tickets).map(|_| Reply::Value(None)),
         Call::Raster(RasterCall::Button { .. }) => plugin.call_on_lane(call, None, CallHost::Raster(&mut host), &tickets).map(|()| Reply::Value(None)),
+        Call::Core(CoreCall::Event { .. }) => plugin.call_on_lane(call, None, CallHost::Core(&mut host), &tickets).map(|()| Reply::Value(None)),
         Call::Core(_) => plugin.call_on_lane(call, None, CallHost::Core(&mut host), &tickets).map(Reply::Overlay),
         Call::Raster(_) => plugin.call_on_lane(call, None, CallHost::Raster(&mut host), &tickets).map(Reply::Overlay),
     }
@@ -745,14 +742,30 @@ impl Panels {
             }
         }
         let seen = Seen::of(session);
-        if let Some(before) = &self.seen {
-            for event in before.changes(&seen) {
-                self.slots.values_mut().for_each(|slot| slot.retained.notify(&event));
+        for event in self.seen.as_ref().map(|before| before.changes(&seen)).unwrap_or_default() {
+            if matches!(event, AppEvent::Selection { .. }) {
+                self.tell_listeners(session, &event);
             }
+            self.slots.values_mut().for_each(|slot| slot.retained.notify(&event));
         }
         self.seen = Some(seen);
         self.scheduled = self.slots.values().filter_map(|slot| slot.retained.next_due()).min();
         self.scheduled.map(|due| due.saturating_sub(now))
+    }
+
+    /// Tells each running plugin that listens to the topic of `event` about it, on the plugin's lane and ahead
+    /// of the panel calls of this frame. The call carries the selected keys and nothing else of the app's state.
+    fn tell_listeners(&mut self, session: &Session, event: &AppEvent) {
+        let keys = effectcraft_engine::docs::selected_keys(session);
+        for loaded in running_plugins(session) {
+            if !loaded.plugin.contributions().listens.contains(&event.topic()) {
+                continue;
+            }
+            let plugin = loaded.bundle.manifest.id.clone();
+            let invoke = Invoke { from: Trigger::Event(event.clone()), keys: keys.clone(), ..Default::default() };
+            let bound = bound(loaded, session, Arc::downgrade(&self.open));
+            self.post(Request { key: Key::Listener(plugin), bound, call: Call::Core(CoreCall::Event { invoke }), edit: None, gesture: None });
+        }
     }
 
     pub fn submit(&mut self, key: &Owner, events: Vec<UiEvent>, keys: &str) {
@@ -1005,6 +1018,7 @@ struct Seen {
     comp: Option<ItemId>,
     time: Option<f64>,
     selection: AppEvent,
+    keys: Vec<effectcraft_engine::KeyRef>,
     project: Arc<Project>,
 }
 
@@ -1023,6 +1037,7 @@ impl Seen {
             comp,
             time: comp.map(|comp| session.time_of(comp).seconds()),
             selection,
+            keys: state.selected_keys.clone(),
             project: session.project.clone(),
         }
     }
@@ -1051,7 +1066,7 @@ impl Seen {
         {
             events.push(AppEvent::Time { comp: NodeRef(comp.0), time });
         }
-        if self.selection != next.selection {
+        if self.selection != next.selection || self.keys != next.keys {
             events.push(next.selection.clone());
         }
         if !reopened && !Arc::ptr_eq(&self.project, &next.project) {

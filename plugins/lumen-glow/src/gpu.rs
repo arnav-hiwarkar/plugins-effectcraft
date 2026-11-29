@@ -170,10 +170,10 @@ mod tests {
 
     #[test]
     fn every_view_and_blend_ends_in_the_output() {
-        for (view, blend) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (2.0, 0.0)] {
-            let settings = settings_with(&[("Output/view", Value::Number(view)), ("Output/blend", Value::Number(blend))]);
+        for (view, blend) in [(View::Final, Blend::Add), (View::Final, Blend::Screen), (View::GlowOnly, Blend::Add), (View::GlowSource, Blend::Add)] {
+            let settings = settings_with(&[("Output/view", Value::Text(view.id().into())), ("Output/blend", Value::Text(blend.id().into()))]);
             let plan = plan(&settings, [64, 64]).expect("a plan");
-            assert_runs_on_the_host(&plan, [64, 64], &format!("view {view} blend {blend}"));
+            assert_runs_on_the_host(&plan, [64, 64], &format!("view {view:?} blend {blend:?}"));
         }
     }
 

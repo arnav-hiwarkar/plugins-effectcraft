@@ -3,10 +3,18 @@ mod tests;
 
 use craft_plugin::prelude::*;
 
+options! {
+    pub enum Method {
+        MotionVectors = ("motion-vectors", "Motion vectors"),
+        FrameBlend = ("frame-blend", "Frame blend"),
+        NearestFrame = ("nearest-frame", "Nearest frame"),
+    }
+}
+
 params! {
     struct Settings {
         speed: f64 = slider("Speed", 0.5, 0.05..=4.0),
-        method: usize = popup("Method", &["Motion vectors", "Frame blend", "Nearest frame"], 0),
+        method: Method = choice("Method", Method::MotionVectors),
     }
 }
 
@@ -28,18 +36,18 @@ fn integrate(time: f64, step: f64, totals: &mut Vec<f64>, speed: impl Fn(f64) ->
     time.signum() * (full + part)
 }
 
-fn source_time(cx: &Cx, rate: f64, now: f64) -> f64 {
-    let span = cx.time.abs();
+fn source_time(cx: &Cx, layer_time: f64, rate: f64, now: f64) -> f64 {
+    let span = layer_time.abs();
     let step = (1.0 / rate).max(span / MAX_SPEED_SAMPLES);
     if !(span.is_finite() && step > 0.0) {
-        return cx.time * now;
+        return layer_time * now;
     }
     let kept = cx.param_history().filter(|_| span <= MAX_SPEED_SAMPLES / rate);
-    let key = kept.map(|history| format!("speed {history} {rate} {}", cx.time.signum()));
+    let key = kept.map(|history| format!("speed {history} {rate} {}", layer_time.signum()));
     let stored = key.as_deref().and_then(host::cache_get).unwrap_or_default();
     let mut totals: Vec<f64> = stored.as_chunks::<8>().0.iter().map(|total| f64::from_le_bytes(*total)).collect();
     let known = totals.len();
-    let time = integrate(cx.time, step, &mut totals, |at| cx.at(at).map_or(now, |then| Settings::read(&then).speed));
+    let time = integrate(layer_time, step, &mut totals, |at| cx.at(at).map_or(now, |then| Settings::read(&then).speed));
     if let Some(key) = key.filter(|_| totals.len() > known) {
         let bytes: Vec<u8> = totals.iter().flat_map(|total| total.to_le_bytes()).collect();
         if let Err(error) = host::cache_put(&key, &bytes) {
@@ -57,21 +65,22 @@ impl Effect for TimeWarp {
     }
 
     fn layout(&self, cx: &Cx) -> Layout {
+        let Some(now) = cx.time else { return Layout::whole_frame() };
         let settings = Settings::read(cx);
-        let rate = cx.frame_rate.max(1.0);
-        let frame = source_time(cx, rate, settings.speed) * rate;
+        let rate = now.frame_rate.max(1.0);
+        let frame = source_time(cx, now.time, rate, settings.speed) * rate;
         let (first, between) = (frame.floor(), frame - frame.floor());
         let mut plan = Plan::new();
         let output = PlanImage::Output;
         let scale = |amount: f32| [[amount, 0.0, 0.0, 0.0], [0.0, amount, 0.0, 0.0], [0.0, 0.0, amount, 0.0], [0.0, 0.0, 0.0, amount]];
-        if settings.method == 2 || !(SAME_FRAME..=1.0 - SAME_FRAME).contains(&between) {
+        if settings.method == Method::NearestFrame || !(SAME_FRAME..=1.0 - SAME_FRAME).contains(&between) {
             let nearest = plan.source_at(frame.round() / rate);
             return Layout::whole_frame().passes(plan.pass(PlanPass::matrix(nearest, output, scale(1.0))));
         }
         let (before, after) = (plan.source_at(first / rate), plan.source_at((first + 1.0) / rate));
         let t = between as f32;
         let later = plan.scratch(cx.size);
-        let plan = if settings.method == 1 {
+        let plan = if settings.method == Method::FrameBlend {
             plan.pass(PlanPass::matrix(before, output, scale(1.0 - t))).pass(PlanPass::matrix(after, later, scale(t)))
         } else {
             let (forward, backward) = (plan.scratch(cx.size), plan.scratch(cx.size));

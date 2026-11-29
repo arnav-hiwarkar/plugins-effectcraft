@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use craft_plugin::KeyTarget;
 use craft_plugin::doc::BezierPath;
 use craft_plugin::doc_core::motion;
 use craft_plugin::doc_core::{
@@ -514,6 +515,21 @@ fn get(session: &mut Session, node: NodeRef, path: &PropPath, at: Option<f64>) -
 /// effect's parameter, else under its layer; ids joined by `/`.
 fn prop_place(layer: &Layer, uid: u64) -> Option<String> {
     place_of(groups(layer, "effects").find(|effect| effect.find(uid).is_some()).unwrap_or(&layer.props), uid)
+}
+
+/// The keys selected in the active composition as the document names them: the effect or layer that owns each
+/// key's property, the property's path under it, and the key's place among that property's keys.
+pub fn selected_keys(session: &Session) -> Vec<KeyTarget> {
+    let Some(comp) = session.active_comp_id().and_then(|comp| session.project.comp(comp)) else { return Vec::new() };
+    let target = |selected: &crate::KeyRef| {
+        let layer = comp.layer(selected.layer)?;
+        let prop = layer.props.find(selected.prop)?;
+        let index = prop.keys.iter().position(|key| key.time == selected.time)?;
+        let effect = groups(layer, "effects").find(|effect| effect.find(selected.prop).is_some());
+        let node = effect.map_or(NodeRef(layer.id.0), |effect| NodeRef(effect.uid));
+        Some(KeyTarget { node, prop: PropPath::from(prop_place(layer, selected.prop)?.as_str()), index: u32::try_from(index).ok()? })
+    };
+    session.state.selected_keys.iter().filter_map(target).collect()
 }
 
 fn every(session: &mut Session, node: NodeRef, at: Option<f64>) -> Option<DocValue> {

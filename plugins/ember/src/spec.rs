@@ -1,21 +1,46 @@
 use craft_plugin::prelude::*;
 
-pub const EMISSIONS: [&str; 2] = ["Continuous", "Burst"];
-pub const EMITTER_TYPES: [&str; 4] = ["Point", "Box", "Sphere", "Layer Masks"];
-pub const SHAPES: [&str; 3] = ["Soft Disc", "Streak", "Spark"];
-pub const SIZE_CURVES: [&str; 4] = ["Constant", "Shrink", "Grow", "Swell"];
-pub const BLENDS: [&str; 2] = ["Add", "Normal"];
-pub const VIEWS: [&str; 2] = ["Comp Camera", "Flat"];
+use crate::settings::{Shape, SizeCurve};
+
+options! {
+    pub enum EmitterType {
+        Point = ("point", "Point"),
+        Box = ("box", "Box"),
+        Sphere = ("sphere", "Sphere"),
+        LayerMasks = ("layer-masks", "Layer Masks"),
+    }
+}
+
+options! {
+    pub enum Emission {
+        Continuous = ("continuous", "Continuous"),
+        Burst = ("burst", "Burst"),
+    }
+}
+
+options! {
+    pub enum Blending {
+        Add = ("add", "Add"),
+        Normal = ("normal", "Normal"),
+    }
+}
+
+options! {
+    pub enum Viewpoint {
+        CompCamera = ("comp-camera", "Comp Camera"),
+        Flat = ("flat", "Flat"),
+    }
+}
 
 params! {
     pub struct Controls {
         "Emitter" {
-            pub kind as "type": usize = popup("Emitter Type", &EMITTER_TYPES, 0),
+            pub kind as "type": EmitterType = choice("Emitter Type", EmitterType::Point),
             pub position: [f64; 3] = point3("Position", [0.5, 0.7, 0.0]),
             pub size_x: f64 = slider("Size X", 100.0, 0.0..=10000.0).soft(0.0..=1000.0),
             pub size_y: f64 = slider("Size Y", 100.0, 0.0..=10000.0).soft(0.0..=1000.0),
             pub size_z: f64 = slider("Size Z", 100.0, 0.0..=10000.0).soft(0.0..=1000.0),
-            pub emission: usize = popup("Emission", &EMISSIONS, 0),
+            pub emission: Emission = choice("Emission", Emission::Continuous),
             pub rate: f64 = slider("Particles/sec", 300.0, 0.0..=200000.0).soft(1.0..=20000.0).log(),
             pub direction: f64 = angle("Direction", 0.0),
             pub elevation: f64 = angle("Elevation", 0.0),
@@ -42,10 +67,10 @@ params! {
         "Particle" {
             pub life: f64 = slider("Life (sec)", 2.0, 0.01..=60.0).log(),
             pub life_random: f64 = percent("Life Random", 30.0),
-            pub shape: usize = popup("Shape", &SHAPES, 0),
+            pub shape: Shape = choice("Shape", Shape::Disc),
             pub size: f64 = slider("Size", 6.0, 0.0..=1000.0).soft(0.5..=200.0).log(),
             pub size_random: f64 = percent("Size Random", 40.0),
-            pub size_over_life: usize = popup("Size Over Life", &SIZE_CURVES, 1),
+            pub size_over_life: SizeCurve = choice("Size Over Life", SizeCurve::Shrink),
             pub streak: f64 = percent("Streak Length", 100.0),
             pub colour_birth: [f32; 4] = color("Colour at Birth", [1.0, 0.95, 0.7, 1.0]),
             pub colour_middle: [f32; 4] = color("Colour at Middle", [1.0, 0.45, 0.08, 1.0]),
@@ -56,8 +81,8 @@ params! {
             pub fade_out: f64 = percent("Fade Out", 40.0),
         }
         "Render" {
-            pub blend: usize = popup("Blend", &BLENDS, 0),
-            pub view: usize = popup("View", &VIEWS, 0),
+            pub blend: Blending = choice("Blend", Blending::Add),
+            pub view: Viewpoint = choice("View", Viewpoint::CompCamera),
             pub motion_blur: bool = checkbox("Motion Blur", true),
             pub shutter: f64 = slider("Shutter Angle", 180.0, 0.0..=720.0),
             pub samples: f64 = slider("Samples", 6.0, 1.0..=32.0),
@@ -66,5 +91,5 @@ params! {
 }
 
 pub fn effect() -> EffectSpec {
-    EffectSpec::new("ember", "Ember", "Simulation").params(Controls::params()).time_dependent().reads_param_history().reads_scene()
+    EffectSpec::new("ember", "Ember", "Simulation").params(Controls::params()).time_dependent().reads_param_history().reads_scene().reads_masks()
 }
