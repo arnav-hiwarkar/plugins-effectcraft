@@ -266,7 +266,7 @@ fn a_frame_whose_render_panics_is_released() {
         disk: None,
     };
     let f = Frames::default();
-    let key = FrameKey { revision: s.revision, content: f.content_of(&s.project, s.revision, cid), ..key(0, 0, 0) };
+    let key = FrameKey { revision: s.revision, content: f.content_of(&s.project, &s.effects, s.revision, cid), ..key(0, 0, 0) };
     let key = FrameKey { comp: cid.0, ..key };
     f.request(&src, key, cid, Tick::ZERO, RenderOpts::default());
     for _ in 0..1000 {
@@ -338,7 +338,7 @@ fn a_waiting_render_never_starts_another_on_its_thread() {
         disk: None,
     };
     let f = Frames::default();
-    let content = f.content_of(&s.project, s.revision, cid);
+    let content = f.content_of(&s.project, &s.effects, s.revision, cid);
     let frames = 60;
     for frame in 0..frames {
         let key = FrameKey { revision: s.revision, content, comp: cid.0, frame, scale: 1000, view: 0, opts: 0 };
@@ -421,7 +421,7 @@ fn a_newer_viewer_frame_calls_off_the_one_rendering() {
         disk: None,
     };
     let f = Frames::default();
-    let content = f.content_of(&s.project, s.revision, cid);
+    let content = f.content_of(&s.project, &s.effects, s.revision, cid);
     let key = |frame| FrameKey { revision: s.revision, content, comp: cid.0, frame, scale: 1000, view: 0, opts: 0 };
     f.request_urgent(&src, key(0), cid, Tick::ZERO, RenderOpts::default());
     for _ in 0..1000 {
@@ -468,7 +468,7 @@ fn a_newer_viewer_frame_calls_off_a_plugin_effect_rendering_and_renders_first() 
         disk: None,
     };
     let f = Frames::default();
-    let content = f.content_of(&s.project, s.revision, cid);
+    let content = f.content_of(&s.project, &s.effects, s.revision, cid);
     let key = |frame| FrameKey { revision: s.revision, content, comp: cid.0, frame, scale: 1000, view: 0, opts: 0 };
     let wait = |done: &dyn Fn() -> bool| {
         for _ in 0..2000 {
@@ -551,7 +551,7 @@ fn shutdown_waits_for_the_frames_rendering_and_drops_the_queued_ones() {
     };
     let f = Frames::default();
     let _release = Release(footage.clone());
-    let content = f.content_of(&s.project, s.revision, cid);
+    let content = f.content_of(&s.project, &s.effects, s.revision, cid);
     let key = |frame| FrameKey { revision: s.revision, content, comp: cid.0, frame, scale: 1000, view: 0, opts: 0 };
     for frame in 0..64 {
         f.request(&src, key(frame), cid, FrameRate::FPS_30.tick_of(frame), RenderOpts::default());
@@ -797,7 +797,8 @@ fn parallel_clip() -> (Frames, Arc<ParallelClip>, RenderSource, ItemId, FrameKey
         disk: None,
     };
     let f = Frames::default();
-    let series = FrameKey { revision: s.revision, content: f.content_of(&s.project, s.revision, cid), comp: cid.0, frame: 0, scale: 1000, view: 0, opts: 0 };
+    let series =
+        FrameKey { revision: s.revision, content: f.content_of(&s.project, &s.effects, s.revision, cid), comp: cid.0, frame: 0, scale: 1000, view: 0, opts: 0 };
     (f, footage, src, cid, series)
 }
 
@@ -1133,7 +1134,7 @@ fn an_edit_keeps_the_frames_of_comps_it_does_not_touch() {
     let a = ItemId(s.execute("comp.new", json!({"name": "A", "width": 8, "height": 8, "duration": 1})).unwrap()["comp"].as_u64().unwrap());
     let b = ItemId(s.execute("comp.new", json!({"name": "B", "width": 8, "height": 8, "duration": 1})).unwrap()["comp"].as_u64().unwrap());
     let f = Frames::default();
-    let at = |s: &Session, c: ItemId| f.content_of(&s.project, s.revision, c);
+    let at = |s: &Session, c: ItemId| f.content_of(&s.project, &s.effects, s.revision, c);
     let (a0, b0) = (at(&s, a), at(&s, b));
     // Edit B: A's content (and frames) stay, B's change.
     s.execute("layer.newSolid", json!({"comp": b.0, "color": "#ff0000"})).unwrap();
@@ -1154,7 +1155,7 @@ fn a_long_drag_keeps_a_bounded_number_of_states() {
     let mut last = None;
     for i in 0..200 {
         s.execute("comp.settings", json!({"width": 8 + i, "merge": "drag"})).unwrap();
-        let k = FrameKey { content: f.content_of(&s.project, s.revision, a), ..key(0, 0, 0) };
+        let k = FrameKey { content: f.content_of(&s.project, &s.effects, s.revision, a), ..key(0, 0, 0) };
         insert(&f, k);
         last = Some(k);
     }
@@ -1176,10 +1177,10 @@ fn an_identity_keeps_its_comps_so_an_edit_in_place_still_changes_it() {
     let mut p = Arc::new((*s.project).clone());
     drop(s);
     let f = Frames::default();
-    let before = f.content_of(&p, 1, a);
+    let before = f.content_of(&p, Effects::none(), 1, a);
     let comp = Arc::make_mut(&mut p).comp_mut(a).unwrap();
     comp.width = 16;
-    assert_ne!(f.content_of(&p, 2, a), before);
+    assert_ne!(f.content_of(&p, Effects::none(), 2, a), before);
 }
 
 /// Audio, Lock and Shy (and Hide Shy Layers) don't change pixels: toggling them, in the comp
@@ -1195,7 +1196,7 @@ fn audio_lock_and_shy_switches_keep_the_frames() {
     let outer = ItemId(id(s.execute("comp.new", json!({"name": "Outer", "width": 8, "height": 8, "duration": 1})).unwrap(), "comp"));
     let nested = id(s.execute("layer.addItem", json!({"comp": outer.0, "item": inner.0})).unwrap(), "layer");
     let f = Frames::default();
-    let at = |s: &Session| f.content_of(&s.project, s.revision, outer);
+    let at = |s: &Session| f.content_of(&s.project, &s.effects, s.revision, outer);
     let o0 = at(&s);
     let switch = |s: &mut Session, comp: ItemId, layer: u64, sw: &str, v: bool| {
         s.execute("layer.setSwitch", json!({"comp": comp.0, "layers": [layer], "switch": sw, "value": v})).unwrap();
@@ -1237,7 +1238,7 @@ fn an_edit_keeps_the_frames_outside_the_layers_it_changed() {
     let frames: Vec<i64> = (0..fr.frame_at(Tick::from_seconds_f64(10.0))).collect();
     let f = Frames::default();
     let cache_all = |s: &Session| {
-        let c = f.content_of(&s.project, s.revision, comp);
+        let c = f.content_of(&s.project, &s.effects, s.revision, comp);
         frames.iter().for_each(|&n| insert(&f, key(c, n, 0)));
         c
     };
@@ -1245,7 +1246,7 @@ fn an_edit_keeps_the_frames_outside_the_layers_it_changed() {
     let before = cache_all(&s);
     s.execute("time.set", json!({"time": 2.0})).unwrap();
     s.execute("edit.splitLayer", json!({"layers": [a]})).unwrap();
-    let after = f.content_of(&s.project, s.revision, comp);
+    let after = f.content_of(&s.project, &s.effects, s.revision, comp);
     assert_ne!(after, before);
     let kept: Vec<i64> = (0..fr.frame_at(Tick::from_seconds_f64(2.0)) - 1).chain(fr.frame_at(out) + 2..frames.len() as i64).collect();
     assert_eq!(cached(after), kept, "the copy's half (and one frame either side) renders again; the rest stay");
@@ -1255,9 +1256,13 @@ fn an_edit_keeps_the_frames_outside_the_layers_it_changed() {
     s.execute("layer.timing", json!({"layers": [a], "out": 1})).unwrap();
     // The cut (1–2 s) and the trimmed layer's child (4–10 s) render again, a frame either side;
     // the split's copy (2–4 s) stays.
-    assert_eq!(cached(f.content_of(&s.project, s.revision, comp)), (0..=27).chain(62..=117).collect::<Vec<_>>(), "the trimmed layer's child moves where it is");
+    assert_eq!(
+        cached(f.content_of(&s.project, &s.effects, s.revision, comp)),
+        (0..=27).chain(62..=117).collect::<Vec<_>>(),
+        "the trimmed layer's child moves where it is"
+    );
     s.execute("edit.undo", json!({})).unwrap();
-    assert_eq!(f.content_of(&s.project, s.revision, comp), parented);
+    assert_eq!(f.content_of(&s.project, &s.effects, s.revision, comp), parented);
     assert_eq!(cached(parented).len(), frames.len(), "undo finds every earlier frame");
 }
 
@@ -1273,11 +1278,11 @@ fn the_frames_an_edit_keeps_match_a_fresh_render() {
     fn kept(s: &mut Session, comp: ItemId, edit: serde_json::Value) -> Vec<i64> {
         let (fr, n) = s.project.comp(comp).map(|c| (c.frame_rate, c.frame_rate.frame_at(c.duration))).unwrap();
         let f = Frames::default();
-        let before = f.content_of(&s.project, s.revision, comp);
+        let before = f.content_of(&s.project, &s.effects, s.revision, comp);
         (0..n).for_each(|i| insert(&f, key(before, i, 0)));
         let old = s.project.clone();
         s.execute(edit["cmd"].as_str().unwrap(), edit["params"].clone()).unwrap();
-        let after = f.content_of(&s.project, s.revision, comp);
+        let after = f.content_of(&s.project, &s.effects, s.revision, comp);
         let kept: Vec<i64> = (0..n).filter(|&i| f.is_cached(&key(after, i, 0))).collect();
         let render = |p, i| Renderer::new(p, &NoFootage, RenderOpts::default()).comp_frame(comp, fr.tick_of(i));
         for &i in &kept {
@@ -1334,10 +1339,10 @@ fn short_solid_additions_and_removals_keep_unaffected_frames() {
     s.execute("layer.newSolid", json!({"color": "#ff0000"})).unwrap();
     let f = Frames::default();
     let cache_all = |s: &Session| {
-        let content = f.content_of(&s.project, s.revision, comp);
+        let content = f.content_of(&s.project, &s.effects, s.revision, comp);
         (0..600).for_each(|n| insert(&f, key(content, n, 0)));
     };
-    let cached = |s: &Session| f.cached_frames(&key(f.content_of(&s.project, s.revision, comp), 0, 0));
+    let cached = |s: &Session| f.cached_frames(&key(f.content_of(&s.project, &s.effects, s.revision, comp), 0, 0));
     // 2–3 s, a quarter frame of the default shutter and a frame of rounding either side.
     let kept: Vec<i64> = (0..=57).chain(92..600).collect();
     cache_all(&s);
@@ -1373,12 +1378,12 @@ fn adding_a_source_does_not_hide_changes_to_existing_dependencies() {
         s.execute("comp.open", json!({"comp": "Outer"})).unwrap();
         s.execute("layer.addItem", json!({"item": "Inner"})).unwrap();
         let f = Frames::default();
-        let before = f.content_of(&s.project, s.revision, comp);
+        let before = f.content_of(&s.project, &s.effects, s.revision, comp);
         (0..600).for_each(|n| insert(&f, key(before, n, 0)));
         s.execute(command, params).unwrap();
         let solid = s.execute("layer.newSolid", json!({"color": "#ffffff"})).unwrap()["layer"].as_u64().unwrap();
         s.execute("layer.timing", json!({"layers": [solid], "in": 2, "out": 3})).unwrap();
-        let after = f.content_of(&s.project, s.revision, comp);
+        let after = f.content_of(&s.project, &s.effects, s.revision, comp);
         assert!(f.cached_frames(&key(after, 0, 0)).is_empty(), "{command} changes pixels outside the added layer");
     }
 }
@@ -1397,7 +1402,7 @@ fn markers_keep_the_frames_unless_an_expression_reads_them() {
     let outer = ItemId(id(s.execute("comp.new", json!({"name": "Outer", "width": 8, "height": 8, "duration": 2})).unwrap(), "comp"));
     id(s.execute("layer.addItem", json!({"comp": outer.0, "item": inner.0})).unwrap(), "layer");
     let f = Frames::default();
-    let at = |s: &Session, c: ItemId| f.content_of(&s.project, s.revision, c);
+    let at = |s: &Session, c: ItemId| f.content_of(&s.project, &s.effects, s.revision, c);
     let (o0, i0) = (at(&s, outer), at(&s, inner));
     s.execute("comp.addMarker", json!({"comp": inner.0, "time": 0.5, "comment": "beat"})).unwrap();
     s.execute("comp.addMarker", json!({"comp": outer.0, "time": 1.0})).unwrap();
@@ -1426,7 +1431,7 @@ fn timing_markers_and_expressions_still_change_the_frames() {
     let outer = ItemId(id(s.execute("comp.new", json!({"name": "Outer", "width": 8, "height": 8, "duration": 1})).unwrap(), "comp"));
     let solid = id(s.execute("layer.newSolid", json!({"comp": outer.0, "color": "#ff0000"})).unwrap(), "layer");
     let f = Frames::default();
-    let at = |s: &Session| f.content_of(&s.project, s.revision, outer);
+    let at = |s: &Session| f.content_of(&s.project, &s.effects, s.revision, outer);
     let o0 = at(&s);
     s.execute("layer.addMarker", json!({"comp": outer.0, "layers": [solid], "time": 0.5, "comment": "beat"})).unwrap();
     assert_eq!(at(&s), o0, "a plain marker changes no pixels, so it keeps the frames");
@@ -1566,7 +1571,7 @@ fn half_float_frames_survive_in_the_disk_cache() {
     let shown = |f: &Frames, disk: &Arc<DiskCache>| {
         let key = FrameKey {
             revision: s.revision,
-            content: f.content_of(&s.project, s.revision, cid),
+            content: f.content_of(&s.project, &s.effects, s.revision, cid),
             comp: cid.0,
             frame: 0,
             scale: 1000,
@@ -1595,7 +1600,7 @@ fn half_float_frames_survive_in_the_disk_cache() {
     assert_eq!(disk.stats().entries, 1, "written as a frame entry");
     // The timeline's blue bar: on disk, not in this (new) RAM cache.
     let again = Frames::default();
-    let key2 = FrameKey { content: again.content_of(&s.project, s.revision, cid), ..key };
+    let key2 = FrameKey { content: again.content_of(&s.project, &s.effects, s.revision, cid), ..key };
     for _ in 0..200 {
         if !again.disk_frames(&src(&disk), &key2, 0..1, &opts).is_empty() {
             break;
@@ -1779,7 +1784,7 @@ fn kept_frames_render_the_same() {
         let p1 = s.project.clone();
         let fr = p1.comp(cid).unwrap().frame_rate;
         let frames = fr.frame_at(p1.comp(cid).unwrap().duration);
-        let dirty = dirty_frames(&p0, &p1, cid, &p1.heard_layers().union(&p0.heard_layers()), false);
+        let dirty = dirty_frames(&p0, &p1, cid, &p1.heard_layers().union(&p0.heard_layers()), false, &Default::default());
         let kept: Vec<i64> = match &dirty {
             Some(d) => (0..frames).filter(|f| !d.iter().any(|(lo, hi)| (*lo..=*hi).contains(f))).collect(),
             None => vec![],
@@ -1843,18 +1848,18 @@ fn an_edit_keeps_the_frames_it_cant_reach() {
             let p0 = s.project.clone();
             let f = Frames::default();
             let k = |content: u64, frame: i64| FrameKey { content, comp: cid.0, ..key(0, frame, 0) };
-            let id0 = f.content_of(&p0, 1, cid);
+            let id0 = f.content_of(&p0, Effects::none(), 1, cid);
             for fr in 0..=95 {
                 insert(&f, k(id0, fr));
             }
             let mut p1 = p0.clone();
             edit(Arc::make_mut(&mut p1).comp_mut(cid).unwrap(), b, &t);
-            let id1 = f.content_of(&p1, 2, cid);
+            let id1 = f.content_of(&p1, Effects::none(), 2, cid);
             assert_ne!(id0, id1);
             let got = f.cached_frames(&k(id1, 0));
             // (the child, 0–30, renders again too)
             assert_eq!(got, if parented { kept.iter().copied().filter(|f| *f > 31).collect() } else { kept.clone() });
-            assert_eq!(f.content_of(&p0, 3, cid), id0, "undo");
+            assert_eq!(f.content_of(&p0, Effects::none(), 3, cid), id0, "undo");
             assert_eq!(f.cached_frames(&k(id0, 0)), (0..=95).collect::<Vec<_>>());
         }
     }
@@ -1926,7 +1931,13 @@ fn ram_frames_from_before_a_drop_are_not_written() {
         disk: Some(disk.clone()),
     };
     let f = Frames::default();
-    let series = FrameKey { revision: 1, content: f.content_of(&src.project, 1, cid), comp: cid.0, opts: opts_hash(&RenderOpts::default()), ..key(0, 0, 0) };
+    let series = FrameKey {
+        revision: 1,
+        content: f.content_of(&src.project, &src.effects, 1, cid),
+        comp: cid.0,
+        opts: opts_hash(&RenderOpts::default()),
+        ..key(0, 0, 0)
+    };
     let read = |p: &str| Some(Arc::new([ReadFile::new(p, FileStamp::Native { len: 3, modified: Some(1) })].into_iter().collect::<ReadFiles>()));
     let before = DiskSince::of(&disk, disk.drop_generation());
     {
@@ -1981,8 +1992,13 @@ fn ram_frames_missing_on_disk_are_written_as(half: bool) {
         disk: Some(disk.clone()),
     };
     let f = Frames::default();
-    let series =
-        FrameKey { revision: 1, content: f.content_of(&src.project, 1, cid), comp: cid.0, opts: opts_hash(&RenderOpts::default()) ^ 1, ..key(0, 0, 0) };
+    let series = FrameKey {
+        revision: 1,
+        content: f.content_of(&src.project, &src.effects, 1, cid),
+        comp: cid.0,
+        opts: opts_hash(&RenderOpts::default()) ^ 1,
+        ..key(0, 0, 0)
+    };
     for fr in 0..10 {
         let frame = if half { FrameImage::CpuF16(Arc::new(F16Frame::from_image(&effectcraft_engine::render::Image::new(8, 8), SRGB))) } else { img() };
         f.cache.lock().unwrap().insert_with(FrameKey { frame: fr, ..series }, frame, Some(Arc::default()), Some(DiskSince::of(&disk, disk.drop_generation())));
@@ -2015,7 +2031,7 @@ fn ram_frames_missing_on_disk_are_written_as(half: bool) {
     assert!(persist(), "evicted frames written again");
     // Reopened: a new preview cache over the same disk shows every frame in blue.
     let reopened = Frames::default();
-    let reopened_series = FrameKey { content: reopened.content_of(&src.project, 1, cid), ..series };
+    let reopened_series = FrameKey { content: reopened.content_of(&src.project, &src.effects, 1, cid), ..series };
     let mut blue = vec![];
     for _ in 0..1000 {
         blue = reopened.disk_frames(&src, &reopened_series, 0..10, &RenderOpts::default());
@@ -2063,8 +2079,13 @@ fn no_frame_is_encoded_while_the_disk_has_no_room() {
         disk: Some(disk.clone()),
     };
     let f = Frames::default();
-    let series =
-        FrameKey { revision: 1, content: f.content_of(&src.project, 1, cid), comp: cid.0, opts: opts_hash(&RenderOpts::default()) ^ 1, ..key(0, 0, 0) };
+    let series = FrameKey {
+        revision: 1,
+        content: f.content_of(&src.project, &src.effects, 1, cid),
+        comp: cid.0,
+        opts: opts_hash(&RenderOpts::default()) ^ 1,
+        ..key(0, 0, 0)
+    };
     for fr in 0..10 {
         f.cache.lock().unwrap().insert_with(FrameKey { frame: fr, ..series }, img(), Some(Arc::default()), Some(DiskSince::of(&disk, disk.drop_generation())));
     }
@@ -2153,11 +2174,11 @@ fn audio_edits_keep_the_frames_until_something_draws_the_audio() {
         let p0 = Arc::new(p0.clone());
         let f = Frames::default();
         let k = |content: u64, frame: i64| FrameKey { content, comp: view.0, ..key(0, frame, 0) };
-        let id0 = f.content_of(&p0, 1, view);
+        let id0 = f.content_of(&p0, Effects::none(), 1, view);
         (0..120).for_each(|n| insert(&f, k(id0, n)));
         let mut p1 = p0.clone();
         edit(Arc::make_mut(&mut p1));
-        let id1 = f.content_of(&p1, 2, view);
+        let id1 = f.content_of(&p1, Effects::none(), 2, view);
         (f.cached_frames(&k(id1, 0)), comp_content_key(&Default::default(), &p0, view) == comp_content_key(&Default::default(), &p1, view))
     };
     let all: Vec<i64> = (0..120).collect();
@@ -2242,11 +2263,11 @@ fn an_expression_reaches_only_the_frames_of_its_layer() {
     for (name, edit, kept_from) in edits {
         let f = Frames::default();
         let k = |content: u64, frame: i64| FrameKey { content, comp: cid.0, ..key(0, frame, 0) };
-        let id0 = f.content_of(&p0, 1, cid);
+        let id0 = f.content_of(&p0, Effects::none(), 1, cid);
         (0..n).for_each(|i| insert(&f, k(id0, i)));
         let mut p1 = p0.clone();
         edit(Arc::make_mut(&mut p1), cid, other, [a, b, c]);
-        let kept = f.cached_frames(&k(f.content_of(&p1, 2, cid), 0));
+        let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, cid), 0));
         // C (frames 40–45) reads anything: it renders again, the frames before it (and before a
         // trim of B) stay.
         assert!((0..kept_from).all(|i| kept.contains(&i)) && !kept.contains(&42), "{name}: {kept:?}");
@@ -2307,11 +2328,11 @@ fn an_edit_in_a_precomp_reaches_only_where_it_shows() {
         let q = Arc::new(q);
         let f = Frames::default();
         let k = |content: u64, frame: i64| FrameKey { content, comp: outer.0, ..key(0, frame, 0) };
-        let id0 = f.content_of(&q, 1, outer);
+        let id0 = f.content_of(&q, Effects::none(), 1, outer);
         (0..n).for_each(|i| insert(&f, k(id0, i)));
         let mut q1 = q.clone();
         trim(Arc::make_mut(&mut q1));
-        let kept = f.cached_frames(&k(f.content_of(&q1, 2, outer), 0));
+        let kept = f.cached_frames(&k(f.content_of(&q1, Effects::none(), 2, outer), 0));
         assert!(kept_frames.iter().all(|i| kept.contains(i)) && !dirty_frames.iter().any(|i| kept.contains(i)), "{name}: {kept:?}");
         for i in kept {
             assert!(
@@ -2367,7 +2388,8 @@ fn disk_frames_outlive_an_edit_that_cant_change_them() {
     };
     for (name, edit, layer, kept) in [("rename", rename, a, (0..30).collect::<Vec<i64>>()), ("trim", trim, b, (0..20).collect())] {
         let f = Frames::default();
-        let series = |p: &Arc<Project>, rev: u64| FrameKey { revision: rev, content: f.content_of(p, rev, cid), comp: cid.0, opts: oh, ..key(0, 0, 0) };
+        let series =
+            |p: &Arc<Project>, rev: u64| FrameKey { revision: rev, content: f.content_of(p, Effects::none(), rev, cid), comp: cid.0, opts: oh, ..key(0, 0, 0) };
         // Blue frames of `p` once the disk carries and the content key are done.
         let blue = |p: &Arc<Project>, rev: u64, want: &[i64]| {
             let base = series(p, rev);
@@ -2458,7 +2480,8 @@ fn disk_frames_outlive_edits_their_expressions_cant_read() {
     };
     for (name, edited, layer, same_key, kept) in [("Third", third, t, true, (0..30).collect::<Vec<i64>>()), ("Other", other, o, false, (17..30).collect())] {
         let f = Frames::default();
-        let series = |p: &Arc<Project>, rev: u64| FrameKey { revision: rev, content: f.content_of(p, rev, cid), comp: cid.0, opts: oh, ..key(0, 0, 0) };
+        let series =
+            |p: &Arc<Project>, rev: u64| FrameKey { revision: rev, content: f.content_of(p, Effects::none(), rev, cid), comp: cid.0, opts: oh, ..key(0, 0, 0) };
         let blue = |p: &Arc<Project>, rev: u64, want: &[i64]| {
             let base = series(p, rev);
             let mut got = vec![];
@@ -2518,11 +2541,11 @@ fn a_keyframe_edit_reaches_only_the_keys_around_it() {
     for (name, edit, kept_frames, dirty_frames) in edits {
         let f = Frames::default();
         let k = |content: u64, frame: i64| FrameKey { content, comp: cid.0, ..key(0, frame, 0) };
-        let id0 = f.content_of(&p0, 1, cid);
+        let id0 = f.content_of(&p0, Effects::none(), 1, cid);
         (0..n).for_each(|i| insert(&f, k(id0, i)));
         let mut p1 = p0.clone();
         edit(Arc::make_mut(&mut p1).comp_mut(cid).unwrap().layer_mut(LayerId(l)).unwrap().props.prop_mut("transform/position").unwrap());
-        let kept = f.cached_frames(&k(f.content_of(&p1, 2, cid), 0));
+        let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, cid), 0));
         assert!(kept_frames.iter().all(|i| kept.contains(i)) && !dirty_frames.iter().any(|i| kept.contains(i)), "{name}: {kept:?}");
         let same = |i: i64| render_frame(&p0, cid, fr.tick_of(i), 1.0).data == render_frame(&p1, cid, fr.tick_of(i), 1.0).data;
         // (the edit shows: the check below compares something)
@@ -2564,11 +2587,11 @@ fn an_effect_key_edit_reaches_only_the_frames_that_read_it() {
         let p0 = s.project.clone();
         let f = Frames::default();
         let k = |content: u64, frame: i64| FrameKey { content, comp: cid.0, ..key(0, frame, 0) };
-        let id0 = f.content_of(&p0, 1, cid);
+        let id0 = f.content_of(&p0, Effects::none(), 1, cid);
         (0..120).for_each(|i| insert(&f, k(id0, i)));
         let mut p1 = p0.clone();
         Arc::make_mut(&mut p1).comp_mut(cid).unwrap().layer_mut(LayerId(l)).unwrap().props.prop_mut(&path).unwrap().keys[1].value = mid;
-        let kept = f.cached_frames(&k(f.content_of(&p1, 2, cid), 0));
+        let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, cid), 0));
         let same = |i: i64| render_frame(&p0, cid, fr.tick_of(i), 1.0).data == render_frame(&p1, cid, fr.tick_of(i), 1.0).data;
         assert!(!same(60), "{effect}: the edit shows");
         assert!(![45, 60, 75].iter().any(|i| kept.contains(i)), "{effect}: {kept:?}");
@@ -2612,11 +2635,11 @@ fn music_volume_keeps_the_frames_with_expressions_that_dont_read_audio() {
         let p0 = Arc::new(p0);
         let f = Frames::default();
         let k = |content: u64, frame: i64| FrameKey { content, comp: cid.0, ..key(0, frame, 0) };
-        let id0 = f.content_of(&p0, 1, cid);
+        let id0 = f.content_of(&p0, Effects::none(), 1, cid);
         (0..120).for_each(|n| insert(&f, k(id0, n)));
         let mut p1 = p0.clone();
         Arc::make_mut(&mut p1).comp_mut(cid).unwrap().layer_mut(music_id).unwrap().props.prop_mut("audio/levels").unwrap().value = Value::Vec2([-6.0, -6.0]);
-        let id1 = f.content_of(&p1, 2, cid);
+        let id1 = f.content_of(&p1, Effects::none(), 2, cid);
         (f.cached_frames(&k(id1, 0)).len(), comp_content_key(&Default::default(), &p0, cid) == comp_content_key(&Default::default(), &p1, cid))
     };
     assert_eq!(kept("wiggle(2, 20)"), (120, true), "a wiggle reads no audio");
@@ -2654,12 +2677,12 @@ fn a_two_key_edit_beside_a_wiggle_keeps_the_other_frames() {
     for (n, keep, go) in [(1, 0..18, [21, 60, 119]), (0, 82..120, [0, 20, 79])] {
         let f = Frames::default();
         let k = |content: u64, frame: i64| FrameKey { content, comp: cid.0, ..key(0, frame, 0) };
-        let id0 = f.content_of(&p0, 1, cid);
+        let id0 = f.content_of(&p0, Effects::none(), 1, cid);
         (0..120).for_each(|i| insert(&f, k(id0, i)));
         let mut p1 = p0.clone();
         Arc::make_mut(&mut p1).comp_mut(cid).unwrap().layer_mut(l).unwrap().props.prop_mut("transform/scale").unwrap().keys[n].value =
             Value::Vec3([90.0, 90.0, 100.0]);
-        let kept = f.cached_frames(&k(f.content_of(&p1, 2, cid), 0));
+        let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, cid), 0));
         assert!(keep.clone().all(|i| kept.contains(&i)) && !go.iter().any(|i| kept.contains(i)), "key {n}: {kept:?}");
         for i in kept {
             assert_eq!(render(&p0, i), render(&p1, i), "key {n}: kept frame {i} draws other pixels now");
@@ -2689,9 +2712,9 @@ fn a_marker_read_by_its_own_layer_re_renders_it() {
     };
     let f = Frames::default();
     let k = |content: u64, frame: i64| FrameKey { content, comp: cid.0, ..key(0, frame, 0) };
-    let id0 = f.content_of(&p0, 1, cid);
+    let id0 = f.content_of(&p0, Effects::none(), 1, cid);
     (0..120).for_each(|i| insert(&f, k(id0, i)));
-    let kept = f.cached_frames(&k(f.content_of(&p1, 2, cid), 0));
+    let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, cid), 0));
     assert!(!kept.contains(&0), "the layer's frames must go: {kept:?}");
     for i in kept {
         assert_eq!(render(&p0, i), render(&p1, i), "kept frame {i} draws other pixels now");
@@ -2723,11 +2746,11 @@ fn a_volume_read_by_its_own_layer_re_renders_it() {
     let p0 = Arc::new(p);
     let f = Frames::default();
     let k = |content: u64, frame: i64| FrameKey { content, comp: cid.0, ..key(0, frame, 0) };
-    let id0 = f.content_of(&p0, 1, cid);
+    let id0 = f.content_of(&p0, Effects::none(), 1, cid);
     (0..120).for_each(|i| insert(&f, k(id0, i)));
     let mut p1 = p0.clone();
     Arc::make_mut(&mut p1).comp_mut(cid).unwrap().layer_mut(id).unwrap().props.prop_mut("audio/levels").unwrap().value = Value::Vec2([-6.0, -6.0]);
-    let kept = f.cached_frames(&k(f.content_of(&p1, 2, cid), 0));
+    let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, cid), 0));
     assert!(!kept.contains(&0), "the clip's frames must go: {kept:?}");
 }
 
@@ -2757,12 +2780,12 @@ fn a_keyframe_edit_read_at_other_times_by_its_layer_re_renders_it() {
     };
     let f = Frames::default();
     let k = |content: u64, frame: i64| FrameKey { content, comp: cid.0, ..key(0, frame, 0) };
-    let id0 = f.content_of(&p0, 1, cid);
+    let id0 = f.content_of(&p0, Effects::none(), 1, cid);
     (0..120).for_each(|i| insert(&f, k(id0, i)));
     let mut p1 = p0.clone();
     Arc::make_mut(&mut p1).comp_mut(cid).unwrap().layer_mut(l).unwrap().props.prop_mut("transform/position").unwrap().keys[0].value =
         Value::Vec3([8.0, 2.0, 0.0]);
-    let kept = f.cached_frames(&k(f.content_of(&p1, 2, cid), 0));
+    let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, cid), 0));
     assert!(!kept.contains(&100), "Rotation at frame 100 reads Position at frame 70: {kept:?}");
     for i in kept {
         assert_eq!(render(&p0, i), render(&p1, i), "kept frame {i} draws other pixels now");
@@ -2801,11 +2824,11 @@ fn an_edit_two_precomps_down_reaches_the_outer_comp() {
     let p0 = Arc::new(p0);
     let f = Frames::default();
     let k = |content: u64, frame: i64| FrameKey { content, comp: outer.0, ..key(0, frame, 0) };
-    let id0 = f.content_of(&p0, 1, outer);
+    let id0 = f.content_of(&p0, Effects::none(), 1, outer);
     (0..120).for_each(|i| insert(&f, k(id0, i)));
     let mut p1 = p0.clone();
     Arc::make_mut(&mut p1).comp_mut(inner).unwrap().layer_mut(b).unwrap().out_point = t(45);
-    let kept = f.cached_frames(&k(f.content_of(&p1, 2, outer), 0));
+    let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, outer), 0));
     assert!(kept.contains(&10) && kept.contains(&100) && !kept.contains(&50), "{kept:?}");
     for i in kept {
         assert!(render_frame(&p0, outer, t(i), 1.0).data == render_frame(&p1, outer, t(i), 1.0).data, "kept frame {i} renders differently after the edit");
@@ -2855,9 +2878,9 @@ fn expressions_reading_their_own_layer_re_render_on_a_trim_or_a_layer_above() {
         assert_ne!(render(&p0, 60), render(&p1, 60), "{name}: the edit changes frame 60");
         let f = Frames::default();
         let k = |content: u64, frame: i64| FrameKey { content, comp: cid.0, ..key(0, frame, 0) };
-        let id0 = f.content_of(&p0, 1, cid);
+        let id0 = f.content_of(&p0, Effects::none(), 1, cid);
         (0..120).for_each(|i| insert(&f, k(id0, i)));
-        let kept = f.cached_frames(&k(f.content_of(&p1, 2, cid), 0));
+        let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, cid), 0));
         assert!(!kept.contains(&60), "{name}: frame 60 must go: {kept:?}");
         for i in kept {
             assert_eq!(render(&p0, i), render(&p1, i), "{name}: kept frame {i} draws other pixels now");
@@ -2905,9 +2928,9 @@ fn an_edit_read_by_a_precomp_expression_reaches_the_precomp() {
     assert_ne!(render(&p0, 60), render(&p1, 60), "the dot's opacity follows Controls");
     let f = Frames::default();
     let k = |content: u64, frame: i64| FrameKey { content, comp: main.0, ..key(0, frame, 0) };
-    let id0 = f.content_of(&p0, 1, main);
+    let id0 = f.content_of(&p0, Effects::none(), 1, main);
     (0..120).for_each(|i| insert(&f, k(id0, i)));
-    let kept = f.cached_frames(&k(f.content_of(&p1, 2, main), 0));
+    let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, main), 0));
     assert!(!kept.contains(&60), "the precomp's frames must go: {kept:?}");
     for i in kept {
         assert_eq!(render(&p0, i), render(&p1, i), "kept frame {i} draws other pixels now");
@@ -2945,17 +2968,79 @@ fn an_edit_in_a_precomp_under_a_time_effect_reaches_its_whole_layer() {
     let p0 = Arc::new(p0);
     let f = Frames::default();
     let k = |content: u64, frame: i64| FrameKey { content, comp: outer.0, ..key(0, frame, 0) };
-    let id0 = f.content_of(&p0, 1, outer);
+    let id0 = f.content_of(&p0, Effects::none(), 1, outer);
     (0..120).for_each(|i| insert(&f, k(id0, i)));
     let mut p1 = p0.clone();
     Arc::make_mut(&mut p1).comp_mut(inner).unwrap().layer_mut(b).unwrap().out_point = t(45);
     let same = |i: i64| render_frame(&p0, outer, t(i), 1.0).data == render_frame(&p1, outer, t(i), 1.0).data;
     assert!(!same(65), "Echo at frame 65 shows frame 56, which the trim removed");
-    let kept = f.cached_frames(&k(f.content_of(&p1, 2, outer), 0));
+    let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, outer), 0));
     assert!(!kept.contains(&65), "{kept:?}");
     for i in kept {
         assert!(same(i), "kept frame {i} renders differently after the edit");
     }
+}
+
+#[test]
+fn each_session_keeps_frames_by_its_own_plugin_reads() {
+    use effectcraft_engine::Session;
+    use effectcraft_engine::effects::dynamic::DynamicEffect;
+    use effectcraft_engine::project::LayerId;
+    use serde_json::json;
+    let session = |reads_other_frames: bool| {
+        let s = Session::default();
+        s.effects.register(DynamicEffect {
+            owner: "test.frames".into(),
+            owner_name: "Test Plug-in".into(),
+            version: "1.0.0".into(),
+            id: "test.frames.reads".into(),
+            name: "Reads".into(),
+            category: "Test".into(),
+            params: Vec::new(),
+            render: Box::new(|_, buf| buf),
+            shader: None,
+            gpu: None,
+            time_dependent: false,
+            reads_other_frames,
+            reads_comp_scene: false,
+            reads_masks: false,
+            reads_param_history: false,
+            presets: Vec::new(),
+            revision: 1,
+            files: None,
+            margin: None,
+            state_version: 0,
+            migrate: None,
+            param_state: None,
+            aux: Vec::new(),
+            identity: None,
+        });
+        s
+    };
+    let kept = |mut s: Session| {
+        let id = |v: serde_json::Value, k: &str| v[k].as_u64().unwrap();
+        let comp = |s: &mut Session, name: &str| {
+            ItemId(id(s.execute("comp.new", json!({"name": name, "width": 16, "height": 16, "duration": 4, "frameRate": 30})).unwrap(), "comp"))
+        };
+        let inner = comp(&mut s, "Inner");
+        let solid = LayerId(id(s.execute("layer.newSolid", json!({"comp": inner.0, "color": "#ff0000", "width": 6, "height": 6})).unwrap(), "layer"));
+        let outer = comp(&mut s, "Outer");
+        let pre = id(s.execute("layer.addItem", json!({"comp": outer.0, "item": inner.0})).unwrap(), "layer");
+        s.execute("effect.apply", json!({"comp": outer.0, "layers": [pre], "effect": "test.frames.reads"})).unwrap();
+        let p0 = s.project.clone();
+        let f = Frames::default();
+        let k = |content: u64, frame: i64| FrameKey { content, comp: outer.0, ..key(0, frame, 0) };
+        let id0 = f.content_of(&p0, &s.effects, 1, outer);
+        (0..120).for_each(|i| insert(&f, k(id0, i)));
+        let mut p1 = p0.clone();
+        let fr = p1.comp(inner).unwrap().frame_rate;
+        Arc::make_mut(&mut p1).comp_mut(inner).unwrap().layer_mut(solid).unwrap().out_point = fr.tick_of(90);
+        f.cached_frames(&k(f.content_of(&p1, &s.effects, 2, outer), 0))
+    };
+    let (reading, plain) = (session(true), session(false));
+    let (reading, plain) = (kept(reading), kept(plain));
+    assert!(plain.contains(&10), "an effect that reads its own frame keeps the frames before the trim: {plain:?}");
+    assert!(!reading.contains(&10), "an effect that reads other frames re-renders its whole layer: {reading:?}");
 }
 
 /// A keyframe edit beside muted keys reaches back to the nearest keys that play: muted keys are
@@ -2989,9 +3074,9 @@ fn a_keyframe_edit_beside_muted_keys_reaches_the_keys_that_play() {
     assert!(!same(10), "the edited key's segment starts at frame 0");
     let f = Frames::default();
     let k = |content: u64, frame: i64| FrameKey { content, comp: cid.0, ..key(0, frame, 0) };
-    let id0 = f.content_of(&p0, 1, cid);
+    let id0 = f.content_of(&p0, Effects::none(), 1, cid);
     (0..120).for_each(|i| insert(&f, k(id0, i)));
-    let kept = f.cached_frames(&k(f.content_of(&p1, 2, cid), 0));
+    let kept = f.cached_frames(&k(f.content_of(&p1, Effects::none(), 2, cid), 0));
     assert!(!kept.contains(&10), "{kept:?}");
     for i in kept {
         assert!(same(i), "kept frame {i} renders differently after the edit");
@@ -3096,7 +3181,7 @@ mod frame_files {
         fn key(&self, cid: ItemId, frame: i64) -> FrameKey {
             FrameKey {
                 revision: 1,
-                content: self.frames.content_of(&self.src.project, 1, cid),
+                content: self.frames.content_of(&self.src.project, &self.src.effects, 1, cid),
                 comp: cid.0,
                 frame,
                 scale: 1000,

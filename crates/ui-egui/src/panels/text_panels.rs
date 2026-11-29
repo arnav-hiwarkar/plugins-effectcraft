@@ -1162,7 +1162,6 @@ mod tests {
         let probe = session.execute("layer.newSolid", json!({"name": "Probe", "color": "#ff0000"})).unwrap()["layer"].as_u64().unwrap();
         let text = session.execute("layer.newText", json!({"text": "Hi"})).unwrap()["layer"].as_u64().unwrap();
         let expression = "thisComp.layer('Probe').sampleImage([16, 16])[1] > 0.5 ? 2 : 1";
-        // An imported project can carry this expression; the command refuses to add one.
         let cid = session.active_comp_id().unwrap();
         let comp = std::sync::Arc::make_mut(&mut session.project).comp_mut(cid).unwrap();
         let layer = comp.layer_mut(effectcraft_engine::project::LayerId(text)).unwrap();

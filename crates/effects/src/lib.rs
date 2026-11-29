@@ -1740,6 +1740,10 @@ impl Effects {
         self.get(id).is_some_and(|r| r.effect.reads_other_frames)
     }
 
+    pub fn frame_readers(&self) -> std::collections::BTreeSet<String> {
+        self.snapshot().iter().filter(|r| r.effect.reads_other_frames).map(|r| r.spec.id.to_string()).collect()
+    }
+
     pub fn effect_presets(&self, id: &str) -> Vec<(String, Vec<(String, Value)>)> {
         let mut presets = self.get(id).map(|r| r.effect.presets.clone()).unwrap_or_default();
         presets.extend(self.presets(id));

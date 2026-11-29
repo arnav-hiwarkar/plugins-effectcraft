@@ -2,6 +2,7 @@ use super::item::LayerId;
 use super::layer::{Layer, LayerSource};
 use super::settings::{Marker, yes};
 use super::{Deserialize, FrameRate, Node, PropGroup, Serialize, Tick, essential, styles};
+use std::collections::BTreeSet;
 
 /// 3D renderer of a composition.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,6 +387,7 @@ impl Comp {
         heard: &dyn Fn(LayerId) -> bool,
         elsewhere: bool,
         touched: &[LayerId],
+        declared: &BTreeSet<String>,
     ) -> Option<Vec<(Tick, Tick)>> {
         // An expression that may read outside its own layer: it names another comp, layer,
         // footage, the project or its precomp's source, or its layer's `index` (a layer added or
@@ -441,7 +443,7 @@ impl Comp {
             {
                 respanned.push(l.id);
             } else if let Some(b) = other
-                && let Some(spans) = l.keyframe_spans(b, with_markers, heard(l.id))
+                && let Some(spans) = l.keyframe_spans(b, with_markers, heard(l.id), declared)
             {
                 // (drawn the same outside the keys it changed)
                 respanned.push(l.id);

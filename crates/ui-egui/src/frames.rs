@@ -635,9 +635,14 @@ pub fn comp_content(project: &Project, comp: ItemId) -> u64 {
 
 /// Frame ranges (inclusive) of `comp` in `new` that may draw differently than in `old`
 /// ([`Project::dirty_spans`]), a frame wider either side for rounding.
-fn dirty_frames(old: &Project, new: &Project, comp: ItemId, heard: &Heard, outside: bool) -> Option<Vec<(i64, i64)>> {
+fn dirty_frames(old: &Project, new: &Project, comp: ItemId, heard: &Heard, outside: bool, declared: &BTreeSet<String>) -> Option<Vec<(i64, i64)>> {
     let fr = new.comp(comp)?.frame_rate;
-    Some(new.dirty_spans(old, comp, heard, outside)?.into_iter().map(|(s, e)| (fr.frame_at(s).saturating_sub(1), fr.frame_at(e).saturating_add(1))).collect())
+    Some(
+        new.dirty_spans(old, comp, heard, outside, declared)?
+            .into_iter()
+            .map(|(s, e)| (fr.frame_at(s).saturating_sub(1), fr.frame_at(e).saturating_add(1)))
+            .collect(),
+    )
 }
 
 /// [`comp_content`] with each comp's version selected for both its sources and its address.
@@ -1232,10 +1237,10 @@ impl Frames {
     /// The [`comp_content`] identity of `comp` in `project` at `revision` (taken once per
     /// revision). The project is kept while frames of that identity are cached or rendering, so
     /// the comp addresses it hashes can't be reused by other comps meanwhile.
-    pub fn content_of(&self, project: &Arc<Project>, revision: u64, comp: ItemId) -> u64 {
+    pub fn content_of(&self, project: &Arc<Project>, effects: &Effects, revision: u64, comp: ItemId) -> u64 {
         let known = self.identities.lock().ok().and_then(|m| m.get(&(revision, comp.0)).cloned());
         let (id, base) = known.unwrap_or_else(|| {
-            let found = self.identity(project, comp);
+            let found = self.identity(project, effects, comp);
             if let Ok(mut m) = self.identities.lock() {
                 if m.len() > 256 {
                     m.clear();
@@ -1274,7 +1279,7 @@ impl Frames {
     /// only Audio, Lock or Shy switches changed), so toggling those keeps the cached frames
     /// (#103). That identity hashes the addresses of the comps in its project, which is
     /// returned to keep them.
-    fn identity(&self, project: &Arc<Project>, comp: ItemId) -> Identity {
+    fn identity(&self, project: &Arc<Project>, effects: &Effects, comp: ItemId) -> Identity {
         let plain = comp_content(project, comp);
         let Ok(mut bases) = self.bases.lock() else { return (plain, None) };
         // Markers are pixels only to the expressions that read them (#1083).
@@ -1313,7 +1318,8 @@ impl Frames {
         };
         if let Some((base_id, base)) = bases.get(&comp.0)
             && comp_content_with(project, comp, base, base_comps, false) == comp_content_with(base, comp, base, |_, c| c, false)
-            && let Some(dirty) = dirty_frames(base, project, comp, &heard, comp_content_with(project, comp, base, base_tree, true) != *base_id)
+            && let Some(dirty) =
+                dirty_frames(base, project, comp, &heard, comp_content_with(project, comp, base, base_tree, true) != *base_id, &effects.frame_readers())
             && let Ok(mut cache) = self.cache.lock()
         {
             cache.carry(*base_id, plain, |f| !dirty.iter().any(|(lo, hi)| (*lo..=*hi).contains(&f)));

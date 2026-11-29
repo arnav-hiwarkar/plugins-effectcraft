@@ -204,7 +204,6 @@ impl Effects {
             return;
         }
         let spec = self.spec_of(&effect);
-        effectcraft_project::declare_reads_other_frames(spec.id, effect.reads_other_frames);
         let mut registry = self.registered.write().unwrap_or_else(|poisoned| poisoned.into_inner());
         registry.retain(|r| r.spec.id != spec.id);
         let gpu_planned = std::sync::atomic::AtomicBool::new(effect.shader.as_deref().is_some_and(|wgsl| !wgsl.is_empty()));
@@ -225,9 +224,6 @@ impl Effects {
             return;
         }
         let mut registry = self.registered.write().unwrap_or_else(|poisoned| poisoned.into_inner());
-        for gone in registry.iter().filter(|r| r.effect.owner == owner) {
-            effectcraft_project::declare_reads_other_frames(gone.spec.id, false);
-        }
         registry.retain(|r| r.effect.owner != owner);
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
