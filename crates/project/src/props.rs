@@ -6,6 +6,13 @@ use serde::{Deserialize, Serialize};
 
 pub type Uid = u64;
 
+/// One option of a [`ParamUi::Choice`]: the id it is saved as and the label shown.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChoiceOption {
+    pub id: String,
+    pub label: String,
+}
+
 /// How a property is presented and edited.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
@@ -41,6 +48,11 @@ pub enum ParamUi {
     Checkbox,
     Popup {
         options: Vec<String>,
+    },
+    /// A menu saved by option id (a string value), so reordering or relabelling the options keeps saved projects:
+    /// a plugin's choice param.
+    Choice {
+        options: Vec<ChoiceOption>,
     },
     Layer,
     /// A mask of the effect's own layer by 1-based index, 0 = none (a scalar value): an effect's

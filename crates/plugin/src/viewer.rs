@@ -102,7 +102,6 @@ impl Panels {
                 ..Default::default()
             }),
             adjustment: layer.switches.adjustment,
-            ..RasterCx::default()
         };
         let call = Call::Raster(RasterCall::Overlay { effect: local, cx });
         let request = serde_json::to_vec(&call).ok()?;

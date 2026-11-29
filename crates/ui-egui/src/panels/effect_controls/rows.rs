@@ -243,6 +243,7 @@ fn prop_row(
         Value::Str(_) if crate::panels::fx_editors::is_extractor_channel(group, prop) => value_extractor(app, ui, &cx, &value, actions),
         // A file parameter (Apply Color LUT's LUT, an OCIO config): its file name and Choose…,
         // as in After Effects.
+        Value::Str(_) if matches!(prop.ui, ParamUi::Choice { .. }) => value_choice(app, ui, &cx, &value, actions),
         Value::Str(_) if matches!(prop.ui, ParamUi::File { .. }) => value_file(app, ui, &cx, &value, actions),
         // A text parameter (Cryptomatte's Selection, Colorama's Output Cycle, config names):
         // typed in a field, set when it loses the focus (Esc keeps the old text).
@@ -429,6 +430,29 @@ fn value_popup(app: &mut EffectcraftApp, ui: &mut egui::Ui, cx: &PropCx, value: 
         if let Some(ni) = widgets::popup_menu(ui, pop, dr.left_bottom(), options, Some(*i as usize)) {
             cx.set_step(actions, json!(ni));
         }
+    }
+}
+
+/// A plugin's choice: a popup of the option labels that saves the picked option's id.
+fn value_choice(app: &mut EffectcraftApp, ui: &mut egui::Ui, cx: &PropCx, value: &Value, actions: &mut Actions) {
+    let (Value::Str(id), ParamUi::Choice { options }) = (value, &cx.prop.ui) else {
+        return;
+    };
+    let PropCx { t, uid, cy, vx, r, p, prop, .. } = *cx;
+    let labels: Vec<String> = options.iter().map(|option| option.label.clone()).collect();
+    let picked = options.iter().position(|option| option.id == *id);
+    let widest = labels.iter().map(|o| p.layout_no_wrap(o.clone(), Tokens::ui(11.5), t.text).size().x).fold(0.0, f32::max);
+    let dr = Rect::from_min_size(pos2(vx, cy - 9.0), vec2((widest + 30.0).clamp(80.0, (r.max.x - vx - 56.0).max(80.0)), 18.0));
+    let pop = egui::Id::unique(("ec-epop", uid));
+    let shown = picked.and_then(|at| labels.get(at)).map_or("", String::as_str);
+    if widgets::dropdown(ui, dr, shown, &t, egui::Id::unique(("ec-e", uid))).clicked() {
+        widgets::open_popup(ui, pop);
+    }
+    app.auto.add(&format!("effectControls.prop.{uid}.value"), dr, &prop.name);
+    if let Some(at) = widgets::popup_menu(ui, pop, dr.left_bottom(), &labels, picked)
+        && let Some(option) = options.get(at)
+    {
+        cx.set_step(actions, json!(option.id));
     }
 }
 

@@ -368,6 +368,20 @@ fn saved_values(g: &PropGroup, prefix: &str, values: &mut std::collections::BTre
     }
 }
 
+/// A choice saved as an index (before plugin choices were saved by id) becomes the id of the option at that index in
+/// the plugin's current order, or its default when there is none, and is saved by id from then on.
+fn choices_by_id(g: &mut PropGroup, params: &[crate::dynamic::DynamicParam]) {
+    for param in params {
+        let ParamUi::Choice { options } = &param.ui else { continue };
+        let Some(pr) = prop_at(g, &param.id) else { continue };
+        if let Value::Enum(at) = pr.value {
+            let id = usize::try_from(at).ok().and_then(|at| options.get(at)).map(|option| option.id.clone());
+            pr.value = id.map(Value::Str).unwrap_or_else(|| param.default.clone());
+            pr.ui = param.ui.clone();
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum StateKept {
     Newer { saved: u32, plugin: u32 },
@@ -377,6 +391,7 @@ pub enum StateKept {
 pub fn upgrade_plugin_state(g: &mut PropGroup, ids: &mut Ids) -> Result<(), StateKept> {
     let GroupKind::Effect { effect } = &g.kind else { return Ok(()) };
     let Some(registered) = crate::dynamic::get(effect) else { return Ok(()) };
+    choices_by_id(g, &registered.effect.params);
     let (saved, plugin) = (g.state_version, registered.effect.state_version);
     if saved > plugin {
         return Err(StateKept::Newer { saved, plugin });

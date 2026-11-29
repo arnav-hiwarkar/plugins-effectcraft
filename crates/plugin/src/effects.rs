@@ -16,7 +16,7 @@ use effectcraft_engine::effects::dynamic::{
 };
 use effectcraft_engine::effects::{Buf, EffectCtx, Image, LayerPixels, MaskShape, Params, SceneLightKind, util};
 use effectcraft_engine::keyframe::{Gradient, Value};
-use effectcraft_engine::project::ParamUi;
+use effectcraft_engine::project::{ChoiceOption, ParamUi};
 use effectcraft_engine::raster::AuxChannels;
 use effectcraft_engine::raster::channels3d::{self, AuxLookup};
 
@@ -183,8 +183,8 @@ fn declare(param: &Param) -> DynamicParam {
         ParamKind::Angle { default } => (Value::Scalar(*default), ParamUi::Angle),
         ParamKind::Checkbox { default } => (Value::Bool(*default), ParamUi::Checkbox),
         ParamKind::Choice { options, default } => {
-            let at = options.iter().position(|option| option.id == *default).unwrap_or(0);
-            (Value::Enum(u32::try_from(at).unwrap_or(0)), ParamUi::Popup { options: options.iter().map(|option| option.label.clone()).collect() })
+            let options = options.iter().map(|option| ChoiceOption { id: option.id.clone(), label: option.label.clone() }).collect();
+            (Value::Str(default.clone()), ParamUi::Choice { options })
         }
         ParamKind::Int { default, min, max } => {
             let (min, max) = (*min as f64, *max as f64);
@@ -225,10 +225,6 @@ impl ParamValues for Placed {
 
     fn from_wire(param: &Param, value: Wire) -> Option<Value> {
         Some(match (&param.kind, param.fit(value).ok()?) {
-            (ParamKind::Choice { options, default }, Wire::Text(id)) => {
-                let at = options.iter().position(|option| option.id == id).or_else(|| options.iter().position(|option| option.id == *default));
-                Value::Enum(at.and_then(|at| u32::try_from(at).ok()).unwrap_or(0))
-            }
             (_, Wire::File(file)) => Value::Str(file.path),
             (ParamKind::Mask | ParamKind::Layer, _) => return None,
             (_, Wire::Number(n)) => Value::Scalar(n),
@@ -248,10 +244,7 @@ impl ParamValues for Placed {
             ParamKind::Checkbox { .. } => Wire::Bool(value.as_bool()),
             ParamKind::Mask => Wire::Number(f64::from(value.as_enum())),
             ParamKind::Int { .. } => Wire::Number(value.as_f64().round()),
-            ParamKind::Choice { options, default } => {
-                let picked = usize::try_from(value.as_enum()).ok().and_then(|at| options.get(at)).map_or(default.as_str(), |option| option.id.as_str());
-                Wire::Text(picked.to_string())
-            }
+            ParamKind::Choice { .. } => choice_id(param, value),
             ParamKind::File { .. } => match value {
                 Value::Str(path) => craft_plugin_host::file_ref(std::path::Path::new(path))
                     .map_or_else(|_| Wire::File(craft_plugin::FileRef { path: path.clone(), ..Default::default() }), Wire::File),
@@ -289,15 +282,23 @@ pub fn plugin_param(effect: &str, param: &str) -> Option<Param> {
 fn param_state(param: &Param, params: &[Param], value: &dyn Fn(&str) -> Option<Value>) -> [bool; 2] {
     let wire = |id: &str| {
         let saved = value(id)?;
-        match params.iter().find(|sibling| sibling.id == id).map(|sibling| &sibling.kind) {
-            Some(ParamKind::Choice { options, default }) => {
-                let picked = usize::try_from(saved.as_enum()).ok().and_then(|at| options.get(at)).map_or(default.as_str(), |option| option.id.as_str());
-                Some(Wire::Text(picked.to_string()))
-            }
+        match params.iter().find(|sibling| sibling.id == id) {
+            Some(sibling @ Param { kind: ParamKind::Choice { .. }, .. }) => Some(choice_id(sibling, &saved)),
             _ => saved_to_wire(&saved),
         }
     };
     [param.visible(wire), param.enabled(wire)]
+}
+
+/// A choice's saved value on the wire: its option id, the id at an index a project saved before API 3 (as
+/// `Param::load` reads it), else the default.
+fn choice_id(param: &Param, value: &Value) -> Wire {
+    let saved = match value {
+        Value::Str(id) => Wire::Text(id.clone()),
+        Value::Enum(at) => Wire::Number(f64::from(*at)),
+        _ => Wire::Bool(false),
+    };
+    param.load(saved, [1.0, 1.0]).0
 }
 
 pub(crate) fn saved_to_wire(value: &Value) -> Option<Wire> {

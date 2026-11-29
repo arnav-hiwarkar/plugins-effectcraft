@@ -163,3 +163,40 @@ fn a_group_named_with_spaces_is_the_id_prefix_and_shows_its_name() {
     let instance = layer.props.sub("effects").unwrap().groups().next().unwrap();
     assert_eq!(instance.sub("Fine Tuning").map(|group| group.name.as_str()), Some("Fine Tuning"));
 }
+
+fn find_prop<'a>(json: &'a mut serde_json::Value, match_id: &str) -> Option<&'a mut serde_json::Value> {
+    match json {
+        serde_json::Value::Object(map) if map.get("match").and_then(serde_json::Value::as_str) == Some(match_id) && map.contains_key("value") => Some(json),
+        serde_json::Value::Object(map) => map.values_mut().find_map(|child| find_prop(child, match_id)),
+        serde_json::Value::Array(items) => items.iter_mut().find_map(|child| find_prop(child, match_id)),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_reordered_choice_keeps_saved_projects() {
+    let mut app = app("test.params-choice", &[]);
+    app.session.execute("layer.newSolid", json!({"name": "S", "color": "#000000", "width": 64, "height": 36})).unwrap();
+    app.session.execute("effect.apply", json!({"layer": "S", "effect": format!("{}.switches", app.id)})).unwrap();
+    let mode = |app: &mut App| app.session.execute("prop.get", json!({"layer": "S", "path": "effects/#1/mode"})).unwrap()["value"].clone();
+    assert_eq!(mode(&mut app), json!("plain"), "a new instance holds the default option's id");
+    app.session.execute("prop.set", json!({"layer": "S", "path": "effects/#1/mode", "value": "soft"})).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("choice.ecproj");
+    app.session.execute("file.saveAs", json!({"path": path.to_string_lossy()})).unwrap();
+    let mut saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let prop = find_prop(&mut saved, "mode").expect("the saved mode property");
+    assert_eq!(prop["value"], json!({"t": "Str", "v": "soft"}), "the project keeps the option's id, so a reordered plugin reads it the same");
+
+    app.session.execute("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+    assert_eq!(mode(&mut app), json!("soft"));
+
+    for (index, id) in [(1, "soft"), (0, "plain"), (7, "plain")] {
+        let prop = find_prop(&mut saved, "mode").unwrap();
+        prop["value"] = json!({"t": "Enum", "v": index});
+        std::fs::write(&path, saved.to_string()).unwrap();
+        app.session.execute("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        assert_eq!(mode(&mut app), json!(id), "a choice saved as index {index} before API 3 loads as the id at that index");
+    }
+}
