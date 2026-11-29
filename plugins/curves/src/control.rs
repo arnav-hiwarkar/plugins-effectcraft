@@ -15,6 +15,23 @@ pub struct ControlState {
     pub selected: Option<usize>,
 }
 
+pub const KEPT_CONTROLS: usize = 64;
+
+#[derive(Default)]
+pub struct RecentControls(Vec<(u64, ControlState)>);
+
+impl RecentControls {
+    pub fn with(&mut self, instance: u64, draw: impl FnOnce(&mut ControlState)) {
+        let found = self.0.iter().position(|(known, _)| *known == instance);
+        let mut state = found.map(|at| self.0.remove(at).1).unwrap_or_default();
+        draw(&mut state);
+        if self.0.len() >= KEPT_CONTROLS {
+            self.0.remove(0);
+        }
+        self.0.push((instance, state));
+    }
+}
+
 pub fn side(ui: &Ui) -> f32 {
     (ui.available()[0] - 8.0).clamp(120.0, 320.0)
 }
