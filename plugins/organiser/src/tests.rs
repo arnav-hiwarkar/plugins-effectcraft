@@ -1,5 +1,4 @@
 use craft_plugin::UiEventKind;
-use craft_plugin::doc::CompId;
 use craft_plugin::doc_core::{DocEdit, DocInfo, DocMade, DocOp, DocRead, DocValue, NodeRef, Ref, motion};
 use craft_plugin_host::doc_check::check_edit;
 use craft_plugin_host::testing::{FakeDoc, TestPlugin};
@@ -33,10 +32,9 @@ fn answer(doc: &FakeDoc, read: DocRead) -> DocInfo {
     doc.read(&[read]).unwrap().remove(0)
 }
 
-fn without_the_starting_comp() -> (FakeDoc, NodeRef) {
-    let mut doc = FakeDoc::new();
+fn new_project() -> (FakeDoc, NodeRef) {
+    let doc = FakeDoc::new();
     let DocInfo::Node(Some(root)) = answer(&doc, DocRead::Root) else { panic!("a project") };
-    doc.comp.id = CompId(root.node.0);
     (doc, root.node)
 }
 
@@ -59,7 +57,7 @@ fn filed(doc: &FakeDoc) -> Vec<(String, String)> {
 }
 
 fn untidy() -> FakeDoc {
-    let (mut doc, root) = without_the_starting_comp();
+    let (mut doc, root) = new_project();
     let mut edit = DocEdit::new("Set Up");
     let old = edit.step(create(motion::FOLDER, root, "Old", vec![]));
     edit.step(create(motion::COMP, root, "Main", vec![]));
@@ -72,7 +70,7 @@ fn untidy() -> FakeDoc {
 }
 
 fn nested() -> (FakeDoc, [NodeRef; 3]) {
-    let (mut doc, root) = without_the_starting_comp();
+    let (mut doc, root) = new_project();
     let mut edit = DocEdit::new("Set Up");
     let clip = edit.step(create(motion::FOOTAGE, root, "Clip", vec![file("/media/clip.mov")]));
     let inner = edit.step(create(motion::COMP, root, "Inner", vec![]));
@@ -119,7 +117,7 @@ fn organising_moves_every_item_into_its_folder_in_one_undo_step() {
     panel.click(organise::LABEL).unwrap();
     let doc = plugin.doc();
     assert_eq!(doc.undo_steps(), ["Set Up", organise::LABEL], "{:?}", panel.texts());
-    let wanted = [("Black Solid", "Solids"), ("Clip", "Footage"), ("Inner", "Comps"), ("Lost", "Missing"), ("Main", "Comps")];
+    let wanted = [("Black Solid", "Solids"), ("Clip", "Footage"), ("Comp 1", "Comps"), ("Inner", "Comps"), ("Lost", "Missing"), ("Main", "Comps")];
     assert_eq!(filed(&doc), pairs(&wanted));
     assert!(plugin.commands().is_empty(), "{:?}", plugin.commands());
 
@@ -134,7 +132,9 @@ fn a_deep_comp_duplicate_points_its_layers_at_the_copied_precomps() {
     let plugin = TestPlugin::of(super::plugin);
     plugin.set_doc(before.clone());
     let mut panel = plugin.panel("organiser").unwrap();
-    panel.send("Composition", UiEventKind::Number(2.0)).unwrap();
+    let read = |reads: Vec<DocRead>| before.read(&reads);
+    let picked = project::load(&read).unwrap().compositions().position(|item| item.name == "Main").unwrap();
+    panel.send("Composition", UiEventKind::Number(picked as f64)).unwrap();
     panel.click(duplicate::LABEL).unwrap();
     let doc = plugin.doc();
     assert_eq!(doc.undo_steps(), ["Set Up", duplicate::LABEL], "{:?}", panel.texts());
