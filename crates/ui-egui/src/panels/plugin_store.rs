@@ -1,9 +1,7 @@
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
 
 use craft_ext_manager::ui::{self, Theme};
-use craft_ext_manager::{Action, Effect, Job, Model, Outcome, Scope, StoreBackend, Word};
+use craft_ext_manager::{Action, Effect, Model, Runner, Scope, StoreBackend, Word};
 use effectcraft_plugin::PluginState;
 use egui::RichText;
 use serde::Deserialize;
@@ -23,51 +21,20 @@ pub(crate) struct Listed {
 
 struct Manager {
     model: Model,
-    backend: Arc<Mutex<StoreBackend>>,
-    jobs: Sender<Outcome>,
-    done: Receiver<Outcome>,
-    generation: u64,
+    runner: Runner,
 }
 
 impl Manager {
-    fn start() -> Result<Manager, String> {
+    fn start(ctx: &egui::Context) -> Result<Manager, String> {
         let suite = effectcraft_plugin::suite_root().ok_or("plug-ins are running from a private store, so the shared plug-in store is not available")?;
         let backend = StoreBackend::open(suite, vec![effectcraft_plugin::app()])?;
         let scope = Scope::App { id: effectcraft_plugin::APP_ID.to_string(), version: effectcraft_plugin::APP_VERSION.to_string() };
-        let (jobs, done) = channel();
-        Ok(Manager { model: Model::new(scope), backend: Arc::new(Mutex::new(backend)), jobs, done, generation: store_generation() })
+        let wake = {
+            let ctx = ctx.clone();
+            move || ctx.request_repaint()
+        };
+        Ok(Manager { model: Model::new(scope), runner: Runner::start(Box::new(backend), wake)? })
     }
-
-    fn advance(&mut self, queued: Vec<Action>) -> Vec<Effect> {
-        let mut actions = queued;
-        while let Ok(outcome) = self.done.try_recv() {
-            actions.push(Action::Finished(outcome));
-        }
-        let generation = store_generation();
-        if generation != self.generation {
-            self.generation = generation;
-            actions.push(Action::Refresh);
-        }
-        actions.into_iter().flat_map(|action| self.model.apply(action)).collect()
-    }
-
-    fn spawn(&self, job: Job, ctx: &egui::Context) {
-        let backend = Arc::clone(&self.backend);
-        let done = self.jobs.clone();
-        let ctx = ctx.clone();
-        let spawned = std::thread::Builder::new().name("plugin-store-job".into()).spawn(move || {
-            let mut backend = backend.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let _ = done.send(job.execute(&mut *backend));
-            ctx.request_repaint();
-        });
-        if let Err(error) = spawned {
-            log::warn!("plugin store job thread: {error}");
-        }
-    }
-}
-
-fn store_generation() -> u64 {
-    effectcraft_plugin::plugins().map_or(0, effectcraft_plugin::Plugins::store_generation)
 }
 
 #[derive(Default)]
@@ -141,11 +108,15 @@ pub fn show(app: &mut EffectcraftApp, ctx: &egui::Context) {
         Some(manager) => manager,
         None => {
             app.plugin_store.queued.insert(0, Action::Refresh);
-            Manager::start()
+            Manager::start(ctx)
         }
     };
     let queued = std::mem::take(&mut app.plugin_store.queued);
-    let mut effects = manager.as_mut().map(|manager| manager.advance(queued)).unwrap_or_default();
+    let mut effects: Vec<Effect> = Vec::new();
+    if let Ok(manager) = &mut manager {
+        effects.extend(queued.into_iter().flat_map(|action| manager.model.apply(action)));
+        effects.extend(manager.runner.advance(&mut manager.model));
+    }
     let t = app.tokens;
     let mut open = true;
     let mut commands: Vec<(&'static str, Value)> = Vec::new();
@@ -167,6 +138,10 @@ pub fn show(app: &mut EffectcraftApp, ctx: &egui::Context) {
             }
         });
     app.plugin_store.open &= open;
+    let effects = match &manager {
+        Ok(manager) => manager.runner.run(effects),
+        Err(_) => effects,
+    };
     app.plugin_store.manager = Some(manager);
     commands.into_iter().for_each(|(id, params)| invoke(app, ctx, id, params));
     effects.into_iter().for_each(|effect| carry_out(app, ctx, effect));
@@ -181,11 +156,7 @@ fn invoke(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, params: Value
 
 fn carry_out(app: &mut EffectcraftApp, ctx: &egui::Context, effect: Effect) {
     match effect {
-        Effect::Work(job) => {
-            if let Some(Ok(manager)) = &app.plugin_store.manager {
-                manager.spawn(job, ctx);
-            }
-        }
+        Effect::Work(_) => {}
         Effect::OpenSettings { plugin, panel } => invoke(app, ctx, "window.pluginPanel", json!({"plugin": plugin, "panel": panel, "floating": true})),
         Effect::RestartPlugin(plugin) => invoke(app, ctx, "plugin.restart", json!({"id": plugin})),
         Effect::PickFile => invoke(app, ctx, "plugin.installFromFile", json!({})),
