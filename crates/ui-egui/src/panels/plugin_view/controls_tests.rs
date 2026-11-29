@@ -10,7 +10,7 @@ use crate::panels::plugin_tools::tests::{harness, probe_session};
 const PROBE: &str = "test.viewer-tool-ui";
 const CONTROLS: &str = "plugin.test.viewer-tool-ui.controls";
 
-fn open_controls() -> Harness<'static, EffectcraftApp> {
+pub(super) fn open_controls() -> Harness<'static, EffectcraftApp> {
     let mut harness = harness(probe_session());
     let controls = PanelKind::plugin(PROBE, "controls");
     until(&mut harness, "the controls panel registering", |h| crate::panels::plugin_view::running_panel(h.state(), controls).is_some());
@@ -100,7 +100,7 @@ fn gradient_harness(gradient: craft_plugin::Gradient) -> Harness<'static, Edited
             let mut images = super::Images::default();
             let tree = vec![Widget::Gradient { id: 4, text: "Ramp".into(), value: gradient.clone() }];
             let source = super::Source { plugin: "test", images: &mut images, session: None };
-            for event in super::draw(ui, &tree, &tokens, &mut auto, "plugin.test.panel", source) {
+            for event in super::draw(ui, &tree, &tokens, &mut auto, "plugin.test.panel", source, &|_| false) {
                 if let UiEventKind::Gradient(edited) = event.kind {
                     *gradient = edited;
                 }

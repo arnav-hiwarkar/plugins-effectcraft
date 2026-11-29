@@ -9,11 +9,15 @@ use crate::panels::viewer::ViewerMap;
 const HANDLE_REACH: f32 = 16.0;
 
 pub(crate) fn draw_marks(t: &Tokens, painter: &egui::Painter, map: &ViewerMap, marks: &[Mark], layer: Option<&Mat3>) {
+    draw_marks_placed(t, painter, map, marks, layer, |at| at);
+}
+
+fn draw_marks_placed(t: &Tokens, painter: &egui::Painter, map: &ViewerMap, marks: &[Mark], layer: Option<&Mat3>, on_layer: impl Fn([f64; 2]) -> [f64; 2]) {
     let theme = crate::panels::plugin_view::theme(t);
     craft_plugin_ui::draw_marks(&theme, painter, marks, crate::panels::plugin_view::triangulate, |space, p| {
         let comp = match space {
             Space::Comp => p,
-            Space::Layer => fw::layer_to_comp(layer?, p),
+            Space::Layer => fw::layer_to_comp(layer?, on_layer(p)),
         };
         Some(map.to_screen(comp))
     });
@@ -43,13 +47,15 @@ pub(super) fn effect_overlay(
     g: &PropGroup,
     actions: &mut Actions,
 ) -> Option<Arc<Shown>> {
-    let shown = app.plugin_ui.panels.overlay(&mut app.session, ectx, layer, g)?;
+    let on_screen = app.viewer_shown.as_ref().filter(|(_, key)| key.comp == ectx.comp_id.0);
+    let scale = on_screen.map_or(1.0, |(_, key)| crate::frames::render_scale(key.scale, ectx.comp.resolution.factor()));
+    let shown = app.plugin_ui.panels.overlay(&mut app.session, ectx, layer, g, scale)?;
     let t = app.tokens;
     let fm = &crate::panels::viewer::fx2c(ectx, layer);
     let painter = ui.painter_at(map.area);
-    draw_marks(&t, &painter, map, &shown.overlay.marks, Some(fm));
+    draw_marks_placed(&t, &painter, map, &shown.overlay.marks, Some(fm), |at| shown.on_layer(at));
     for (index, handle) in shown.overlay.handles.iter().enumerate() {
-        let s = map.to_screen(fw::layer_to_comp(fm, handle.at));
+        let s = map.to_screen(fw::layer_to_comp(fm, shown.on_layer(handle.at)));
         if !s.is_finite() {
             continue;
         }

@@ -334,7 +334,7 @@ impl EffectcraftApp {
                     panel: panel.id(),
                     label: titles.iter().find(|(p, _)| *p == panel).map_or_else(|| Self::logical_label(panel), |(_, t)| t.clone()),
                     swatch: swatches.iter().find(|(p, _)| *p == panel).map(|(_, swatch)| swatch.map(rgba)),
-                    float_size: plugin.as_ref().map(|spec| panels::plugin_view::float_size(spec.size).into()),
+                    float_size: plugin.as_ref().map(|spec| craft_plugin_ui::float_size(spec.size).into()),
                     icon: plugin.and_then(|spec| spec.icon),
                     documents: if panel == PanelKind::Timeline { docs.clone() } else { Vec::new() },
                 }

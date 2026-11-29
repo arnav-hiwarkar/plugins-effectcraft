@@ -413,7 +413,7 @@ pub(crate) fn pixel_aspect(aspect: f64) -> PixelAspect {
 
 /// The working space as API 3 names it: primaries and transfer. A space the kit has no primaries for renders as linear
 /// or sRGB-encoded Rec.709, as before.
-fn working_space(space: Option<ColorSpace>, linear: bool) -> WorkingSpace {
+pub(crate) fn working_space(space: Option<ColorSpace>, linear: bool) -> WorkingSpace {
     let transfer = if linear { Transfer::Linear } else { Transfer::Srgb };
     let (primaries, transfer) = match space {
         Some(ColorSpace::Rec2020) => (Primaries::Rec2020, transfer),

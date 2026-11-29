@@ -595,6 +595,14 @@ pub struct Shown<'a> {
     pub plugin: &'a str,
     pub widgets: &'a [Widget],
     pub error: Option<&'a str>,
+    retained: &'a Retained,
+}
+
+impl Shown<'_> {
+    /// Whether the plugin has yet to answer an event of the widget `id`: one that waits, or rides the call in flight.
+    pub fn unanswered(&self, id: u64) -> bool {
+        self.retained.unanswered(id)
+    }
 }
 
 pub struct Panels {
@@ -790,7 +798,7 @@ impl Panels {
         self.schedule(key);
         let slot = self.slots.get_mut(key).ok_or("the panel closed")?;
         slot.forget_ended_gestures();
-        Ok(Shown { plugin: &slot.loaded.bundle.manifest.id, widgets: slot.retained.widgets(), error: slot.retained.error() })
+        Ok(Shown { plugin: &slot.loaded.bundle.manifest.id, widgets: slot.retained.widgets(), error: slot.retained.error(), retained: &slot.retained })
     }
 
     pub fn close(&mut self, session: &Session, surface: Surface) {
