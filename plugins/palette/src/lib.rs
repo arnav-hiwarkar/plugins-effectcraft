@@ -24,7 +24,7 @@ fn plugin() -> Plugin {
             opened.open(&invoke.selected)?;
             host::show_panel(PANEL)
         })
-        .shortcut("Ctrl+Space")
+        .shortcut("Ctrl+Shift+P")
 }
 
 craft_plugin::export!(plugin);
