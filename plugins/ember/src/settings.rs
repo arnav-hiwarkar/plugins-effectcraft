@@ -1,6 +1,6 @@
 use craft_plugin::Cx;
 
-use crate::spec::Controls;
+use crate::spec::{Blending, Controls, Emission, EmitterType, Viewpoint};
 
 pub type Vec3 = [f32; 3];
 
@@ -41,19 +41,21 @@ pub struct Sim {
     pub frame_rate: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Shape {
-    Disc,
-    Streak,
-    Spark,
+craft_plugin::options! {
+    pub enum Shape {
+        Disc = ("soft-disc", "Soft Disc"),
+        Streak = ("streak", "Streak"),
+        Spark = ("spark", "Spark"),
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum SizeCurve {
-    Constant,
-    Shrink,
-    Grow,
-    Swell,
+craft_plugin::options! {
+    pub enum SizeCurve {
+        Constant = ("constant", "Constant"),
+        Shrink = ("shrink", "Shrink"),
+        Grow = ("grow", "Grow"),
+        Swell = ("swell", "Swell"),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,13 +113,14 @@ pub fn direction(azimuth_deg: f32, elevation_deg: f32) -> Vec3 {
 impl Settings {
     pub fn read(cx: &Cx, masks: Vec<Vec<[f64; 2]>>) -> Settings {
         let c = Controls::read(cx);
-        let frame_rate = if cx.frame_rate.is_finite() && cx.frame_rate > 0.0 { cx.frame_rate } else { DEFAULT_FRAME_RATE };
+        let now = cx.time.unwrap_or_default();
+        let frame_rate = if now.frame_rate.is_finite() && now.frame_rate > 0.0 { now.frame_rate } else { DEFAULT_FRAME_RATE };
         let xy = to_layer(cx, [c.position[0], c.position[1]]);
         let emitter = match c.kind {
-            0 => Emitter::Point,
-            1 => Emitter::Box,
-            2 => Emitter::Sphere,
-            _ => Emitter::Masks(masks.into_iter().map(|points| points.into_iter().map(|p| to_layer(cx, p)).collect()).collect()),
+            EmitterType::Point => Emitter::Point,
+            EmitterType::Box => Emitter::Box,
+            EmitterType::Sphere => Emitter::Sphere,
+            EmitterType::LayerMasks => Emitter::Masks(masks.into_iter().map(|points| points.into_iter().map(|p| to_layer(cx, p)).collect()).collect()),
         };
         let pre_run = finite(c.pre_run).clamp(0.0, 10.0);
         let sim = Sim {
@@ -125,7 +128,7 @@ impl Settings {
             position: [xy[0], xy[1], quantise(finite(c.position[2]))],
             extent: [c.size_x, c.size_y, c.size_z].map(|v| finite(v).abs()),
             rate: finite(c.rate).clamp(0.0, 200_000.0),
-            burst: c.emission == 1,
+            burst: c.emission == Emission::Burst,
             direction: direction(finite(c.direction), finite(c.elevation)),
             spread: ratio(c.spread).clamp(0.0, 1.0),
             speed: finite(c.speed).max(0.0),
@@ -145,32 +148,23 @@ impl Settings {
             frame_rate: frame_rate as f32,
         };
         let look = Look {
-            shape: match c.shape {
-                0 => Shape::Disc,
-                1 => Shape::Streak,
-                _ => Shape::Spark,
-            },
+            shape: c.shape,
             size: finite(c.size).max(0.0),
             size_random: ratio(c.size_random).clamp(0.0, 1.0),
-            size_curve: match c.size_over_life {
-                0 => SizeCurve::Constant,
-                1 => SizeCurve::Shrink,
-                2 => SizeCurve::Grow,
-                _ => SizeCurve::Swell,
-            },
+            size_curve: c.size_over_life,
             streak: ratio(c.streak).max(0.0),
-            colours: [c.colour_birth, c.colour_middle, c.colour_death].map(|rgba| colour(rgba).map(|v| v * finite(c.intensity).max(0.0))),
+            colours: [c.colour_birth, c.colour_middle, c.colour_death].map(|rgba| colour(cx.space.of_srgb(rgba)).map(|v| v * finite(c.intensity).max(0.0))),
             opacity: ratio(c.opacity).clamp(0.0, 1.0),
             fade_in: ratio(c.fade_in).clamp(0.0, 1.0),
             fade_out: ratio(c.fade_out).clamp(0.0, 1.0),
-            additive: c.blend == 0,
-            camera: c.view == 0,
+            additive: c.blend == Blending::Add,
+            camera: c.view == Viewpoint::CompCamera,
             shutter: if c.motion_blur { finite(c.shutter).clamp(0.0, 720.0) / 360.0 } else { 0.0 },
             samples: if c.motion_blur { finite(c.samples).clamp(1.0, 32.0) as u32 } else { 1 },
             spin: finite(c.spin).to_radians(),
             spin_random: ratio(c.spin_random).clamp(0.0, 1.0),
         };
-        let frame = (cx.time * frame_rate).round();
+        let frame = (now.time * frame_rate).round();
         let frame = if frame.is_finite() { frame.max(-1.0) } else { -1.0 };
         let sim_frame = frame + f64::from(sim.pre_run_frames);
         Settings { sim, look, frame: if sim_frame < 0.0 { u32::MAX } else { sim_frame.min(f64::from(u32::MAX - 1)) as u32 } }

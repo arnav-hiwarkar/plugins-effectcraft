@@ -69,7 +69,7 @@ mod tests {
     #[test]
     fn the_crt_with_a_slot_mask_and_a_wide_glow_matches_its_stored_frame() {
         let plugin = TestPlugin::of(super::plugin);
-        let render = plugin.render("crt").set("Mask/mask", 1.0).set("Phosphor Glow/glow_radius", 45.0).set("Signal/noise", 0.0);
+        let render = plugin.render("crt").set("Mask/mask", "slot-mask").set("Phosphor Glow/glow_radius", 45.0).set("Signal/noise", 0.0);
         assert_frame!(render, "crt-slot-wide-glow");
     }
 

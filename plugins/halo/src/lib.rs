@@ -60,13 +60,13 @@ mod tests {
     #[test]
     fn the_sun_look_matches_its_stored_frame() {
         let plugin = TestPlugin::of(super::plugin);
-        assert_frame!(plugin.render("flare").set("look", 1.0), "sun");
+        assert_frame!(plugin.render("flare").set("look", "sun"), "sun");
     }
 
     #[test]
     fn the_anamorphic_look_with_its_light_moved_matches_its_stored_frame() {
         let plugin = TestPlugin::of(super::plugin);
-        assert_frame!(plugin.render("flare").set("look", 2.0).set("light", [200.0, 60.0]).set("Streak/size", 150.0), "anamorphic");
+        assert_frame!(plugin.render("flare").set("look", "anamorphic-blue").set("light", [200.0, 60.0]).set("Streak/size", 150.0), "anamorphic");
     }
 
     #[test]

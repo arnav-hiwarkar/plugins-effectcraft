@@ -25,6 +25,7 @@ impl Effect for Dots {
 
     fn render(&self, cx: &Cx, frame: &mut Frame) -> Result<()> {
         let settings = Settings::read(cx);
+        let tint = cx.space.of_srgb(settings.tint);
         let (spacing, radius) = ((settings.spacing * cx.scale) as f32, (settings.radius * cx.scale) as f32);
         let soft = radius * (settings.softness / 100.0) as f32;
         let [columns, rows] = [settings.columns, settings.rows].map(|n| n.round() as f32);
@@ -48,7 +49,7 @@ impl Effect for Dots {
                 let column_nearest = (((x as f32 + 0.5 - first[0]) / spacing).round()).clamp(0.0, columns - 1.0) * spacing + first[0];
                 let distance = ((x as f32 + 0.5 - column_nearest).powi(2) + (y as f32 + 0.5 - row_nearest).powi(2)).sqrt();
                 let coverage = ((radius - distance) / soft.max(1e-3)).clamp(0.0, 1.0);
-                let [r, g, b, a] = settings.tint;
+                let [r, g, b, a] = tint;
                 row[(x - left) as usize] = [r, g, b, a * coverage];
             }
         }

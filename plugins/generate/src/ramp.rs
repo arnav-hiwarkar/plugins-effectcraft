@@ -1,10 +1,15 @@
 use craft_plugin::prelude::*;
 
-const SHAPES: [&str; 2] = ["Linear", "Radial"];
+options! {
+    pub enum Shape {
+        Linear = ("linear", "Linear"),
+        Radial = ("radial", "Radial"),
+    }
+}
 
 params! {
     struct Settings {
-        shape: usize = popup("Shape", &SHAPES, 0),
+        shape: Shape = choice("Shape", Shape::Linear),
         from: [f64; 2] = point("Start", [0.2, 0.5]),
         to: [f64; 2] = point("End", [0.8, 0.5]),
         colors: Gradient = gradient("Ramp", &[(0.0, [0.1, 0.2, 0.9, 1.0]), (1.0, [1.0, 0.6, 0.1, 1.0])]),
@@ -32,8 +37,8 @@ impl Effect for Ramp {
             for (i, pixel) in row.iter_mut().enumerate() {
                 let offset = [(left + i) as f64 + 0.5 - x0, y as f64 + 0.5 - y0];
                 let along = match settings.shape {
-                    0 => (offset[0] * axis[0] + offset[1] * axis[1]) / length_squared,
-                    _ => (offset[0] * offset[0] + offset[1] * offset[1]).sqrt() / length_squared.sqrt(),
+                    Shape::Linear => (offset[0] * axis[0] + offset[1] * axis[1]) / length_squared,
+                    Shape::Radial => (offset[0] * offset[0] + offset[1] * offset[1]).sqrt() / length_squared.sqrt(),
                 };
                 *pixel = settings.colors.sample(along);
             }

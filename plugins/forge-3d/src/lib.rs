@@ -9,18 +9,34 @@ use crate::mesh::Mesh;
 use crate::scene::{Placement, Replicator};
 
 const SHADER: &str = include_str!("forge.wgsl");
-const MODELS: [&str; 5] = ["Cube", "Sphere", "Torus", "Star", "Gem (OBJ file)"];
+options! {
+    pub enum Model {
+        Cube = ("cube", "Cube"),
+        Sphere = ("sphere", "Sphere"),
+        Torus = ("torus", "Torus"),
+        Star = ("star", "Star"),
+        Gem = ("gem", "Gem (OBJ file)"),
+    }
+}
+
+options! {
+    pub enum Shape {
+        Off = ("off", "Off"),
+        Grid = ("grid", "Grid"),
+        Ring = ("ring", "Ring"),
+    }
+}
 const OBJ_PATH: &str = "assets/gem.obj";
 const MAX_COPIES: f64 = 24.0;
 
 struct Forge;
 
-fn stored_mesh(model: usize) -> Result<(String, String)> {
+fn stored_mesh(model: Model) -> Result<(String, String)> {
     store(model, host::cache_has, host::cache_put)
 }
 
-fn store(model: usize, has: impl Fn(&str) -> bool, put: impl Fn(&str, &[u8]) -> Result<()>) -> Result<(String, String)> {
-    let keys = (format!("forge-3d/mesh/{model}/vertices"), format!("forge-3d/mesh/{model}/indices"));
+fn store(model: Model, has: impl Fn(&str) -> bool, put: impl Fn(&str, &[u8]) -> Result<()>) -> Result<(String, String)> {
+    let keys = (format!("forge-3d/mesh/{}/vertices", model.id()), format!("forge-3d/mesh/{}/indices", model.id()));
     if has(&keys.0) && has(&keys.1) {
         return Ok(keys);
     }
@@ -30,13 +46,13 @@ fn store(model: usize, has: impl Fn(&str) -> bool, put: impl Fn(&str, &[u8]) -> 
     Ok(keys)
 }
 
-fn build(model: usize) -> Mesh {
+fn build(model: Model) -> Mesh {
     match model {
-        0 => mesh::cube(),
-        1 => mesh::sphere(),
-        2 => mesh::torus(),
-        3 => mesh::star(),
-        _ => {
+        Model::Cube => mesh::cube(),
+        Model::Sphere => mesh::sphere(),
+        Model::Torus => mesh::torus(),
+        Model::Star => mesh::star(),
+        Model::Gem => {
             let parsed = host::read_file(Root::Bundle, OBJ_PATH).map_err(|e| e.to_string()).and_then(|bytes| obj::parse(&String::from_utf8_lossy(&bytes)));
             parsed.unwrap_or_else(|why| {
                 host::log(craft_plugin::LogLevel::Warn, format!("Forge 3D shows a star because {OBJ_PATH} could not be used: {why}"));
@@ -48,7 +64,7 @@ fn build(model: usize) -> Mesh {
 
 params! {
     struct Controls {
-        model: usize = popup("Model", &MODELS, 2),
+        model: Model = choice("Model", Model::Torus),
         "Transform" {
             position: [f64; 3] = point3("Position", [0.5, 0.5, 0.0]),
             rotation_x: f32 = angle("X Rotation", 20.0),
@@ -58,7 +74,7 @@ params! {
             scale: f64 = percent("Scale", 100.0),
         }
         "Replicator" {
-            shape: usize = popup("Shape", &["Off", "Grid", "Ring"], 0),
+            shape: Shape = choice("Shape", Shape::Off),
             columns: f64 = slider("Copies", 5.0, 1.0..=MAX_COPIES),
             rows: f64 = slider("Rows", 1.0, 1.0..=MAX_COPIES),
             spacing_x: f32 = slider("Spacing X", 320.0, -4000.0..=4000.0),
@@ -91,9 +107,9 @@ fn position(cx: &Cx, [x, y, z]: [f64; 3]) -> [f32; 3] {
 fn replicator(c: &Controls) -> Replicator {
     let copies = |value: f64| value.clamp(1.0, MAX_COPIES) as u32;
     match c.shape {
-        1 => Replicator::Grid { columns: copies(c.columns), rows: copies(c.rows), spacing: [c.spacing_x, c.spacing_y, c.step_z] },
-        2 => Replicator::Ring { count: copies(c.columns), radius: c.radius },
-        _ => Replicator::Off,
+        Shape::Grid => Replicator::Grid { columns: copies(c.columns), rows: copies(c.rows), spacing: [c.spacing_x, c.spacing_y, c.step_z] },
+        Shape::Ring => Replicator::Ring { count: copies(c.columns), radius: c.radius },
+        Shape::Off => Replicator::Off,
     }
 }
 
@@ -104,8 +120,9 @@ fn plan(cx: &Cx) -> Option<Plan> {
     let c = Controls::read(cx);
     let placement =
         Placement { position: position(cx, c.position), rotation: [c.rotation_x, c.rotation_y, c.rotation_z], size: (c.size * c.scale / 100.0) as f32 };
-    let last = if c.ramp { c.last_colour } else { c.colour };
-    let instances = scene::instances(&placement, replicator(&c), c.colour, last);
+    let colour = cx.space.of_srgb(c.colour);
+    let last = if c.ramp { cx.space.of_srgb(c.last_colour) } else { colour };
+    let instances = scene::instances(&placement, replicator(&c), colour, last);
     let lights = scene::lights(&scene, c.comp_lights);
     let light_count = (lights.len() / scene::FLOATS_PER_LIGHT) as u32;
 
@@ -119,7 +136,7 @@ fn plan(cx: &Cx) -> Option<Plan> {
     floats.push(0.0);
     floats.extend(lights);
 
-    let (vertices, indices) = stored_mesh(c.model.min(MODELS.len() - 1))
+    let (vertices, indices) = stored_mesh(c.model)
         .inspect_err(|why| host::log(craft_plugin::LogLevel::Warn, format!("Forge 3D draws nothing because its mesh could not be stored: {why}")))
         .ok()?;
     let samples = if c.smooth { 2 } else { 1 };
@@ -176,7 +193,7 @@ mod tests {
     #[test]
     fn a_three_by_two_grid_draws_six_copies_into_a_canvas_twice_the_frame_for_smooth_edges() {
         let plugin = TestPlugin::of(super::plugin);
-        let render = plugin.render("forge").set("Replicator/shape", 1.0).set("Replicator/columns", 3.0).set("Replicator/rows", 2.0);
+        let render = plugin.render("forge").set("Replicator/shape", "grid").set("Replicator/columns", 3.0).set("Replicator/rows", 2.0);
         let plan = render.layout().unwrap().gpu.expect("the effect plans its draw");
         assert_eq!(plan.validate([320, 180]), Ok(()));
         assert_eq!(plan.images, [[640, 360]]);
@@ -190,12 +207,12 @@ mod tests {
     #[test]
     fn a_mesh_the_cache_refused_gives_no_keys() {
         let full = |_: &str, _: &[u8]| Err(craft_plugin::Error("the plugin cache is full".into()));
-        assert_eq!(super::store(0, |_| false, full).map_err(|why| why.0), Err("the plugin cache is full".into()));
+        assert_eq!(super::store(super::Model::Cube, |_| false, full).map_err(|why| why.0), Err("the plugin cache is full".into()));
         let indices_refused = |key: &str, _: &[u8]| if key.ends_with("indices") { Err(craft_plugin::Error("no room".into())) } else { Ok(()) };
-        assert_eq!(super::store(0, |_| false, indices_refused).map_err(|why| why.0), Err("no room".into()));
-        let keys = ("forge-3d/mesh/0/vertices".to_string(), "forge-3d/mesh/0/indices".to_string());
-        assert_eq!(super::store(0, |_| false, |_, _| Ok(())).map_err(|why| why.0), Ok(keys.clone()));
-        assert_eq!(super::store(0, |_| true, full).map_err(|why| why.0), Ok(keys));
+        assert_eq!(super::store(super::Model::Cube, |_| false, indices_refused).map_err(|why| why.0), Err("no room".into()));
+        let keys = ("forge-3d/mesh/cube/vertices".to_string(), "forge-3d/mesh/cube/indices".to_string());
+        assert_eq!(super::store(super::Model::Cube, |_| false, |_, _| Ok(())).map_err(|why| why.0), Ok(keys.clone()));
+        assert_eq!(super::store(super::Model::Cube, |_| true, full).map_err(|why| why.0), Ok(keys));
     }
 
     #[test]
