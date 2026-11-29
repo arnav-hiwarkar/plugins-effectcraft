@@ -98,6 +98,15 @@ fn finite_time(seconds: f64) -> Option<Tick> {
 pub(crate) const MAX_FX_DEPTH: usize = 8;
 
 impl EffectHost for FxHost<'_, '_, '_> {
+    fn mask_outlines(&self) -> Vec<effectcraft_effects::MaskOutline> {
+        crate::masks::outlines(self.ctx, self.layer, self.origin)
+    }
+
+    fn mask_coverage(&self, only: Option<usize>, size: [u32; 2], scale: f64, offset: [f64; 2]) -> Option<Vec<f32>> {
+        let offset = [offset[0] - self.origin[0] * scale, offset[1] - self.origin[1] * scale];
+        crate::masks::cut(self.ctx, self.layer, only, size, scale, offset, self.r.mask_blur(self.ctx, self.layer))
+    }
+
     fn cancel(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
         self.r.footage.cancel()
     }
