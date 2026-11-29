@@ -14,7 +14,10 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
+mod plugins;
+
 const HELP: &str = "usage: cargo xtask bench [options]
+       cargo xtask bench app|projects|start|retro [options]   timings with the plug-ins (add --help to each)
 
 Renders generated scenarios with effectcraft-cli and records memory, CPU and wall time.
 Run it under `nice -n 10` on a busy machine; the table notes the load average of every run.
@@ -111,6 +114,9 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
 }
 
 pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
+    if let Some((task, rest)) = args.split_first().and_then(|(first, rest)| Some((plugins::Task::named(first)?, rest))) {
+        return plugins::run(root, task, rest);
+    }
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help" | "help")) {
         println!("{HELP}");
         return Ok(());
