@@ -216,7 +216,7 @@ impl Comp {
 
     fn white_sphere(&mut self, size: f64) {
         self.forge(&[
-            ("model", json!(1)),
+            ("model", json!("sphere")),
             ("Transform/size", json!(size)),
             ("Material/colour", json!([1.0, 1.0, 1.0, 1.0])),
             ("Material/specular", json!(0.0)),
@@ -362,7 +362,7 @@ fn aligned_centres(camera: Option<serde_json::Value>, at: [f64; 3]) -> Option<([
         .as_u64();
     let mut plugin = Comp { layer: layer.expect("a layer id"), session: plugin };
     plugin.forge(&[
-        ("model", json!(1)),
+        ("model", json!("sphere")),
         ("Transform/size", json!(3.0)),
         ("Transform/position", json!(at)),
         ("Lighting/ambient", json!(100.0)),
@@ -389,7 +389,7 @@ fn forge_3d_starts_at_the_centre_of_its_layer() {
     let _shared = crate::shared();
     let Some(gpu) = gpu() else { return };
     let mut comp = Comp::new([120, 80]);
-    comp.forge(&[("model", json!(1)), ("Transform/size", json!(10.0)), ("show_layer", json!(false))]);
+    comp.forge(&[("model", json!("sphere")), ("Transform/size", json!(10.0)), ("show_layer", json!(false))]);
     let [x, y] = centre_of_coverage(&comp.frame(gpu));
     assert!((x - 60.0).abs() < 0.5 && (y - 40.0).abs() < 0.5, "the default position draws at ({x:.2}, {y:.2}), the layer centre is (60, 40)");
 }
@@ -406,7 +406,7 @@ fn a_mesh_dropped_from_the_plugin_cache_is_stored_again_on_the_next_frame() {
     let _shared = crate::shared();
     let Some(gpu) = gpu() else { return };
     let mut comp = Comp::new([120, 80]);
-    comp.forge(&[("model", json!(0)), ("Transform/size", json!(20.0)), ("show_layer", json!(false))]);
+    comp.forge(&[("model", json!("cube")), ("Transform/size", json!(20.0)), ("show_layer", json!(false))]);
     let drawn = |image: &Image| image.data.iter().filter(|pixel| pixel[3] > 0.5).count();
     let before = drawn(&comp.frame(gpu));
     let forge = effectcraft_plugin::plugins().and_then(|plugins| plugins.get("org.craftkit.forge-3d")).expect("Forge 3D is loaded");
@@ -425,10 +425,10 @@ fn a_comp_point_light_from_the_upper_right_lights_a_row_seen_by_a_moved_camera()
     let Some(gpu) = gpu() else { return };
     let mut comp = Comp::new([960, 540]);
     comp.forge(&[
-        ("model", json!(2)),
+        ("model", json!("torus")),
         ("Transform/size", json!(110.0)),
         ("Transform/rotation_x", json!(-25.0)),
-        ("Replicator/shape", json!(1)),
+        ("Replicator/shape", json!("grid")),
         ("Replicator/columns", json!(3.0)),
         ("Replicator/spacing_x", json!(300.0)),
         ("Replicator/ramp", json!(true)),
