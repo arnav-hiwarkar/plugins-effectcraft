@@ -321,7 +321,10 @@ mod catalogue {
     use effectcraft_keyframe::Value;
     use effectcraft_project::ParamUi;
 
+    use craft_plugin::doc_core::motion;
+
     use super::{Doc, doc, read};
+    use crate::docs;
     use crate::plugin_hooks::{PluginHook, PluginPreset, PluginSide, PluginVeto};
     use crate::plugin_presets::{PresetValues, UserPresets};
     use crate::{PluginItem, Session};
@@ -464,6 +467,101 @@ mod catalogue {
             "the app's own animation presets are listed"
         );
         dynamic::unregister(PROBE);
+    }
+
+    #[test]
+    fn a_catalogue_preset_of_one_effect_is_applied_with_its_effect_in_one_undo_step() {
+        use craft_plugin::doc_core::{DocEdit, DocMade, DocOp, DocValue, NodeRef};
+
+        let mut doc = doc();
+        register_glow();
+        let (solid, null) = (doc.solid, doc.null);
+        let presets = listed(&mut doc, &[CatalogueKind::Preset]);
+        let calm = named(&presets, "test.cat.glow/Calm")[0].clone();
+        let (effect, preset) = calm.id.split_once('/').unwrap();
+        let apply_prop = calm.apply_prop.clone().expect("the entry names the property that applies it");
+        let text = |text: &str| DocValue::Text(text.into());
+        let with_preset = |layer: NodeRef, preset: &str| DocOp::Create {
+            kind: motion::EFFECT.into(),
+            parent: layer.into(),
+            index: None,
+            props: vec![("effect".into(), text(effect)), (apply_prop.as_str().into(), text(preset))],
+        };
+        let mut no_data = |_: &mut Session, _: Option<effectcraft_project::LayerId>, _: &str, _: Option<&[u8]>| Err("no plugin data in this test".to_string());
+        let mut apply = |doc: &mut Doc, label: &str, ops: Vec<DocOp>| docs::edit(&mut doc.s, &DocEdit { label: label.into(), ops }, &mut no_data);
+        let amount = |doc: &mut Doc, effect: NodeRef| match read(doc, DocRead::Get { node: effect, props: vec!["amount".into()], at: None }) {
+            DocInfo::Values(values) => values,
+            other => panic!("{other:?}"),
+        };
+        let steps = doc.s.history.undo.len();
+
+        let made = apply(&mut doc, "Apply Calm", vec![with_preset(solid, preset), with_preset(null, preset)]).unwrap();
+        let [DocMade::Node(on_solid), DocMade::Node(on_null)] = made[..] else { panic!("{made:?}") };
+        for effect in [on_solid, on_null] {
+            assert_eq!(amount(&mut doc, effect), vec![Some(DocValue::Number(2.0))], "the effect starts with the preset's values");
+        }
+        assert_eq!(doc.s.history.undo.len(), steps + 1, "both effects and their preset are one undo step");
+        assert_eq!(doc.s.history.undo.last().map(|(label, _)| label.as_str()), Some("Apply Calm"));
+
+        let plain = DocOp::Create { kind: motion::EFFECT.into(), parent: null.into(), index: None, props: vec![("effect".into(), text(effect))] };
+        let again = DocOp::Set { node: craft_plugin::doc_core::Ref::Made { made: 0 }, prop: apply_prop.as_str().into(), value: text(preset) };
+        let made = apply(&mut doc, "Calm Later", vec![plain, again]).unwrap();
+        let DocMade::Node(later) = made[0] else { panic!("{made:?}") };
+        assert_eq!(amount(&mut doc, later), vec![Some(DocValue::Number(2.0))], "an effect already there takes a preset too");
+
+        let before = (doc.s.project.clone(), doc.s.history.undo.len());
+        let refused = apply(&mut doc, "Apply Nothing", vec![with_preset(solid, "No Such Preset")]).unwrap_err();
+        assert!(refused.contains("No Such Preset"), "{refused}");
+        assert!(Arc::ptr_eq(&doc.s.project, &before.0) && doc.s.history.undo.len() == before.1, "an unknown preset leaves no effect behind");
+
+        doc.s.execute("edit.undo", serde_json::json!({})).unwrap();
+        doc.s.execute("edit.undo", serde_json::json!({})).unwrap();
+        assert_eq!(docs::kind_of(&doc.s.project, on_solid), None, "one undo takes the effects of that edit off both layers");
+        dynamic::unregister(PROBE);
+    }
+
+    #[test]
+    fn a_catalogue_preset_of_one_effect_names_the_schema_property_that_applies_it() {
+        let mut doc = doc();
+        register_glow();
+        let presets = listed(&mut doc, &[CatalogueKind::Preset]);
+        let schema = docs::SchemaCache::default().schema();
+        let effect = schema.kind(motion::EFFECT).unwrap();
+        let calm = named(&presets, "test.cat.glow/Calm")[0];
+        assert_eq!(calm.apply_prop.as_deref(), Some(docs::APPLY_PRESET), "the entry carries the engine's own name for it");
+        let named_props: Vec<&str> = presets.iter().filter_map(|item| item.apply_prop.as_deref()).collect();
+        assert!(!named_props.is_empty());
+        for prop in named_props {
+            assert!(effect.prop(prop).is_some_and(|prop| prop.writable && !prop.animatable), "`{prop}` is a writable property of an effect in the schema");
+        }
+        for item in &presets {
+            assert_eq!(item.apply_prop.is_some(), item.id.contains('/'), "only a preset of one effect is applied by a property: {item:?}");
+        }
+        let others = listed(&mut doc, &[CatalogueKind::Effect, CatalogueKind::Command]);
+        assert!(others.iter().all(|item| item.apply_prop.is_none()), "an effect or a command names none");
+        dynamic::unregister(PROBE);
+    }
+
+    #[test]
+    fn a_text_preset_in_the_catalogue_says_it_is_one_and_its_command_takes_the_rest_of_its_id() {
+        let mut doc = doc();
+        let presets = listed(&mut doc, &[CatalogueKind::Preset]);
+        let text: Vec<&CatalogueItem> = presets.iter().filter(|item| item.category == "Text").collect();
+        assert_eq!(text.len(), crate::commands::text_preset_list().len(), "every text animator preset is listed");
+        assert!(text.iter().all(|item| item.id.starts_with(docs::TEXT_PRESET)), "{text:?}");
+        assert!(presets.iter().all(|item| item.id.starts_with(docs::TEXT_PRESET) == (item.category == "Text")), "no other preset is marked as one");
+        let typewriter = named(&presets, "text:typewriter")[0];
+        let preset = typewriter.id.strip_prefix(docs::TEXT_PRESET).unwrap();
+
+        let refused = doc.s.execute("anim.applyBuiltinPreset", serde_json::json!({"preset": preset})).unwrap_err().to_string();
+        assert!(refused.contains("no animation preset"), "a text preset is not an animation preset: {refused}");
+        let title = doc.s.execute("layer.newText", serde_json::json!({"text": "Title"})).unwrap()["layer"].as_u64().unwrap();
+        doc.s.execute("layer.select", serde_json::json!({"layers": [title]})).unwrap();
+        let animators =
+            |doc: &Doc| doc.s.active_comp().unwrap().layer(effectcraft_project::LayerId(title)).unwrap().props.group("text/animators").unwrap().children.len();
+        let before = animators(&doc);
+        doc.s.execute("layer.applyTextPreset", serde_json::json!({"preset": preset})).unwrap();
+        assert!(animators(&doc) > before, "the selected text layer has the preset's animators");
     }
 
     #[test]

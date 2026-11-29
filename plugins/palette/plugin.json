@@ -1,0 +1,11 @@
+{
+  "id": "org.craftkit.palette",
+  "name": "Command Palette",
+  "version": "1.0.0",
+  "api": 3,
+  "author": "CraftKit",
+  "license": "MIT OR Apache-2.0",
+  "description": "Find any effect, command or animation preset by typing part of its name, and run it on the selected layers with Enter.",
+  "entry": { "wasm": "plugin.wasm" },
+  "permissions": ["document.write"]
+}
