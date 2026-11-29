@@ -1,7 +1,7 @@
 # Plugin cookbook
 
 Short recipes for the things plugins do most. Each one is a file of the Cookbook plugin in
-`plugins/cookbook`, which is built and tested by `plugins/new-plugin-check.sh`. Every code block on this
+`plugins/cookbook`, tested by `cargo test --manifest-path plugins/cookbook/Cargo.toml`. Every code block on this
 page names its source above the code and in its fence: a file such as `plugins/cookbook/src/tint.rs`, or
 one function in a file such as `plugins/cookbook/src/tests.rs#tint_matches_its_stored_frame`. A test in `xtask` reads that
 name and checks the block is exactly that file or function, so the recipes cannot go stale. Start with the
@@ -428,7 +428,7 @@ impl Effect for Spotlight {
 A panel draws its widgets in `ui` and the app calls it again when a widget is used. Project edits go
 through the app's own commands; `engine.batch` makes several of them one undo step. The same function can
 be a menu command. Add `document.write` to `permissions` in `plugin.json`. `log!` writes a line with the
-file and line it came from to the plugin's log, which `cargo xtask plugin dev` prints. Show an error the
+file and line it came from to the plugin's log, which `craft-ext dev` prints. Show an error the
 user can act on with `ui.error`.
 
 `plugins/cookbook/src/nulls.rs`:
@@ -685,16 +685,16 @@ fn the_pin_tool_adds_a_null_where_it_is_clicked_in_one_undo_step_and_rings_the_p
 
 ## 16. Measure the speed
 
-`cargo xtask plugin bench` builds the sandboxed and the native module and renders every effect at 1080p
+`craft-ext bench` builds the sandboxed and the native module and renders every effect at 1080p
 and 4K with its default parameters, best of five, with the machine's load before and after:
 
 ```sh
-cargo xtask plugin bench plugins/cookbook
+craft-ext bench plugins/cookbook
 ```
 
 For one effect with chosen values, `render` prints the time of the best of `--rounds` renders and writes the
 PNG:
 
 ```sh
-cargo xtask plugin render plugins/cookbook --effect glow --set radius=40 --rounds 5 --out /tmp/glow.png
+craft-ext render plugins/cookbook --effect glow --set radius=40 --rounds 5 --out /tmp/glow.png
 ```

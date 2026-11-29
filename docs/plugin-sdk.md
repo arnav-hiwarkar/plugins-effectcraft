@@ -11,15 +11,15 @@ You need Rust and the WebAssembly target: `rustup target add wasm32-unknown-unkn
 The [quickstart](plugin-quickstart.md) walks through it step by step. In short:
 
 ```sh
-cargo xtask plugin new tint                    # writes plugins/tint from the effect template
-cargo test --manifest-path plugins/tint/Cargo.toml
-cargo xtask plugin render plugins/tint         # a PNG of the effect, without the app
+(cd plugins && craft-ext new tint)             # writes plugins/tint
+craft-ext render plugins/tint                  # a PNG of the effect, without the app
 cargo run -p effectcraft -- --control 9877     # in another terminal
-cargo xtask plugin dev plugins/tint            # rebuilds and reloads into the running app on every save
+craft-ext dev plugins/tint                     # rebuilds and reloads into the running app on every save
 ```
 
-`--kind effect|gpu-effect|panel|tool|task` picks the template; each one builds, passes its own tests and
-does something you can see. In the app, apply **Tint** from Effects & Presets, Color Correction. `dev`
+`craft-ext` is the kit's command line tool; the quickstart says how to install it at the app's kit commit.
+`craft-ext new <name> --template gpu-effect|panel|tool|task|data` starts from something else than the default
+tint effect. In the app, apply **Tint** from Effects & Presets, Color Correction. `dev`
 prints one line per reload, and the plugin's `log!` lines, panics and failed calls with their file and line:
 
 ```
@@ -166,7 +166,7 @@ assert_eq!(error, r#"parameter `radius` takes a number, not the text "wide""#);
 
 `log!(warn, "radius {radius} is larger than the layer")` writes a line with its file and line to the
 plugin's log (`info` when the level is left out). A returned `Err`, a panic (with its file and line) and
-each line of the log reach `cargo xtask plugin dev`, `effectcraft-cli exec plugin.log '{"id": "…"}'` and,
+each line of the log reach `craft-ext dev`, `effectcraft-cli exec plugin.log '{"id": "…"}'` and,
 in tests, `plugin.logs()`:
 
 ```
@@ -179,9 +179,9 @@ in tests, `plugin.logs()`:
 
 | Command | Does |
 |---|---|
-| `cargo xtask plugin check <dir>` | Builds the plugin, loads it with the checks the app runs (manifest, permissions, reserved and malformed ids), renders each effect once at its default settings on a 320x180 test image and reports, each with its fix: anything the app would refuse, a render that fails, clashing ids, a module built without the standard flags, a package over 32 MiB, a missing licence or description. Exits non-zero on errors. |
-| `cargo xtask plugin render <dir> [--effect id] [--set id=value]… [--pattern photo\|gradient\|checker\|shapes\|text\|empty] [--in a.png] [--size WxH] [--time s] [--scale f] [--rounds n] [--native] [--out b.png]` | Builds and renders one effect to a PNG and prints the time. `--set` is read as the kind its parameter declares: a number for a slider, percent or angle; `true`/`false`/`on`/`off` for a checkbox; an option name or its number for a menu; `x,y` or `x,y,z` for a point; `r,g,b` or `r,g,b,a` for a colour; anything for text. A wrong value names the parameter and what it takes. An unknown flag or a flag without its value is an error that lists the valid flags. A folder without `Cargo.toml` is taken as a built bundle. |
-| `cargo xtask plugin bench <dir> [--rounds n]` | Builds the sandboxed and the native module and prints, for every effect at 1080p and 4K, the best sandboxed and native time and their ratio, with the machine's load average before and after. |
+| `craft-ext check [--bless] <dir>` | Loads the built plugin (run `craft-ext build` first) with the checks the app runs (manifest, permissions, reserved and malformed ids), renders every effect and compares each fixture under `fixtures/`; `--bless` stores the expected pictures. It refuses a module built without `simd128`, an effect whose frames change over time without `.time_dependent()`, an id another Cargo plugin in the folder beside it also has and a package over the app's limits, warns about a missing licence or description and a package over 32 MiB, and exits non-zero at the first fault. |
+| `craft-ext render <dir> [--effect id] [--set id=value]… [--pattern photo\|gradient\|checker\|shapes\|text\|empty] [--in a.png] [--size WxH] [--time s] [--scale f] [--rounds n] [--native] [--out b.png]` | Builds and renders one effect to a PNG and prints the time. `--set` is read as the kind its parameter declares: a number for a slider, percent or angle; `true`/`false`/`on`/`off` for a checkbox; an option name or its number for a menu; `x,y` or `x,y,z` for a point; `r,g,b` or `r,g,b,a` for a colour; anything for text. A wrong value names the parameter and what it takes. An unknown flag or a flag without its value is an error that lists the valid flags. A folder without `Cargo.toml` is taken as a built bundle. |
+| `craft-ext bench <dir> [--rounds n] [--size WxH]…` | Builds the sandboxed and the native module and prints, for every effect at 1080p and 4K (or the sizes given), the best sandboxed and native time and their ratio, with the machine's load average before and after. A native build runs in `craft-plugin-helper`, installed beside `craft-ext`. |
 
 ## Package and install a plugin
 
@@ -189,17 +189,17 @@ A `.craftplugin` file is one file a user can install. It is a zip archive with `
 the plugin's module and its `assets` folder.
 
 ```sh
-cargo xtask plugin plugins/tint
+craft-ext build plugins/tint
 ```
 
-This writes the unpacked folder `plugins/dist/com.example.tint/` and the package
-`plugins/dist/com.example.tint-0.1.0.craftplugin`. The same source always gives the same bytes.
+This writes `plugins/tint/plugin.wasm` and the package
+`plugins/tint/com.example.tint-0.1.0.craftplugin`. The same source always gives the same bytes.
 
 To install the package, use any of these:
 
 - **Window ▸ Plug-ins ▸ Manage plugins... ▸ Install from file**, then choose the file. On macOS you can also
   double-click the file.
-- `effectcraft-cli exec plugin.install '{"path": "plugins/dist/com.example.tint-0.1.0.craftplugin"}'`
+- `effectcraft-cli exec plugin.install '{"path": "plugins/tint/com.example.tint-0.1.0.craftplugin"}'`
 - `plugin.install` with a folder path installs an unpacked bundle the same way.
 
 The app unpacks the file into a temporary folder next to the plugin folder and moves it into place, so a
@@ -216,7 +216,7 @@ craft_plugin::export!(|| Plugin::new().effect(Tint).command("reset", "Reset Tint
 ```
 
 `plugin.load` runs an unpacked bundle for the current session with the permissions it asks for, and
-`EFFECTCRAFT_PLUGIN_PATH` loads bundle folders every time the app starts. `cargo xtask plugin dev` uses
+`EFFECTCRAFT_PLUGIN_PATH` loads bundle folders every time the app starts. `craft-ext dev` uses
 `plugin.load`.
 
 
@@ -564,8 +564,8 @@ See [Presets](plugin-reference.md#presets).
 
 ## Ship presets and LUTs with no code
 
-Presets for any effect and `.cube` LUT files need no Rust. `cargo xtask plugin new film-looks --kind data`
-writes `plugin.json` and a `warm.cube`:
+Presets for any effect and `.cube` LUT files need no Rust. `craft-ext new film-looks --template data` writes
+`plugin.json` and a `warm.cube`, and `craft-ext pack film-looks` packs them. Presets go in the same manifest:
 
 ```json
 { "id": "com.example.film-looks", "name": "Film Looks", "version": "0.1.0",
@@ -1359,13 +1359,14 @@ Test it with `plugin.migrate("glow", 0, saved)`, which returns the migrated valu
 Add a native build only for work the sandbox cannot do. The source does not change.
 
 ```sh
-cargo xtask plugin plugins/my-plugin --native
+craft-ext pack plugins/my-plugin --native
 ```
 
-The package then holds both builds, and the manifest's `entry` names each:
+This builds the module and this machine's native library and packs both; add `--out DIR` to also get the
+unpacked bundle. The package's manifest names each build:
 
 ```json
-"entry": { "wasm": "plugin.wasm", "native": { "macos-aarch64": "libx.dylib" } }
+"entry": { "wasm": "plugin.wasm", "native": { "macos-aarch64": "libmy_plugin.dylib" } }
 ```
 
 The plugin runs sandboxed. For a plugin with both builds, the manager shows **Run Unsandboxed**. It
@@ -1384,7 +1385,7 @@ A plugin whose manifest has no `wasm` entry is native only. The user sees the wa
 it, and `plugin.load` and `EFFECTCRAFT_PLUGIN_PATH` refuse it. Install it and approve it instead:
 
 ```sh
-shown=$(effectcraft-cli exec plugin.install '{"path": "plugins/dist/com.example.tint-0.1.0.craftplugin"}' --json)
+shown=$(effectcraft-cli exec plugin.install '{"path": "plugins/tint/com.example.tint-0.1.0.craftplugin"}' --json)
 effectcraft-cli exec plugin.approve "$(jq -c '{id, digest, installation}' <<< "$shown")"
 ```
 
@@ -1398,7 +1399,7 @@ your native plugin runs, it starts turned off next time; approve it again, or st
 - `effectcraft-cli exec plugin.list` shows each plugin's state and, when a plugin fails to load, the error.
 - `effectcraft-cli exec plugin.log '{"id": "com.example.tint"}'` lists the plugin's log lines, panics and
   failed calls; pass the last `seq` seen as `after` to get only newer ones.
-- `cargo xtask plugin render plugins/tint` renders an effect on a test pattern without the app and prints the
+- `craft-ext render plugins/tint` renders an effect on a test pattern without the app and prints the
   render time.
 - A render error shows as a warning mark on the effect in Effect Controls. The frame passes through
   unchanged.

@@ -29,16 +29,14 @@ work from the registry entry.
 | `craft-plugin-ui` | craft-extensions `crates/plugin-ui` | Draws plugin panels, custom controls and viewer marks in egui. The app passes its theme, translations, textures and drag payloads through a `Host`. |
 
 EffectCraft gets the SDK, host, painter and store from
-[craft-extensions-plugin-beta](https://github.com/arnav-hiwarkar/craft-extensions-plugin-beta),
+[plugins-craft-extensions](https://github.com/arnav-hiwarkar/plugins-craft-extensions),
 every crate pinned by the same `rev` in the workspace `Cargo.toml`. To move to a newer kit
 commit, change every `rev`, then run `cargo update` with `-p` for each `craft-plugin*` and
 `craft-ext*` package.
 
-`cargo xtask plugin new` reads the kit source from the app's workspace manifest. The
-standalone reference plugins keep their pinned SDK revision. `cargo xtask kit-rev --check`
-fails when any manifest pins the kit by branch or tag, when kit crates or `Cargo.lock` name
-different revisions, or when standalone manifests using the old source disagree.
-`cargo xtask kit-rev <sha>` updates those manifests and their lockfiles.
+The plugins under `plugins/` pin the same `rev`. `craft-ext pin --check .` fails when any manifest or
+lockfile pins the kit by branch or tag, from another repository, or at another revision.
+`craft-ext pin <rev> .` rewrites the manifests and says which lockfiles to update.
 
 ## How the app and a plugin talk
 
