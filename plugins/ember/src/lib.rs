@@ -135,10 +135,10 @@ pub fn simulate(memo: &dyn Memo, settings: &Settings, source: &dyn Source, work_
     Some(state)
 }
 
-fn footprint(cx: &Cx) -> Footprint {
+fn footprint(cx: &Cx, input: Option<&Frame>) -> Footprint {
     match spec::Controls::read(cx).kind {
         spec::EmitterType::LayerMasks => Footprint::Masks(cx.masks().iter().map(outline).collect()),
-        spec::EmitterType::LayerAlpha => opaque_cells(cx),
+        spec::EmitterType::LayerAlpha => input.map_or(Footprint::None, opaque_cells),
         _ => Footprint::None,
     }
 }
@@ -165,13 +165,13 @@ fn outline(mask: &MaskPath) -> Vec<[f64; 2]> {
     points
 }
 
-fn opaque_cells(cx: &Cx) -> Footprint {
-    let Some(image) = cx.source_at(cx.time.map_or(0.0, |now| now.time)) else { return Footprint::None };
-    let stride = ((image.width * image.height) as f64 / MAX_CELLS).sqrt().ceil().max(1.0) as usize;
-    let cells = (0..image.height)
+fn opaque_cells(frame: &Frame) -> Footprint {
+    let ([x0, y0], width, height) = (frame.origin, frame.width, frame.height);
+    let stride = ((width * height) as f64 / MAX_CELLS).sqrt().ceil().max(1.0) as usize;
+    let cells = (y0..y0 + height)
         .step_by(stride)
-        .flat_map(|y| (0..image.width).step_by(stride).map(move |x| (x, y)))
-        .filter(|&(x, y)| image.at(x as isize, y as isize)[3] > OPAQUE)
+        .flat_map(|y| (x0..x0 + width).step_by(stride).map(move |x| (x, y)))
+        .filter(|&(x, y)| frame.at(x as isize, y as isize)[3] > OPAQUE)
         .map(|(x, y)| [x as f64, y as f64])
         .collect();
     Footprint::Alpha { cells, size: stride as f64 }
@@ -222,8 +222,8 @@ pub fn prepare(memo: &dyn Memo, settings: &Settings, source: &dyn Source, view: 
     Some(list)
 }
 
-fn read(cx: &Cx) -> (Settings, View) {
-    let settings = Settings::read(cx, footprint(cx));
+fn read(cx: &Cx, input: Option<&Frame>) -> (Settings, View) {
+    let settings = Settings::read(cx, footprint(cx, input));
     let view = view(cx, &settings);
     (settings, view)
 }
@@ -238,13 +238,16 @@ impl Effect for Ember {
     }
 
     fn layout(&self, cx: &Cx) -> Layout {
-        let (settings, view) = read(cx);
+        if spec::Controls::read(cx).kind == spec::EmitterType::LayerAlpha {
+            return Layout::whole_frame();
+        }
+        let (settings, view) = read(cx, None);
         prepare(cx, &settings, &live(cx, &settings), &view, LAYOUT_WORK);
         Layout::pointwise()
     }
 
     fn render(&self, cx: &Cx, frame: &mut Frame) -> Result<()> {
-        let (settings, view) = read(cx);
+        let (settings, view) = read(cx, Some(frame));
         if let Some(list) = prepare(cx, &settings, &live(cx, &settings), &view, u64::MAX) {
             raster::render(&list, frame);
         }
@@ -545,5 +548,33 @@ mod tests {
             assert!(row >= expected - 2.0 && row <= expected + 6.0, "particles stop at row {row}, the floor is seen at row {expected}");
         }
         assert!(f64::from(lowest_lit_row(still.clone(), false)) > floor_row(&still) + 20.0, "without the floor particles fall past it");
+    }
+    #[test]
+    fn particles_from_a_layer_alpha_emitter_start_on_the_inputs_opaque_pixels() {
+        let plugin = TestPlugin::of(crate::plugin);
+        let (left, top, side) = (100u32, 60u32, 60u32);
+        let mut input = Picture::new(320, 180);
+        for y in top..top + side {
+            for x in left..left + side {
+                input.pixels[(y * 320 + x) as usize] = [0.2, 0.2, 0.2, 1.0];
+            }
+        }
+        let picture = plugin
+            .render("ember")
+            .input(input.clone())
+            .set("Emitter/type", "layer-alpha")
+            .set("Emitter/rate", 6000.0)
+            .set("Emitter/speed", 0.0)
+            .set("Physics/gravity", 0.0)
+            .set("Particle/size", 1.5)
+            .set("Particle/size_random", 0.0)
+            .set("Render/view", "flat")
+            .set("Render/motion_blur", false)
+            .run()
+            .unwrap();
+        let changed: Vec<[u32; 2]> = (0..180u32).flat_map(|y| (0..320u32).map(move |x| [x, y])).filter(|&[x, y]| picture.at(x, y) != input.at(x, y)).collect();
+        assert!(changed.len() > 50, "only {} pixels carry particles", changed.len());
+        let inside = |v: u32, from: u32| v + 2 >= from && v < from + side + 2;
+        assert!(changed.iter().all(|&[x, y]| inside(x, left) && inside(y, top)), "a particle starts off the opaque square");
     }
 }
