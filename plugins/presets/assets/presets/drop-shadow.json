@@ -1,0 +1,5 @@
+{
+  "name": "Soft Shadow",
+  "effect": "ec.perspective.dropshadow",
+  "params": { "opacity": 60.0, "direction": 135.0, "distance": 18.0, "softness": 40.0 }
+}

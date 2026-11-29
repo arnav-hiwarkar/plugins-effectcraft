@@ -1,0 +1,11 @@
+{
+  "id": "org.craftkit.presets",
+  "name": "Preset Pack",
+  "version": "1.0.0",
+  "api": 3,
+  "author": "CraftKit",
+  "license": "MIT OR Apache-2.0",
+  "description": "Apply an animated effect preset, keys starting at each layer's in-point, to every selected layer in one undo step.",
+  "entry": { "wasm": "plugin.wasm" },
+  "permissions": ["document.write"]
+}
