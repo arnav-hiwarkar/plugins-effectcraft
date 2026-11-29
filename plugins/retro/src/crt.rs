@@ -4,7 +4,13 @@ use craft_plugin::prelude::*;
 use crate::grid::Band;
 use crate::math::{TAU, bilinear, blur_radius, fract, gauss, hash, luma, reduction};
 
-pub const MASKS: [&str; 3] = ["Aperture Grille", "Slot Mask", "Dots"];
+options! {
+    pub enum Mask {
+        ApertureGrille = ("aperture-grille", "Aperture Grille"),
+        Slot = ("slot-mask", "Slot Mask"),
+        Dots = ("dots", "Dots"),
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Crt {
@@ -37,7 +43,7 @@ params! {
             vignette: f32 = percent("Vignette", 35.0),
         }
         "Mask" {
-            mask: usize = popup("Mask", &MASKS, 0),
+            mask: Mask = choice("Mask", Mask::ApertureGrille),
             pitch: f32 = slider("Pitch", 3.0, 1.0..=16.0),
             mask_strength: f32 = percent("Strength", 45.0),
         }
@@ -71,13 +77,18 @@ impl Crt {
     pub fn from_cx(cx: &Cx) -> Crt {
         let s = cx.scale as f32;
         let controls = Controls::read(cx);
-        let roll_rows = controls.roll as f64 * cx.time;
+        let now = cx.time.unwrap_or_default();
+        let roll_rows = controls.roll as f64 * now.time;
         let scan_period = (controls.scan_period * s).max(0.5);
         Crt {
             size: cx.size,
             curvature: controls.curvature,
             corner: controls.corner,
-            mask: controls.mask.min(2) as u32,
+            mask: match controls.mask {
+                Mask::ApertureGrille => 0,
+                Mask::Slot => 1,
+                Mask::Dots => 2,
+            },
             pitch: (controls.pitch * s).max(0.5),
             mask_strength: controls.mask_strength / 100.0,
             scan_strength: controls.scan_strength / 100.0,
@@ -92,7 +103,7 @@ impl Crt {
             flicker: controls.flicker / 100.0,
             compensation: controls.compensation / 100.0,
             contrast: controls.contrast,
-            frame: (cx.time * cx.frame_rate.max(1.0)).round().max(0.0) as u32,
+            frame: (now.time * now.frame_rate.max(1.0)).round().max(0.0) as u32,
         }
     }
 
