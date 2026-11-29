@@ -6,6 +6,7 @@ use craft_ext_core::catalogue::Revocation;
 use craft_ext_core::version::Version;
 use craft_ext_store::location;
 use craft_plugin::Read;
+use craft_plugin_adapter::AccessTable;
 use craft_plugin_host::PluginImage;
 use craft_plugin_host::forward::AppQueue;
 use craft_plugin_host::lifecycle::{AppAdapter, AppId, Changed, Lifecycle, Options, POLL_INTERVAL, StoreAt};
@@ -37,7 +38,23 @@ fn cached_revocations(suite: &Path) -> Vec<Revocation> {
     })
 }
 
-pub(crate) struct Ec;
+pub(crate) struct Ec {
+    access: Result<AccessTable, String>,
+}
+
+impl Ec {
+    pub(crate) fn new() -> Ec {
+        let access = AccessTable::from_tsv(include_str!("gate/census.tsv")).map_err(|error| format!("the plug-in command table is broken: {error}"));
+        if let Err(error) = &access {
+            log::error!("{error}");
+        }
+        Ec { access }
+    }
+
+    pub(crate) fn access(&self) -> Result<&AccessTable, String> {
+        self.access.as_ref().map_err(String::clone)
+    }
+}
 
 impl Offer for Ec {
     fn offers(&self, read: &Read) -> bool {
@@ -119,7 +136,7 @@ impl Plugins {
     }
 
     fn at(store: StoreAt, safe_mode: bool) -> Plugins {
-        let lifecycle = Lifecycle::open(Ec, Options { store, safe_mode, revocations: cached_revocations, poll_interval: POLL_INTERVAL });
+        let lifecycle = Lifecycle::open(Ec::new(), Options { store, safe_mode, revocations: cached_revocations, poll_interval: POLL_INTERVAL });
         Plugins { lifecycle, queue: AppQueue::new() }
     }
 
@@ -341,6 +358,10 @@ pub(crate) fn running(plugin: &str) -> Result<Arc<Loaded>, String> {
 pub(crate) fn effect_owner(effect_id: &str) -> Result<(String, Arc<Loaded>, String), String> {
     let (loaded, local) = plugins().ok_or("plugins are not available")?.lifecycle.effect_owner(effect_id)?;
     Ok((loaded.bundle.manifest.id.clone(), loaded, local))
+}
+
+pub(crate) fn access() -> Result<&'static AccessTable, String> {
+    plugins().ok_or("plugins are not available")?.lifecycle.app().access()
 }
 
 pub(crate) fn queue() -> Result<Arc<AppQueue<Session>>, String> {

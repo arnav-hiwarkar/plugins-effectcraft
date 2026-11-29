@@ -7,6 +7,8 @@ anim.builtinPresets	document.read
 anim.clearRecentPresets	refused
 anim.reveal	document.write
 anim.savePreset	document.write+files.read+files.write
+app.*	refused
+cache.*	refused
 camera.analyze	document.write
 camera.cancel	document.write
 camera.create	document.write
@@ -62,6 +64,8 @@ comp.vr.extractCubemap	document.write
 comp.vr.setView	document.write
 comp.workArea	document.write
 comp.workAreaToSelection	document.write
+contentFill.*	refused
+edit.*	refused
 editor.state	document.read
 effect.apply	document.write
 effect.applyLast	document.write
@@ -86,6 +90,7 @@ effect.setLabel	document.write
 effect.swapTintColors	document.write
 effect.toggle	document.write
 effect.warning	document.read
+effects.*	refused
 engine.batch	refused
 essential.addComment	document.write
 essential.addGroup	document.write
@@ -111,6 +116,7 @@ essential.templateInfo	document.read+files.read+files.write
 essential.unlinkProperty	document.write
 expr.errors	document.read
 expr.languageMenu	document.read
+face.*	refused
 file.applyInterpretation	refused
 file.autoSave	refused
 file.checkOutput	document.read+files.read+files.write
@@ -177,7 +183,11 @@ file.uninstallScript	refused
 file.useProxy	refused
 file.watchFolder	refused
 file.watchFolder.poll	refused
+footage.*	refused
+help.*	refused
 item.metadata	document.read
+jobs.*	refused
+journal.*	refused
 keys.audioToKeyframes	document.write
 keys.copy	document.write
 keys.delete	document.write
@@ -339,9 +349,11 @@ layer.tree	document.read
 layer.unlockAll	document.write
 layer.unprecompose	document.write
 layer.updateMarkersFromSource	document.write
+learn.*	refused
 light.controlWithCamera	document.write
 light.environmentBackground	document.write
 light.fromModel	document.write
+liquify.*	refused
 markers.convert	document.write
 markers.delete	document.write
 markers.list	document.read
@@ -369,7 +381,10 @@ material.duplicateAssign	document.write
 material.reset	document.write
 material.revealSource	document.write
 material.set	document.write
+mediaBrowser.*	refused
 motion.sketch	document.write
+objectMatte.*	refused
+paint.*	refused
 path.convertToBezier	document.write
 path.freeTransform	document.write
 path.groupShapes	document.write
@@ -380,6 +395,9 @@ path.ungroupShapes	document.write
 paths.nullsFollowPoints	document.write
 paths.pointsFollowNulls	document.write
 paths.tracePath	document.write
+playback.*	refused
+plugin.*	refused
+prefs.*	refused
 project.delete	document.write
 project.deleteWithoutConfirmation	refused
 project.duplicate	document.write
@@ -421,6 +439,12 @@ puppet.recordPin	document.write
 puppet.removePin	document.write
 puppet.selectPins	document.write
 puppet.setPin	document.write
+render.*	refused
+renderQueue.*	refused
+roto.*	refused
+scopes.*	refused
+script.*	refused
+scriptui.*	refused
 shape.dashes.add	document.write
 shape.dashes.remove	document.write
 shape.fillStroke	document.write
@@ -429,6 +453,9 @@ shape.newShape	document.write
 shape.stroke.taper	document.write
 shape.stroke.wave	document.write
 shape.toolOptions	document.write
+shortcuts.*	refused
+storage.*	refused
+templates.*	refused
 text.addSelector	document.write
 text.animatorFontAxes	document.write
 text.animatorProperties	document.read
@@ -437,7 +464,7 @@ text.deleteSurrounding	document.write
 text.edit	document.write
 text.endEdit	document.write
 text.fontFeatures	document.read
-text.fonts	document.read+files.read
+text.fonts	document.read
 text.insert	document.write
 text.moveCaret	document.write
 text.presets	document.read
@@ -461,3 +488,7 @@ time.step	document.write
 time.workAreaEnd	document.write
 time.workAreaStart	document.write
 timeline.revealMask	document.write
+track.*	refused
+view.*	refused
+warp.*	refused
+window.*	refused
