@@ -757,7 +757,7 @@ impl Panels {
             let plugin = loaded.bundle.manifest.id.clone();
             let invoke = Invoke { from: Trigger::Event(event.clone()), keys: keys.clone(), ..Default::default() };
             let bound = bound(loaded, session, Arc::downgrade(&self.open));
-            self.post(Request { key: Key::Listener(plugin), bound, call: Call::Core(CoreCall::Event { invoke }), edit: None, gesture: None });
+            self.post(session, Request { key: Key::Listener(plugin), bound, call: Call::Core(CoreCall::Event { invoke }), edit: None, gesture: None });
         }
     }
 
@@ -804,19 +804,22 @@ impl Panels {
         loaded.runnable(command)?;
         let gesture = Some(Gesture::command(&loaded, command));
         let bound = bound(loaded, session, Arc::downgrade(&self.open));
-        self.post(Request {
-            key: Key::Command(plugin.to_string()),
-            bound,
-            call: Call::Core(CoreCall::Command { command: command.to_string(), invoke: Default::default() }),
-            edit: None,
-            gesture,
-        });
+        self.post(
+            session,
+            Request {
+                key: Key::Command(plugin.to_string()),
+                bound,
+                call: Call::Core(CoreCall::Command { command: command.to_string(), invoke: Default::default() }),
+                edit: None,
+                gesture,
+            },
+        );
         Ok(())
     }
 
     pub fn press(&mut self, session: &Session, layer: u64, prop: u64) -> Result<(), String> {
         let request = press_request(session, layer, prop, Arc::downgrade(&self.open))?;
-        self.post(request);
+        self.post(session, request);
         Ok(())
     }
 
@@ -850,7 +853,7 @@ impl Panels {
             if let Call::Core(CoreCall::Panel { input: given, .. }) | Call::Core(CoreCall::Controls { input: given, .. }) = &mut call {
                 *given = UiInput { instance: given.instance.take(), ..input };
             }
-            self.send(Request { key: Key::Slot(owner.clone()), bound: bound.clone(), call, edit: edit.clone(), gesture });
+            self.send(session, Request { key: Key::Slot(owner.clone()), bound: bound.clone(), call, edit: edit.clone(), gesture });
             self.wait(session, |panels| !panels.busy(key));
             if self.busy(key) || edit.is_some() || self.spent() {
                 break;
@@ -867,7 +870,7 @@ impl Panels {
         if let Ok((loaded, Call::Core(CoreCall::Panel { panel, input }))) = find(session, surface) {
             let call = Call::Core(CoreCall::Panel { panel, input: UiInput { closed: true, ..input } });
             let bound = bound(loaded, session, Arc::downgrade(&self.open));
-            self.send(Request { key: Key::Slot(surface.owner()), bound, call, edit: None, gesture: None });
+            self.send(session, Request { key: Key::Slot(surface.owner()), bound, call, edit: None, gesture: None });
         }
     }
 
@@ -881,11 +884,17 @@ impl Panels {
         }
     }
 
-    fn send(&mut self, request: Request) {
+    fn send(&mut self, session: &Session, request: Request) {
+        self.attached(session);
         self.lanes.send(Posted { order: 0, request });
     }
 
-    pub(crate) fn post(&mut self, request: Request) {
+    pub(crate) fn post(&mut self, session: &Session, request: Request) {
+        self.attached(session);
+        self.queue(request);
+    }
+
+    pub(crate) fn queue(&mut self, request: Request) {
         self.posted += 1;
         self.newest.insert(request.key.clone(), self.posted);
         self.lanes.post(Posted { order: self.posted, request });
