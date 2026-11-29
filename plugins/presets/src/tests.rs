@@ -1,11 +1,9 @@
-use std::collections::BTreeMap;
 use std::path::Path;
 
-use craft_plugin::doc::{LayerId, LayerInfo, LayerKind};
-use craft_plugin::doc_core::{CatalogueItem, CatalogueKind, DocInfo, DocRead, DocValue, NodeRef, PropSpec, PropType, Schema, Time, Unit, motion};
+use craft_plugin::doc::{LayerId, LayerKind};
+use craft_plugin::doc_core::{CatalogueItem, CatalogueKind, DocInfo, DocRead, DocValue, NodeRef, PropSpec, PropType, Time, Unit, motion};
 use craft_plugin_host::doc_check::check_edit;
 use craft_plugin_host::testing::{FakeDoc, TestPlugin};
-use serde_json::Value;
 
 use crate::apply::edit;
 use crate::panel::thumbnail_key;
@@ -34,19 +32,14 @@ fn kind_of_value(value: &Amount) -> PropType {
     }
 }
 
-fn with_preset_params(mut schema: Schema) -> Schema {
-    let mut params = BTreeMap::new();
-    for preset in shipped() {
-        for (name, value) in &preset.params {
-            params.entry(name.clone()).or_insert_with(|| PropSpec::new(name, kind_of_value(value)).writable());
-        }
-        for (name, keys) in &preset.keys {
-            params.insert(name.clone(), PropSpec::new(name, kind_of_value(&keys[0].value)).writable().animatable());
-        }
-    }
-    let effect = schema.kinds.iter_mut().find(|kind| kind.name == motion::EFFECT).unwrap();
-    effect.props.extend(params.into_values());
-    schema
+fn preset_params() -> Vec<PropSpec> {
+    let presets = shipped();
+    let keyed = presets.iter().flat_map(|preset| &preset.keys);
+    let set = presets.iter().flat_map(|preset| &preset.params);
+    keyed
+        .map(|(name, keys)| PropSpec::new(name, kind_of_value(&keys[0].value)).animatable())
+        .chain(set.map(|(name, value)| PropSpec::new(name, kind_of_value(value)).writable()))
+        .collect()
 }
 
 fn item(id: &str) -> CatalogueItem {
@@ -55,7 +48,7 @@ fn item(id: &str) -> CatalogueItem {
 
 fn document(offered: &[&str]) -> (FakeDoc, [LayerId; 2]) {
     let mut doc = FakeDoc::new();
-    doc.schema = with_preset_params(doc.schema.clone());
+    doc.schema.add_props(motion::EFFECT, preset_params()).unwrap();
     doc.catalogue = offered.iter().map(|id| item(id)).collect();
     let layers = [doc.add_layer("Title", LayerKind::Text), doc.add_layer("Plate", LayerKind::Null)];
     doc.selection.layers = layers.to_vec();
@@ -107,10 +100,14 @@ fn applying_a_preset_with_keys_to_two_layers_is_one_undo_step() {
     assert!(texts.iter().any(|text| text.starts_with("Applied Blur In to 2 layers")), "{texts:?}");
 
     let (mut doc, layers) = document(&[&blur.effect]);
-    let infos: Vec<LayerInfo> = doc.layers().into_iter().zip([2.0, 5.5]).map(|(info, start)| LayerInfo { span: [start, 9.0], ..info }).collect();
-    doc.apply_edit(&edit(&blur, &infos), |_, _| Ok(Value::Null)).unwrap();
-    for (layer, start) in layers.into_iter().zip([2.0, 5.5]) {
-        let [effect] = effects(&doc, layer)[..] else { panic!("one effect on layer {}", layer.0) };
+    let starts = [2.0, 5.5];
+    for (layer, start) in layers.into_iter().zip(starts) {
+        doc.set_span(layer, [start, 9.0]).unwrap();
+    }
+    let (plugin, texts) = clicked(doc, "Blur In");
+    let doc = plugin.doc();
+    for (layer, start) in layers.into_iter().zip(starts) {
+        let [effect] = effects(&doc, layer)[..] else { panic!("one effect on layer {}: {texts:?}", layer.0) };
         assert_eq!(keyed(&doc, effect, "blurriness").1, at(&[(start, 40.0), (start + 0.6, 0.0)]));
     }
 }
@@ -134,7 +131,8 @@ fn a_preset_with_nothing_selected_says_so_and_changes_nothing() {
 
 #[test]
 fn the_document_check_accepts_every_edit_the_pack_builds() {
-    let schema = with_preset_params(motion::schema("effectcraft"));
+    let mut schema = motion::schema("effectcraft");
+    schema.add_props(motion::EFFECT, preset_params()).unwrap();
     let (doc, _) = document(&[]);
     for preset in shipped() {
         let built = edit(&preset, &doc.layers());
