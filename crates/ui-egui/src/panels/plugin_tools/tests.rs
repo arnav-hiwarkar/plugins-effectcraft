@@ -632,7 +632,7 @@ fn a_plugin_form_returns_the_values_entered_on_ok_nothing_on_cancel_and_automati
     click(&mut harness, "plugin.form.soft");
     click(&mut harness, "plugin.form.ok");
     let values: Value = serde_json::from_str(&answered(&mut harness)).unwrap();
-    assert_eq!(values, json!({"radius": 10.0, "soft": true, "mode": 0.0, "label": "none"}));
+    assert_eq!(values, json!({"radius": 10.0, "soft": true, "mode": "fast", "label": "none"}));
 
     ask(&mut harness);
     click(&mut harness, "plugin.form.soft");
@@ -651,9 +651,9 @@ fn a_plugin_form_returns_the_values_entered_on_ok_nothing_on_cancel_and_automati
     assert_eq!((shown["form"]["title"].clone(), shown["values"]["radius"].clone()), (json!("Settings"), json!(10.0)));
     let wrong = crate::menus::invoke(harness.state_mut(), &ctx, "plugin.answerForm", json!({"values": {"soft": "yes"}})).unwrap_err();
     assert!(wrong.contains("parameter `soft` takes true or false"), "{wrong}");
-    crate::menus::invoke(harness.state_mut(), &ctx, "plugin.answerForm", json!({"values": {"radius": 42.0, "mode": 1.0}})).unwrap();
+    crate::menus::invoke(harness.state_mut(), &ctx, "plugin.answerForm", json!({"values": {"radius": 42.0, "mode": "best"}})).unwrap();
     let values: Value = serde_json::from_str(&answered(&mut harness)).unwrap();
-    assert_eq!(values, json!({"radius": 42.0, "soft": false, "mode": 1.0, "label": "none"}));
+    assert_eq!(values, json!({"radius": 42.0, "soft": false, "mode": "best", "label": "none"}));
 }
 
 #[test]
@@ -690,7 +690,7 @@ fn a_plugin_button_is_found_by_its_label_keeps_focus_when_a_row_appears_above_it
         assert_eq!(values(h), [json!(4.0), json!(1.0)], "one undo step takes back the whole press");
         h.run_steps(2);
     };
-    harness.state_mut().session.execute("prop.set", json!({"layer": "Switched", "path": "effects/#1/mode", "value": 1})).unwrap();
+    harness.state_mut().session.execute("prop.set", json!({"layer": "Switched", "path": "effects/#1/mode", "value": "soft"})).unwrap();
     settle(&mut harness, |h| h.state().auto.find(&softness_row).is_some());
     harness.run_steps(2);
     assert!(harness.query_by_label("Ask Then Reset").is_none(), "a hidden button leaves the accessibility tree");
