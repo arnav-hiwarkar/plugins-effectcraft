@@ -98,7 +98,7 @@ fn disk_indicator_does_not_hash_on_ui_thread_and_coalesces_edits() {
     s.execute("comp.new", serde_json::json!({"width":32,"height":18,"duration":1})).unwrap();
     let cid = s.active_comp_id().unwrap();
     let opts = RenderOpts::default();
-    let stored = disk_cache::frame_key(disk_cache::comp_content_key(&s.project, cid), 2, 1000, opts_hash(&opts));
+    let stored = disk_cache::frame_key(disk_cache::comp_content_key(&s.effects, &s.project, cid), 2, 1000, opts_hash(&opts));
     let mut frames = Frames { pool: Some(rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap()), ..Default::default() };
     frames.set_remote(Some(Arc::new(Disk(stored))));
     let (entered, started) = mpsc::channel();
@@ -1290,7 +1290,7 @@ fn the_frames_an_edit_keeps_match_a_fresh_render() {
     // The work area is a preview and render range: setting it (B, N) keeps every frame, on
     // disk too.
     let n = s.project.comp(comp).map(|c| c.frame_rate.frame_at(c.duration)).unwrap();
-    let disk = |s: &Session| effectcraft_engine::render::disk_cache::comp_content_key(&s.project, comp);
+    let disk = |s: &Session| effectcraft_engine::render::disk_cache::comp_content_key(&s.effects, &s.project, comp);
     let d0 = disk(&s);
     let work_area = |start: f64, end: f64| json!({"cmd": "comp.workArea", "params": {"comp": comp.0, "start": start, "end": end}});
     assert_eq!(kept(&mut s, comp, work_area(1.0, 4.0)), (0..n).collect::<Vec<_>>());
@@ -1864,12 +1864,12 @@ fn disk_keys_survive_save_and_reopen() {
     s.execute("layer.newSolid", json!({"color": "#00ff00", "width": 8, "height": 8})).unwrap();
     let adj = s.execute("layer.newAdjustment", json!({})).unwrap()["layer"].clone();
     s.execute("effect.apply", json!({"layers": [adj], "effect": "Gaussian Blur"})).unwrap();
-    let before = disk_cache::comp_content_key(&s.project, cid);
+    let before = disk_cache::comp_content_key(&s.effects, &s.project, cid);
     let path = dir.join("keys.ecproj");
     s.execute("file.saveAs", json!({"path": path.to_string_lossy()})).unwrap();
     let mut again = effectcraft_host::session();
     again.execute("file.open", json!({"path": path.to_string_lossy()})).unwrap();
-    assert_eq!(disk_cache::comp_content_key(&again.project, cid), before);
+    assert_eq!(disk_cache::comp_content_key(&again.effects, &again.project, cid), before);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2153,7 +2153,7 @@ fn audio_edits_keep_the_frames_until_something_draws_the_audio() {
         let mut p1 = p0.clone();
         edit(Arc::make_mut(&mut p1));
         let id1 = f.content_of(&p1, 2, view);
-        (f.cached_frames(&k(id1, 0)), comp_content_key(&p0, view) == comp_content_key(&p1, view))
+        (f.cached_frames(&k(id1, 0)), comp_content_key(&Default::default(), &p0, view) == comp_content_key(&Default::default(), &p1, view))
     };
     let all: Vec<i64> = (0..120).collect();
     let edits: [(&str, &dyn Fn(&mut Project)); 3] = [("levels", &levels), ("audio effect", &backwards), ("audio switch", &mute)];
@@ -2350,7 +2350,7 @@ fn disk_frames_outlive_an_edit_that_cant_change_them() {
         disk: Some(disk.clone()),
     };
     // Every frame of `p0` on disk, none in RAM.
-    let content0 = disk_cache::comp_content_key(&p0, cid);
+    let content0 = disk_cache::comp_content_key(&Default::default(), &p0, cid);
     for f in 0..30 {
         disk.put_frame_now(disk_cache::frame_key(content0, f, 1000, oh), 1, 1, &[1, 2, 3, 255], &ReadFiles::default());
     }
@@ -2442,7 +2442,7 @@ fn disk_frames_outlive_edits_their_expressions_cant_read() {
         gpu_display: false,
         disk: Some(disk.clone()),
     };
-    let content0 = disk_cache::comp_content_key(&p0, cid);
+    let content0 = disk_cache::comp_content_key(&Default::default(), &p0, cid);
     for f in 0..30 {
         disk.put_frame_now(disk_cache::frame_key(content0, f, 1000, oh), 1, 1, &[1, 2, 3, 255], &ReadFiles::default());
     }
@@ -2467,7 +2467,7 @@ fn disk_frames_outlive_edits_their_expressions_cant_read() {
         assert_eq!(blue(&p0, 1, &(0..30).collect::<Vec<_>>()), (0..30).collect::<Vec<_>>(), "{name}: before");
         let mut p1 = p0.clone();
         opacity(Arc::make_mut(&mut p1), edited, layer);
-        assert_eq!(disk_cache::comp_content_key(&p1, cid) == content0, same_key, "{name}: the key");
+        assert_eq!(disk_cache::comp_content_key(&Default::default(), &p1, cid) == content0, same_key, "{name}: the key");
         assert_eq!(blue(&p1, 2, &kept), kept, "{name}: after");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -2610,7 +2610,7 @@ fn music_volume_keeps_the_frames_with_expressions_that_dont_read_audio() {
         let mut p1 = p0.clone();
         Arc::make_mut(&mut p1).comp_mut(cid).unwrap().layer_mut(music_id).unwrap().props.prop_mut("audio/levels").unwrap().value = Value::Vec2([-6.0, -6.0]);
         let id1 = f.content_of(&p1, 2, cid);
-        (f.cached_frames(&k(id1, 0)).len(), comp_content_key(&p0, cid) == comp_content_key(&p1, cid))
+        (f.cached_frames(&k(id1, 0)).len(), comp_content_key(&Default::default(), &p0, cid) == comp_content_key(&Default::default(), &p1, cid))
     };
     assert_eq!(kept("wiggle(2, 20)"), (120, true), "a wiggle reads no audio");
     let (frames, disk) = kept("value + thisComp.layer(\"Music\")(\"Audio\")(\"Audio Levels\")[0]");
@@ -3205,10 +3205,10 @@ mod frame_files {
         let tmp = folder("no-scan");
         let dir = tmp.path();
         let (p, cid, files) = project(dir);
-        let key = disk_cache::comp_content_key(&p, cid);
+        let key = disk_cache::comp_content_key(&Default::default(), &p, cid);
         png(Path::new(&files[1]), 99);
         touch(&files[2], 5);
-        assert_eq!(disk_cache::comp_content_key(&p, cid), key, "the key looks at no file");
+        assert_eq!(disk_cache::comp_content_key(&Default::default(), &p, cid), key, "the key looks at no file");
         let first = session(&p, dir);
         first.show(cid, &[2]);
         drop(first);

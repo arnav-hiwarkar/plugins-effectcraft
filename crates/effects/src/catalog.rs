@@ -120,7 +120,7 @@ pub fn gpu_supported(id: &str, ctx: &crate::EffectCtx) -> bool {
         _ => {}
     }
     let Some((_, controls)) = CPU_ONLY_CONTROLS.iter().find(|(e, _)| *e == id) else { return true };
-    let Some(spec) = crate::find(id) else { return true };
+    let Some(spec) = crate::builtin(id) else { return true };
     spec.params
         .iter()
         .filter(|ps| controls.iter().any(|c| if c.ends_with('/') { ps.id.starts_with(c) } else { ps.id == *c }))

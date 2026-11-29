@@ -107,6 +107,7 @@ struct PrerenderCx {
     expr: Option<Arc<dyn effectcraft_render::ExprHost>>,
     accel: Option<Arc<dyn effectcraft_render::Accelerator>>,
     nested_switches: bool,
+    effects: Arc<effectcraft_effects::Effects>,
     /// What each of a pre-render's two layer caches may hold (`Session::export_cache_budget`).
     cache_budget: usize,
 }
@@ -139,6 +140,7 @@ fn prerender(
     item.output.output = path.to_string();
     let job = crate::ExportJob {
         project: &q,
+        effects: &cx.effects,
         footage: cx.footage.as_ref(),
         expr: cx.expr.as_deref(),
         accel: cx.accel.as_deref(),
@@ -220,6 +222,7 @@ fn export_timeline(s: &mut Session, p: &Value) -> Result<Value> {
         expr: s.expr.clone(),
         accel: s.accel.clone(),
         nested_switches: s.prefs.general.switches_affect_nested_comps,
+        effects: s.effects.clone(),
         cache_budget: s.export_cache_budget(),
     };
     // The pre-renders can take minutes: with `background` (the export dialog) they run as a job

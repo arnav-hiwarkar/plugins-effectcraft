@@ -1110,43 +1110,48 @@ pub fn instantiate(spec: &EffectSpec, ids: &mut Ids, instance_name: &str, layer_
 impl Effects {
     /// Build the property group for a new instance of an effect.
     pub fn instantiate(&self, spec: &EffectSpec, ids: &mut Ids, instance_name: &str, layer_size: [f64; 2]) -> PropGroup {
-        let mut g = ids.group(spec.id, instance_name);
-        g.kind = GroupKind::Effect { effect: spec.id.to_string() };
+        let mut g = builtin_instance(spec, ids, instance_name, layer_size);
         g.state_version = self.get(spec.id).map_or(0, |registered| registered.effect.state_version);
-        for ps in &spec.params {
-            let default = default_value(ps, layer_size);
-            // `group/sub/param` ids nest the parameter in twirl-down groups (Warp Stabilizer's
-            // Stabilization / Borders / Advanced).
-            let (path, leaf) = ps.id.rsplit_once('/').map(|(g, l)| (Some(g), l)).unwrap_or((None, ps.id));
-            let mut pr = Property::new(ids.alloc(), leaf, ps.name, default).with_ui(ps.ui.clone());
-            if matches!(ps.ui, ParamUi::Point) {
-                pr.spatial = true;
-            }
-            if matches!(ps.ui, ParamUi::Checkbox | ParamUi::Popup { .. } | ParamUi::Layer) {
-                pr.hold_only = true;
-            }
-            // (the channels an effect reads: not animatable, as in After Effects)
-            pr.static_only = channel3d::selects_channels(spec.id, ps.id) || matches!(ps.ui, ParamUi::Button);
-            match path.and_then(|path| nested_group(&mut g, ids, path)) {
-                Some(sub) => sub.children.push(pr.into()),
-                None => g.children.push(pr.into()),
-            }
-            // Layer parameters carry a source choice (Source / Masks / Effects & Masks) unless the
-            // effect declares its own (with its own default).
-            // A grouped layer parameter's companion sits next to it in its group, so it flattens
-            // to `group/paramSource` = `layer_source_id("group/param")`.
-            let sid = layer_source_id(ps.id);
-            if matches!(ps.ui, ParamUi::Layer) && !spec.params.iter().any(|q| q.id == sid) {
-                let mut src = Property::new(ids.alloc(), &layer_source_id(leaf), &format!("{} Source", ps.name), Value::Enum(2)).with_ui(ParamUi::Hidden);
-                src.hold_only = true;
-                match path.and_then(|path| nested_group(&mut g, ids, path)) {
-                    Some(sub) => sub.children.push(src.into()),
-                    None => g.children.push(src.into()),
-                }
-            }
-        }
         g
     }
+}
+
+pub fn builtin_instance(spec: &EffectSpec, ids: &mut Ids, instance_name: &str, layer_size: [f64; 2]) -> PropGroup {
+    let mut g = ids.group(spec.id, instance_name);
+    g.kind = GroupKind::Effect { effect: spec.id.to_string() };
+    for ps in &spec.params {
+        let default = default_value(ps, layer_size);
+        // `group/sub/param` ids nest the parameter in twirl-down groups (Warp Stabilizer's
+        // Stabilization / Borders / Advanced).
+        let (path, leaf) = ps.id.rsplit_once('/').map(|(g, l)| (Some(g), l)).unwrap_or((None, ps.id));
+        let mut pr = Property::new(ids.alloc(), leaf, ps.name, default).with_ui(ps.ui.clone());
+        if matches!(ps.ui, ParamUi::Point) {
+            pr.spatial = true;
+        }
+        if matches!(ps.ui, ParamUi::Checkbox | ParamUi::Popup { .. } | ParamUi::Layer) {
+            pr.hold_only = true;
+        }
+        // (the channels an effect reads: not animatable, as in After Effects)
+        pr.static_only = channel3d::selects_channels(spec.id, ps.id) || matches!(ps.ui, ParamUi::Button);
+        match path.and_then(|path| nested_group(&mut g, ids, path)) {
+            Some(sub) => sub.children.push(pr.into()),
+            None => g.children.push(pr.into()),
+        }
+        // Layer parameters carry a source choice (Source / Masks / Effects & Masks) unless the
+        // effect declares its own (with its own default).
+        // A grouped layer parameter's companion sits next to it in its group, so it flattens
+        // to `group/paramSource` = `layer_source_id("group/param")`.
+        let sid = layer_source_id(ps.id);
+        if matches!(ps.ui, ParamUi::Layer) && !spec.params.iter().any(|q| q.id == sid) {
+            let mut src = Property::new(ids.alloc(), &layer_source_id(leaf), &format!("{} Source", ps.name), Value::Enum(2)).with_ui(ParamUi::Hidden);
+            src.hold_only = true;
+            match path.and_then(|path| nested_group(&mut g, ids, path)) {
+                Some(sub) => sub.children.push(src.into()),
+                None => g.children.push(src.into()),
+            }
+        }
+    }
+    g
 }
 
 /// Display names of twirl-down parameter groups (`group/param` spec ids) by match id, for

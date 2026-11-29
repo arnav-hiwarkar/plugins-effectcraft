@@ -421,6 +421,7 @@ pub(crate) fn comp_time_of(comp: &effectcraft_project::Comp, layer: &Layer, f: i
 /// What the worker needs, detached from the session.
 struct Work {
     project: Arc<Project>,
+    effects: Arc<effectcraft_effects::Effects>,
     footage: Arc<dyn FootageSource>,
     services: Arc<dyn Services>,
     stored_paths: StoredPaths,
@@ -459,6 +460,7 @@ impl<'a> FrameSource<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         project: &'a Project,
+        effects: &'a effectcraft_effects::Effects,
         footage: &'a dyn FootageSource,
         expr: Option<&'a dyn ExprHost>,
         cache: &'a LayerCache,
@@ -469,6 +471,7 @@ impl<'a> FrameSource<'a> {
         size: [f64; 2],
     ) -> FrameSource<'a> {
         let mut r = Renderer::new(project, footage, RenderOpts { scale: 1.0, ..Default::default() });
+        r.effects = effects;
         r.expr = expr;
         r.cache = Some(cache);
         let ctx0 = EvalCtx { expr, ..EvalCtx::new(project, cid, comp, Tick::ZERO) };
@@ -588,8 +591,8 @@ async fn run_work(mut w: Work, shared: &RotoShared) {
         LayerCache::default()
     });
     let cache = fresh_frames.as_ref().unwrap_or(&w.cache);
-    let mut src =
-        FrameSource::new(&w.project, w.footage.as_ref(), w.expr.as_deref(), cache, w.comp, comp, layer, w.effect_index, w.size).with_accel(accel.as_deref());
+    let mut src = FrameSource::new(&w.project, &w.effects, w.footage.as_ref(), w.expr.as_deref(), cache, w.comp, comp, layer, w.effect_index, w.size)
+        .with_accel(accel.as_deref());
     let mut frozen = FrozenCache { key, media_fingerprint, ..Default::default() };
     // A tracking model (SAM 2) follows the object through the whole span in one pass; the loop
     // below then finds every frame cached. Without one (or if it fails) nothing changes: the
@@ -866,6 +869,7 @@ impl Session {
         let n = frames.len();
         let work = Work {
             project: self.project.clone(),
+            effects: self.effects.clone(),
             footage: self.footage.clone(),
             services: self.services.clone(),
             stored_paths: self.stored_paths.clone(),

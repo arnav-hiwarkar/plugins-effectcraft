@@ -218,6 +218,7 @@ pub struct Session {
     pub script: Option<ScriptRunner>,
     /// The app's plugins: their commands, their hooks and what is installed (set by the host that loads plugins).
     pub plugins: Option<Arc<dyn plugin_hooks::PluginSide>>,
+    pub effects: Arc<effectcraft_effects::Effects>,
     pub schema: docs::SchemaCache,
     pub plugin_items: Vec<PluginItem>,
     /// The user's plugin effect presets (set by the host that loads plugins).
@@ -397,6 +398,7 @@ impl Default for Session {
             script: None,
             script_ui: scriptui::ScriptUi::default(),
             plugins: None,
+            effects: effectcraft_effects::dynamic::shared().clone(),
             schema: docs::SchemaCache::default(),
             plugin_items: vec![],
             user_presets: None,

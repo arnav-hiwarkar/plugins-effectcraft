@@ -51,12 +51,12 @@ pub(crate) fn import_puppet<'f, 'a>(
 ) {
     let shown = fx.display_name().unwrap_or_else(|| fx.match_name().to_string());
     let here = format!("{}: '{}' effect '{shown}' ({MATCH_NAME})", cx.comp, cx.layer);
-    let Some(spec) = effectcraft_effects::find(effectcraft_effects::puppet::ID) else {
+    let Some(spec) = effectcraft_effects::builtin(effectcraft_effects::puppet::ID) else {
         col.lose(LossCategory::Effects, format!("{}: '{}' has the effect '{shown}' ({MATCH_NAME})", cx.comp, cx.layer));
         return;
     };
     let size = [f64::from(cx.size.0), f64::from(cx.size.1)];
-    let mut group = effectcraft_effects::instantiate(spec, ids, &shown, size);
+    let mut group = effectcraft_effects::builtin_instance(spec, ids, &shown, size);
     match fx.enabled() {
         Some(on) => group.enabled = on,
         None => col.lose(LossCategory::DamagedData, format!("{}: '{}': the fx switch of '{shown}' is unreadable, imported switched on", cx.comp, cx.layer)),

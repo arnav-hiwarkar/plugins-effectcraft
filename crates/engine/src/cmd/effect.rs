@@ -10,7 +10,7 @@ use crate::{EngineError, Result, Session, cmd};
 
 fn apply(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_p(p, "effect").ok_or_else(|| bad("effect.apply", "missing `effect` (id or name)"))?;
-    let spec = effectcraft_effects::lookup(name).ok_or_else(|| bad("effect.apply", format!("unknown effect `{name}`")))?;
+    let spec = s.effects.lookup(name).ok_or_else(|| bad("effect.apply", format!("unknown effect `{name}`")))?;
     let (cid, ids) = layers_p(s, p)?;
     if ids.is_empty() {
         return Err(bad("effect.apply", "no layer"));
@@ -19,6 +19,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         let comp = s.project.comp(cid).ok_or(EngineError::NoComp)?;
         ids.iter().filter_map(|id| comp.layer(*id)).map(|l| (l.id, effectcraft_render::effect_bounds(&s.project, comp, l).0)).collect()
     };
+    let registry = s.effects.clone();
     let uids = s.edit(&format!("Apply {}", spec.name), None, |proj, st| {
         let mut out = vec![];
         for (lid, size) in &sizes {
@@ -27,7 +28,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
             let fx = l.props.sub_mut("effects").ok_or_else(|| bad("effect.apply", "this layer type has no effects"))?;
             let same = fx.groups().filter(|g| g.match_id == spec.id).count();
             let name = if same == 0 { spec.name.to_string() } else { format!("{} {}", spec.name, same + 1) };
-            let g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), &name, *size);
+            let g = registry.instantiate(spec, &mut Ids(&mut next), &name, *size);
             out.push(g.uid);
             fx.children.push(g.into());
             proj.next_id = next;
@@ -120,6 +121,7 @@ fn pick_color(s: &mut Session, p: &Value) -> Result<Value> {
         reads: None,
     };
     let mut r = effectcraft_render::Renderer::new(&s.project, &*s.footage, effectcraft_render::RenderOpts::default());
+    r.effects = &s.effects;
     r.expr = s.expr.as_deref();
     r.cache = Some(&s.layer_cache);
     let buf = r.layer_input(&ctx, layer, index).ok_or_else(|| bad(cmd, "this layer has no pixels"))?;
@@ -260,7 +262,7 @@ impl CryptoProbe {
             let params = effectcraft_effects::flatten_params(g, &mut |pr| ctx.value(layer, pr));
             // The channels the layer's effects read and this effect's (it may be switched off).
             let own = match &g.kind {
-                effectcraft_project::GroupKind::Effect { effect } => effectcraft_effects::aux_need(effect, &params),
+                effectcraft_project::GroupKind::Effect { effect } => r.effects.aux_need(effect, &params),
                 _ => effectcraft_raster::channels3d::AuxNeed::Lookups(vec![]),
             };
             let need = r.layer_aux_need(&ctx, layer).union(own);
@@ -420,6 +422,7 @@ pub(crate) fn crypto_probe_job(s: &Session, p: &Value) -> Result<Option<CryptoPr
     };
     let (project, footage, expr, cache, accel, slot) =
         (s.project.clone(), s.footage.clone(), s.expr.clone(), s.layer_cache.clone(), s.accel.clone(), s.crypto_probe.clone());
+    let registry = s.effects.clone();
     let opts = s.render_opts(effectcraft_render::RenderOpts { scale: key.scale, ..Default::default() });
     // The slot while this is still the newest request.
     fn current(slot: &std::sync::Mutex<CryptoProbeSlot>, generation: u64) -> Option<std::sync::MutexGuard<'_, CryptoProbeSlot>> {
@@ -432,6 +435,7 @@ pub(crate) fn crypto_probe_job(s: &Session, p: &Value) -> Result<Option<CryptoPr
             Err(_) => return,
         }
         let mut r = effectcraft_render::Renderer::new(&project, footage.as_ref(), opts);
+        r.effects = &registry;
         r.expr = expr.as_deref();
         r.cache = Some(&cache);
         r.accel = accel.as_deref();
@@ -912,7 +916,7 @@ fn reset(s: &mut Session, p: &Value) -> Result<Value> {
     let lt = layer.layer_time(s.time());
     let g = layer.effects().and_then(|fx| fx.groups().find(|g| g.uid == uid)).ok_or_else(|| bad("effect.reset", "gone"))?;
     let spec = match &g.kind {
-        GroupKind::Effect { effect } => effectcraft_effects::find(effect),
+        GroupKind::Effect { effect } => s.effects.find(effect),
         _ => None,
     }
     .ok_or_else(|| bad("effect.reset", "unknown effect"))?;
@@ -971,7 +975,7 @@ fn apply_preset(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let root = layer.props.find_group(uid).ok_or_else(|| bad(cmd, "effect gone"))?;
     let proposed = |id: &str| values.iter().find(|(known, _)| known == id).map(|(_, value)| scaled(value)).or_else(|| root.prop(id).map(|pr| pr.value_at(lt)));
-    let values: Vec<_> = values.iter().filter(|(id, _)| effectcraft_effects::catalog::param_state(&root.match_id, id, &proposed)[1]).collect();
+    let values: Vec<_> = values.iter().filter(|(id, _)| s.effects.param_state(&root.match_id, id, &proposed)[1]).collect();
     s.edit(&format!("Apply Preset {name}"), None, |proj, _| {
         let g = layer_mut(proj, cid, lid)?.props.find_group_mut(uid).ok_or_else(|| bad(cmd, "effect gone"))?;
         for (id, value) in values {
@@ -1005,7 +1009,7 @@ fn save_preset(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_p(p, "name").ok_or_else(|| bad(cmd, "missing `name`"))?;
     let store = user_presets(s, cmd)?;
     let (cid, lid, uid, effect) = fx_effect(s, p, cmd)?;
-    let registered = effectcraft_effects::dynamic::get(&effect).ok_or_else(|| bad(cmd, "only a running plug-in effect keeps user presets"))?;
+    let registered = s.effects.get(&effect).ok_or_else(|| bad(cmd, "only a running plug-in effect keeps user presets"))?;
     let comp = s.project.comp(cid).ok_or(EngineError::NoComp)?;
     let layer = comp.layer(lid).ok_or(EngineError::NoComp)?;
     let size = effectcraft_render::effect_bounds(&s.project, comp, layer).0;
@@ -1071,9 +1075,11 @@ fn last(s: &mut Session, p: &Value) -> Result<Value> {
     apply(s, &q)
 }
 
-fn list(_: &mut Session, p: &Value) -> Result<Value> {
+fn list(s: &mut Session, p: &Value) -> Result<Value> {
     let filter = str_p(p, "filter").map(str::to_lowercase);
-    let v: Vec<Value> = effectcraft_effects::all()
+    let v: Vec<Value> = s
+        .effects
+        .all()
         .into_iter()
         .filter(|e| {
             filter.as_ref().is_none_or(|f| effectcraft_effects::name_matches(e, f) || e.id.contains(f.as_str()) || e.category.to_ascii_lowercase().contains(f))

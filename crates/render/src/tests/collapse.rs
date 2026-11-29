@@ -224,8 +224,8 @@ fn an_animated_collapsed_text_override_changes_the_nested_layer_cache_key() {
     let (_, nested) = renderer.collapse_into(&ctx, pre, &collapsed, 1.0).unwrap();
     let layer = &nested.comp.layers[0];
     let before = nested.time - nested.comp.frame_rate.frame_duration();
-    let now_key = crate::cache::layer_key(&nested, layer, 1.0, false, false).unwrap();
-    let before_key = crate::cache::layer_key(&nested.at(before), layer, 1.0, false, false).unwrap();
+    let now_key = crate::cache::layer_key(&Default::default(), &nested, layer, 1.0, false, false).unwrap();
+    let before_key = crate::cache::layer_key(&Default::default(), &nested.at(before), layer, 1.0, false, false).unwrap();
     assert_ne!(now_key, before_key, "the animated Source Text override changes the nested layer's pixels");
 }
 
@@ -310,7 +310,7 @@ fn referenced_layer_overrides_change_the_owner_cache_key() {
             media_overrides: &[],
             reads: None,
         };
-        crate::cache::layer_key(&ctx, b, 1.0, false, false)
+        crate::cache::layer_key(&Default::default(), &ctx, b, 1.0, false, false)
     };
     let override_at = |value: f64, keys: Vec<Keyframe>| [crate::PropertyOverride { layer: aid, prop: opacity, value: Value::Scalar(value), keys, font: false }];
     let (opaque, half) = (key(&override_at(100.0, vec![])), key(&override_at(50.0, vec![])));

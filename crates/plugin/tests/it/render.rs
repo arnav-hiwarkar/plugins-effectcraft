@@ -79,7 +79,7 @@ fn reader_key(app: &App) -> Option<u64> {
     let comp = session.active_comp().expect("an active comp");
     let ctx = effectcraft_engine::render::EvalCtx::new(&session.project, comp_id, comp, Tick::from_seconds_f64(0.0));
     let reader = comp.layers.iter().find(|layer| layer.name == "Reader").expect("the reader layer");
-    effectcraft_engine::render::cache::layer_key(&ctx, reader, 1.0, false, false)
+    effectcraft_engine::render::cache::layer_key(&app.session.effects, &ctx, reader, 1.0, false, false)
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn a_layer_that_samples_a_plugin_layer_changes_its_cache_key_when_the_plugin_cha
     app.session.execute_checked("prop.set", json!({"layer": "Reader", "path": "effects/#1/takeMatteFromLayer", "value": source})).unwrap();
     let before = reader_key(&app).expect("the reader is cacheable");
     let comp = app.session.active_comp_id().unwrap();
-    let content = |app: &App| effectcraft_engine::render::disk_cache::comp_content_key(&app.session.project, comp);
+    let content = |app: &App| effectcraft_engine::render::disk_cache::comp_content_key(&app.session.effects, &app.session.project, comp);
     let content_before = content(&app);
 
     let manifest = app.bundle.path().join("plugin.json");

@@ -222,9 +222,9 @@ fn camera_and_light_options_that_are_not_written_are_reported() {
 /// `simple()` with a new instance of the effect `id` on its layer, changed by `f`.
 fn with_effect(id: &str, f: impl FnOnce(&mut PropGroup)) -> Project {
     let (mut p, c, _) = simple();
-    let spec = effectcraft_effects::find(id).expect(id);
+    let spec = effectcraft_effects::builtin(id).expect(id);
     let mut next = p.next_id;
-    let mut g = effectcraft_effects::instantiate(spec, &mut build::Ids(&mut next), spec.name, [1920.0, 1080.0]);
+    let mut g = effectcraft_effects::builtin_instance(spec, &mut build::Ids(&mut next), spec.name, [1920.0, 1080.0]);
     p.next_id = next;
     f(&mut g);
     first_layer(&mut p, c, |l| l.props.sub_mut("effects").expect("effects").children.push(Node::Group(g)));

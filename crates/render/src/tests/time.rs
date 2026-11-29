@@ -146,7 +146,10 @@ fn input_keys_ignore_later_effects() {
             reads: None,
         };
         let l = &comp.layers[0];
-        (crate::cache::input_key(&ctx, l, 1.0, false, false, 1), crate::cache::input_key(&ctx, l, 1.0, false, false, 2))
+        (
+            crate::cache::input_key(&Default::default(), &ctx, l, 1.0, false, false, 1),
+            crate::cache::input_key(&Default::default(), &ctx, l, 1.0, false, false, 2),
+        )
     };
     let (one, two) = key(&p);
     assert!(one.is_some() && one != two);
@@ -167,7 +170,7 @@ fn a_static_input_under_an_animated_effect_is_built_once() {
     let input_key = |p: &Project, t: f64, effects| {
         let comp = p.comp(cid).unwrap();
         let ctx = crate::EvalCtx::new(p, cid, comp, Tick::from_seconds_f64(t));
-        crate::cache::input_key(&ctx, &comp.layers[0], 1.0, false, false, effects).unwrap()
+        crate::cache::input_key(&Default::default(), &ctx, &comp.layers[0], 1.0, false, false, effects).unwrap()
     };
     assert_ne!(input_key(&p, 0.2, 0), input_key(&p, 0.3, 0), "an animated mask keys the input per frame");
     assert_ne!(input_key(&p, 1.2, 1), input_key(&p, 1.3, 1), "a time-dependent effect in the prefix keys it per frame");

@@ -122,7 +122,7 @@ fn exr_sequence_layers_are_cached_per_frame() {
         }
         let key = |t: f64| {
             let c = p.comp(cid).unwrap();
-            crate::cache::layer_key(&crate::EvalCtx::new(&p, cid, c, Tick::from_seconds_f64(t)), &c.layers[0], 0.5, false, false)
+            crate::cache::layer_key(&Default::default(), &crate::EvalCtx::new(&p, cid, c, Tick::from_seconds_f64(t)), &c.layers[0], 0.5, false, false)
         };
         assert_eq!(key(0.0).is_some(), ext == "exr", "{ext}");
         if ext == "exr" {

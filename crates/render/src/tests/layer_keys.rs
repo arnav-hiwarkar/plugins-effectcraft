@@ -25,7 +25,7 @@ fn key(p: &Project, cid: ItemId) -> u64 {
     let r = Renderer::new(p, &NoFootage, RenderOpts::default());
     let comp = p.comp(cid).unwrap();
     let ctx = r.ctx(cid, comp, Tick::from_seconds_f64(0.5));
-    cache::layer_key(&ctx, &comp.layers[0], 1.0, false, false).unwrap()
+    cache::layer_key(&Default::default(), &ctx, &comp.layers[0], 1.0, false, false).unwrap()
 }
 
 fn layer(p: &mut Project, cid: ItemId) -> &mut effectcraft_project::Layer {
@@ -135,7 +135,7 @@ fn a_scene_reader_sampling_other_frames_gets_a_key_per_comp_frame_while_the_scen
     p.comp_mut(cid).unwrap().layers.push(l);
     let r = Renderer::new(&p, &NoFootage, RenderOpts::default());
     let comp = p.comp(cid).unwrap();
-    let key_at = |frame: i64| cache::layer_key(&r.ctx(cid, comp, Tick::from_seconds_f64(frame as f64 / 30.0)), &comp.layers[0], 1.0, false, false);
+    let key_at = |frame: i64| cache::layer_key(r.effects, &r.ctx(cid, comp, Tick::from_seconds_f64(frame as f64 / 30.0)), &comp.layers[0], 1.0, false, false);
     let keys: std::collections::BTreeSet<_> = (10..13).map(key_at).collect();
     assert_eq!(keys.len(), 3, "three frames with an unchanged scene share a key: {keys:?}");
 }
@@ -180,7 +180,7 @@ fn a_frame_reader_above_an_effect_that_reads_another_layer_is_not_cached() {
     let r = Renderer::new(&p, &NoFootage, RenderOpts::default());
     let comp = p.comp(cid).unwrap();
     let ctx = r.ctx(cid, comp, Tick::from_seconds_f64(2.0));
-    assert_eq!(cache::layer_key(&ctx, &comp.layers[0], 1.0, false, false), None, "the matte at other times is not in the key");
-    assert_eq!(cache::input_key(&ctx, &comp.layers[0], 1.0, false, false, 2), None);
-    assert!(cache::input_key(&ctx, &comp.layers[0], 1.0, false, false, 1).is_some(), "the prefix before the reader keeps its key");
+    assert_eq!(cache::layer_key(r.effects, &ctx, &comp.layers[0], 1.0, false, false), None, "the matte at other times is not in the key");
+    assert_eq!(cache::input_key(r.effects, &ctx, &comp.layers[0], 1.0, false, false, 2), None);
+    assert!(cache::input_key(r.effects, &ctx, &comp.layers[0], 1.0, false, false, 1).is_some(), "the prefix before the reader keeps its key");
 }

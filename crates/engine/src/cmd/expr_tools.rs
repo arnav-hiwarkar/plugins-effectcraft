@@ -70,11 +70,15 @@ pub fn effect_param(layer: &Layer, uid: Uid) -> Option<(&PropGroup, String)> {
 /// `[shown, enabled]` of parameter `param` of effect instance `root`, its conditions read from
 /// the instance's values evaluated in `ctx`.
 pub fn param_state(ctx: &EvalCtx, layer: &Layer, root: &PropGroup, param: &str) -> [bool; 2] {
+    param_state_in(effectcraft_effects::dynamic::shared(), ctx, layer, root, param)
+}
+
+pub fn param_state_in(effects: &effectcraft_effects::Effects, ctx: &EvalCtx, layer: &Layer, root: &PropGroup, param: &str) -> [bool; 2] {
     let value = |id: &str| {
         let (group, leaf) = id.rsplit_once('/').map_or((Some(root), id), |(group, leaf)| (group.split('/').try_fold(root, |g, part| g.sub(part)), leaf));
         group?.get(leaf).map(|p| ctx.value(layer, p))
     };
-    effectcraft_effects::catalog::param_state(&root.match_id, param, &value)
+    effects.param_state(&root.match_id, param, &value)
 }
 
 /// Evaluate diagnostics against an immutable snapshot. Background callers can cancel between

@@ -475,9 +475,9 @@ fn adjustment_layer(proj: &mut Project, comp: &Comp, name: &str) -> Layer {
 }
 
 fn add_effect(proj: &mut Project, l: &mut Layer, effect: &str, comp: &Comp, params: &[(&str, Value)]) {
-    let Some(spec) = effectcraft_effects::lookup(effect) else { return };
+    let Some(spec) = effectcraft_effects::builtin(effect) else { return };
     let mut ids = Ids(&mut proj.next_id);
-    let mut g = effectcraft_effects::instantiate(spec, &mut ids, spec.name, [comp.width as f64, comp.height as f64]);
+    let mut g = effectcraft_effects::builtin_instance(spec, &mut ids, spec.name, [comp.width as f64, comp.height as f64]);
     for (k, v) in params {
         // Paths reach parameters in twirl-down groups (`master/exposure`).
         if let Some(p) = g.prop_mut(k) {
@@ -491,11 +491,11 @@ fn add_effect(proj: &mut Project, l: &mut Layer, effect: &str, comp: &Comp, para
 
 fn add_adjustment_effect(proj: &mut Project, l: &mut Layer, adj: &Adjustment, comp: &Comp, warnings: &mut Vec<String>, name: &str) {
     match adj {
-        Adjustment::Invert => add_effect(proj, l, "Invert", comp, &[]),
+        Adjustment::Invert => add_effect(proj, l, "ec.channel.invert", comp, &[]),
         Adjustment::BrightnessContrast { brightness, contrast, legacy } => add_effect(
             proj,
             l,
-            "Brightness & Contrast",
+            "ec.color.brightnesscontrast",
             comp,
             &[("brightness", Value::Scalar(*brightness)), ("contrast", Value::Scalar(*contrast)), ("useLegacy", Value::Bool(*legacy))],
         ),
@@ -509,12 +509,12 @@ fn add_adjustment_effect(proj: &mut Project, l: &mut Layer, adj: &Adjustment, co
                     ("colorizeLightness", Value::Scalar(*lightness)),
                 ];
             }
-            add_effect(proj, l, "Hue/Saturation", comp, &p)
+            add_effect(proj, l, "ec.color.huesaturation", comp, &p)
         }
         Adjustment::Levels { in_black, in_white, gamma, out_black, out_white } => add_effect(
             proj,
             l,
-            "Levels",
+            "ec.color.levels",
             comp,
             &[
                 ("inBlack", Value::Scalar(in_black / 255.0)),
@@ -527,7 +527,7 @@ fn add_adjustment_effect(proj: &mut Project, l: &mut Layer, adj: &Adjustment, co
         Adjustment::Exposure { exposure, offset, gamma } => add_effect(
             proj,
             l,
-            "Exposure",
+            "ec.color.exposure",
             comp,
             &[("master/exposure", Value::Scalar(*exposure)), ("master/offset", Value::Scalar(*offset)), ("master/gamma", Value::Scalar(*gamma))],
         ),

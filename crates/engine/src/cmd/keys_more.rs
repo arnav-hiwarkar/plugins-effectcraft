@@ -85,7 +85,7 @@ fn audio_to_keys(s: &mut Session, p: &Value) -> Result<Value> {
         let buf = effectcraft_render::audio::mix_comp(&s.project, s.footage.as_ref(), s.expr.as_deref(), cid, t, per, RATE);
         rows.push((t, amplitudes(&buf)));
     }
-    let spec = effectcraft_effects::lookup("ec.control.slider").ok_or_else(|| EngineError::Other("Slider Control is missing".into()))?;
+    let spec = effectcraft_effects::builtin("ec.control.slider").ok_or_else(|| EngineError::Other("Slider Control is missing".into()))?;
     let peak = rows.iter().map(|(_, (_, _, both))| *both).fold(0.0, f64::max);
     let r = grouped(s, "Convert Audio to Keyframes", |s| {
         let nl = s.execute("layer.newNull", json!({"comp": cid.0, "name": "Audio Amplitude"}))?["layer"].as_u64().unwrap_or(0);
@@ -96,7 +96,7 @@ fn audio_to_keys(s: &mut Session, p: &Value) -> Result<Value> {
             let start = l.start_time;
             let fx = l.props.sub_mut("effects").ok_or_else(|| bad("keys.audioToKeyframes", "the null has no effects group"))?;
             for (i, name) in ["Left Channel", "Right Channel", "Both Channels"].into_iter().enumerate() {
-                let mut g = effectcraft_effects::instantiate(spec, &mut Ids(&mut next), name, [comp.width as f64, comp.height as f64]);
+                let mut g = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), name, [comp.width as f64, comp.height as f64]);
                 if let Some(pr) = g.get_mut("slider") {
                     pr.keys = rows
                         .iter()

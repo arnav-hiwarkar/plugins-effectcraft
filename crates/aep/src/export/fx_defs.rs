@@ -749,7 +749,7 @@ mod tests {
         let mut narrower = Vec::new();
         for fx in FX_DEFS {
             let Some(map) = by_match_name(fx.match_name) else { continue };
-            let Some(spec) = effectcraft_effects::find(map.effect) else {
+            let Some(spec) = effectcraft_effects::builtin(map.effect) else {
                 problems.push(format!("{}: no effect {}", fx.match_name, map.effect));
                 continue;
             };

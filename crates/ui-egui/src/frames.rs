@@ -612,7 +612,7 @@ fn content_key(keys: &ContentKeys, project: &Project, revision: u64, comp: u64) 
     if let Some(k) = keys.lock().ok().and_then(|m| m.get(&(revision, comp)).copied()) {
         return k;
     }
-    let k = disk_cache::comp_content_key(project, ItemId(comp));
+    let k = disk_cache::comp_content_key(effectcraft_engine::effects::dynamic::shared(), project, ItemId(comp));
     if let Ok(mut m) = keys.lock() {
         if m.len() > 256 {
             m.clear();
@@ -1513,7 +1513,7 @@ impl Frames {
                         let Some(series) = series.lock().ok().and_then(|m| m.get(&c.comp).cloned()) else { return false };
                         let comp = ItemId(c.comp);
                         let n = c.to.comp(comp).map_or(0, |k| k.frame_rate.frame_at(k.duration)).clamp(0, 100_000);
-                        let key = |p: &Project| disk_cache::comp_content_key(p, comp);
+                        let key = |p: &Project| disk_cache::comp_content_key(effectcraft_engine::effects::dynamic::shared(), p, comp);
                         let (a, b) = (key(&c.from), key(&c.to));
                         if a == b {
                             return false;

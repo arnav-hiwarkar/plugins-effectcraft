@@ -16,7 +16,7 @@ pub trait UserPresets: Send + Sync {
 impl Session {
     /// Effect `effect`'s presets: the ones it comes with first, then the user's.
     pub fn effect_presets(&self, effect: &str) -> Vec<(String, PresetValues)> {
-        let mut presets = effectcraft_effects::presets(effect);
+        let mut presets = self.effects.effect_presets(effect);
         if let Some(user) = &self.user_presets {
             presets.extend(user.list(effect));
         }

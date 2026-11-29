@@ -197,8 +197,8 @@ fn drop_payload(ui: &egui::Ui, rect: Rect, p: &egui::Painter, t: &Tokens, layer_
 
 fn render_error_mark(app: &mut EffectcraftApp, ui: &mut egui::Ui, bp: &egui::Painter, effect: &str, g: &PropGroup, instance: u64, at: egui::Pos2) {
     let missing = || {
-        effectcraft_engine::plugin_refs::missing_owner(&app.session.project, effect)
-            .map(|plugin| effectcraft_engine::plugin_refs::plugin_name(&app.session.project, &plugin))
+        effectcraft_engine::plugin_refs::missing_owner(&app.session.effects, &app.session.project, effect)
+            .map(|plugin| effectcraft_engine::plugin_refs::plugin_name(&app.session.effects, &app.session.project, &plugin))
             .map(|name| crate::i18n::tr_args("Plug-in {} is not installed: this effect is skipped until it is installed", &[&name]))
     };
     let Some(err) = effectcraft_plugin::plugins(&app.session).and_then(|plugins| plugins.instance_error(effect, instance)).or_else(missing) else { return };
@@ -221,9 +221,10 @@ fn designer_button(app: &mut EffectcraftApp, ui: &mut egui::Ui, effect: &str, g:
 }
 
 fn missing_plugin_row(app: &mut EffectcraftApp, ui: &mut egui::Ui, bp: &egui::Painter, effect: &str, g: &PropGroup, row: Rect, actions: &mut Actions) -> f32 {
-    let Some(plugin) = effectcraft_engine::plugin_refs::missing_owner(&app.session.project, effect) else { return 0.0 };
+    let Some(plugin) = effectcraft_engine::plugin_refs::missing_owner(&app.session.effects, &app.session.project, effect) else { return 0.0 };
     let t = app.tokens;
-    let label = crate::i18n::tr_args("Missing plugin: {}", &[&effectcraft_engine::plugin_refs::plugin_name(&app.session.project, &plugin)]);
+    let label =
+        crate::i18n::tr_args("Missing plugin: {}", &[&effectcraft_engine::plugin_refs::plugin_name(&app.session.effects, &app.session.project, &plugin)]);
     let text = bp.text(row.left_center(), Align2::LEFT_CENTER, &label, Tokens::ui(11.5), t.warning);
     app.auto.add(&format!("effectControls.effect.{}.missingPlugin", g.uid), text, &label);
     let find = crate::i18n::tr("Find plugin");

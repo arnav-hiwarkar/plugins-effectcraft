@@ -21,7 +21,6 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
-use effectcraft_effects::dynamic::shared;
 use effectcraft_effects::{Buf, Effects};
 use effectcraft_keyframe::Value;
 use effectcraft_project::{FootageKind, ItemKind, Layer, LayerSource, Node, PropGroup};
@@ -790,11 +789,7 @@ fn hash_values(h: &mut KeyHasher, ctx: &EvalCtx, layer: &Layer, g: &PropGroup) {
 /// Cache key for the processed (source → masks → effects) buffer of `layer` at the context
 /// time, or `None` when the layer must not be cached (movie footage, precomps, cameras, adjustment
 /// layers…).
-pub fn layer_key(ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool) -> Option<u64> {
-    layer_key_in(shared(), ctx, layer, scale, draft, blur)
-}
-
-pub(crate) fn layer_key_in(registry: &Effects, ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool) -> Option<u64> {
+pub fn layer_key(registry: &Effects, ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool) -> Option<u64> {
     // Time effects (and stepped particle systems' Birth Rate and producer history) see property
     // values at other times. Keyframes are part of the hashed structure (and the layer time is folded in), but
     // expressions may read other layers at those times, which the key cannot see: such layers
@@ -808,11 +803,7 @@ pub(crate) fn layer_key_in(registry: &Effects, ctx: &EvalCtx, layer: &Layer, sca
 /// Cache key for a layer's *input* at the context time: source → masks → its first `effects`
 /// effects (see `Renderer::layer_input`). Unlike [`layer_key`], footage layers are cached here
 /// (keyed by item and source time), since Time effects read many neighbouring frames.
-pub fn input_key(ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool, effects: usize) -> Option<u64> {
-    input_key_in(shared(), ctx, layer, scale, draft, blur, effects)
-}
-
-pub(crate) fn input_key_in(registry: &Effects, ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool, effects: usize) -> Option<u64> {
+pub fn input_key(registry: &Effects, ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool, effects: usize) -> Option<u64> {
     if layer.switches.adjustment || history_unkeyable(registry, layer, Some(effects)) {
         return None;
     }
@@ -925,7 +916,6 @@ pub(super) enum EffectScope {
     Footprint,
 }
 
-/// The effect stack a key reads: the registry its effects come from and how far into it the key reaches.
 struct Stack<'a> {
     registry: &'a Effects,
     scope: EffectScope,
@@ -943,11 +933,7 @@ impl EffectScope {
 
 /// Cache key for an adjustment layer's footprint (its source through its masks, see
 /// `Renderer::adjustment_footprint`): the GPU compositor then uploads it once, not every frame.
-pub fn footprint_key(ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool) -> Option<u64> {
-    footprint_key_in(shared(), ctx, layer, scale, draft, blur)
-}
-
-pub(crate) fn footprint_key_in(registry: &Effects, ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool) -> Option<u64> {
+pub fn footprint_key(registry: &Effects, ctx: &EvalCtx, layer: &Layer, scale: f64, draft: bool, blur: bool) -> Option<u64> {
     // The footprint is the source through the masks, without the effects: a time-dependent
     // effect (Noise on a finishing adjustment layer) must not re-key it every frame (on the GPU,
     // a full-frame re-upload per frame). Shutter, paint, the comp scene and effect dependencies

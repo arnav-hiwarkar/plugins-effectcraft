@@ -479,8 +479,8 @@ impl<'a> Renderer<'a> {
         let (scale, draft, blur) = (self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer));
         let prev = ctx.time - ctx.comp.frame_rate.frame_duration();
         let before = ctx.at(prev);
-        let now = self.clipped_key(ctx, layer, cache::layer_key_in(self.effects, ctx, layer, scale, draft, blur));
-        now.is_some() && now == self.clipped_key(&before, layer, cache::layer_key_in(self.effects, &before, layer, scale, draft, blur))
+        let now = self.clipped_key(ctx, layer, cache::layer_key(self.effects, ctx, layer, scale, draft, blur));
+        now.is_some() && now == self.clipped_key(&before, layer, cache::layer_key(self.effects, &before, layer, scale, draft, blur))
     }
 
     /// Rasterisation scale of a layer's source: the output scale, or — for text and shape layers,
@@ -1310,8 +1310,8 @@ impl<'a> Renderer<'a> {
         }
         if let Some(cache) = self.cache {
             let (scale, draft, blur) = (self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer));
-            let content = self.content_key(ctx, layer, cache::layer_key_in(self.effects, ctx, layer, scale, draft, blur));
-            let input = self.content_key(ctx, layer, cache::input_key_in(self.effects, ctx, layer, scale, draft, blur, 0));
+            let content = self.content_key(ctx, layer, cache::layer_key(self.effects, ctx, layer, scale, draft, blur));
+            let input = self.content_key(ctx, layer, cache::input_key(self.effects, ctx, layer, scale, draft, blur, 0));
             if [content, input].into_iter().flatten().any(|k| cache.holds(k)) {
                 return None;
             }
@@ -1636,8 +1636,7 @@ impl<'a> Renderer<'a> {
     }
 
     fn content_cache_key(&self, ctx: &EvalCtx, layer: &Layer) -> Option<u64> {
-        let key =
-            self.cache.and_then(|_| cache::layer_key_in(self.effects, ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer)));
+        let key = self.cache.and_then(|_| cache::layer_key(self.effects, ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer)));
         self.content_key(ctx, layer, self.clipped_key(ctx, layer, key))
     }
 
@@ -1693,7 +1692,7 @@ impl<'a> Renderer<'a> {
     fn whole_layer_input(&self, ctx: &EvalCtx, layer: &Layer, effects: usize) -> Option<Arc<Buf>> {
         let key = self
             .cache
-            .and_then(|_| cache::input_key_in(self.effects, ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer), effects));
+            .and_then(|_| cache::input_key(self.effects, ctx, layer, self.raster_scale(ctx, layer), self.opts.draft, self.mb_on(ctx, layer), effects));
         // (a footage layer read in part is never kept under a whole layer's key, #3271)
         let key = key.filter(|_| !self.reads_footage_rows(ctx, layer));
         let key = self.content_key(ctx, layer, self.clipped_key(ctx, layer, key));

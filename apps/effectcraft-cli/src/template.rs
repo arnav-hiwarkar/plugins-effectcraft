@@ -84,13 +84,14 @@ fn preflight(s: &Session, path: &str, values: &Map<String, Value>) -> Result<(),
     let bytes = s.services.read_file(path).map_err(|e| Failure::Error(format!("cannot read {path}: {e}")))?;
     effectcraft_engine::guard::guarded("template value validation", || {
         let bad = |msg: String| EngineError::BadParams { cmd: "essential.importTemplate".into(), msg };
-        let (manifest, mut project, _) = effectcraft_engine::commands::essential::read_template(&bytes).map_err(bad)?;
+        let (manifest, mut project, _) = effectcraft_engine::commands::essential::read_template(&s.effects, &bytes).map_err(bad)?;
         let source = manifest.get("comp").and_then(Value::as_u64).ok_or_else(|| bad("manifest has no `comp`".into()))?;
         let base = s.project.next_id;
         let source = source.checked_add(base).ok_or_else(|| bad("template composition ID overflows the import offset".into()))?;
         effectcraft_engine::project::essential::offset_ids(&mut project, base);
         project.fix_next_id();
         let mut check = Session::new();
+        check.effects = s.effects.clone();
         check.project = project.into();
         Ok(instantiate(&mut check, source, values, false))
     })

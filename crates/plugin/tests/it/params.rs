@@ -43,7 +43,7 @@ fn layer_key(app: &App, name: &str, time: f64) -> Option<u64> {
     let comp = session.active_comp().expect("an active comp");
     let ctx = EvalCtx::new(&session.project, session.active_comp_id().unwrap(), comp, Tick::from_seconds_f64(time));
     let layer = comp.layers.iter().find(|layer| layer.name == name).expect("the layer");
-    effectcraft_engine::render::cache::layer_key(&ctx, layer, 1.0, false, false)
+    effectcraft_engine::render::cache::layer_key(&app.session.effects, &ctx, layer, 1.0, false, false)
 }
 
 fn report_layer(app: &mut App, name: &str) {

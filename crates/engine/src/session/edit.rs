@@ -191,7 +191,7 @@ impl Session {
             return Upgraded::default();
         }
         let mut p = (*self.project).clone();
-        let upgraded = upgrade_layers(&mut p, holds);
+        let upgraded = upgrade_layers(&self.effects, &mut p, holds);
         if p.same_content(&self.project) {
             return upgraded;
         }
@@ -251,7 +251,7 @@ impl Session {
         self.drop_tasks();
         self.script_ui.project_epoch = self.script_ui.project_epoch.wrapping_add(1);
         p.fix_next_id();
-        let Upgraded { lost, kept } = upgrade_effects(&mut p);
+        let Upgraded { lost, kept } = upgrade_effects(&self.effects, &mut p);
         // Let go of what the closed project's footage and proxies decoded (frames, decoders,
         // models), and of what the new project's files decoded under an earlier project: the
         // media layer keys them by path, and the files may have changed since (#1070).
@@ -299,13 +299,13 @@ impl Session {
 /// ([`effectcraft_effects::migrate::static_channel_params`]); returns what lost its animation
 /// (`Layer: Effect: Parameter`).
 #[must_use = "what lost its animation or kept its state is reported to the user"]
-pub fn upgrade_effects(p: &mut Project) -> Upgraded {
-    upgrade_layers(p, |_| true)
+pub fn upgrade_effects(effects: &effectcraft_effects::Effects, p: &mut Project) -> Upgraded {
+    upgrade_layers(effects, p, |_| true)
 }
 
 /// [`upgrade_effects`] of the layers `picked` chooses; every layer when the project is from
 /// before effect space.
-fn upgrade_layers(p: &mut Project, picked: impl Fn(&effectcraft_project::Layer) -> bool) -> Upgraded {
+fn upgrade_layers(effects: &effectcraft_effects::Effects, p: &mut Project, picked: impl Fn(&effectcraft_project::Layer) -> bool) -> Upgraded {
     let mut upgraded = Upgraded::default();
     let to_effect_space = p.schema < effectcraft_project::SCHEMA_EFFECT_SPACE;
     let picked = |l: &effectcraft_project::Layer| to_effect_space || picked(l);
@@ -339,8 +339,8 @@ fn upgrade_layers(p: &mut Project, picked: impl Fn(&effectcraft_project::Layer) 
             for n in &mut fx.children {
                 let effectcraft_project::Node::Group(g) = n else { continue };
                 let effectcraft_project::GroupKind::Effect { effect } = &g.kind else { continue };
-                if let Some(spec) = effectcraft_effects::find(effect) {
-                    if let Err(state) = effectcraft_effects::migrate::upgrade_plugin_state(g, &mut effectcraft_project::build::Ids(&mut next)) {
+                if let Some(spec) = effects.find(effect) {
+                    if let Err(state) = effects.upgrade_plugin_state(g, &mut effectcraft_project::build::Ids(&mut next)) {
                         upgraded.kept.push(kept_state(&l.name, &g.name, state));
                         continue;
                     }

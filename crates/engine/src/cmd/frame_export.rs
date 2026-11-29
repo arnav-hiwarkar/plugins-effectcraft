@@ -40,6 +40,7 @@ fn render_with(s: &Session, project: &Project, comp: ItemId, t: Tick, scale: f64
         ..Default::default()
     };
     let mut r = Renderer::new(project, s.footage.as_ref(), opts);
+    r.effects = &s.effects;
     r.expr = s.expr.as_deref();
     r.accel = s.accel.as_deref();
     r.comp_frame(comp, t)

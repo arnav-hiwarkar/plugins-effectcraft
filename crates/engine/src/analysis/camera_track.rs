@@ -98,6 +98,7 @@ impl CameraJob {
 
 struct CamWork {
     project: Arc<Project>,
+    effects: Arc<effectcraft_effects::Effects>,
     footage: Arc<dyn FootageSource>,
     expr: Option<Arc<dyn ExprHost>>,
     cache: Arc<LayerCache>,
@@ -231,6 +232,7 @@ async fn run_work(w: CamWork, shared: &CameraShared) {
         Some(t) => (t, false),
         None => {
             let mut r = Renderer::new(&w.project, w.footage.as_ref(), crate::offload::analysis_opts(accel));
+            r.effects = &w.effects;
             r.expr = w.expr.as_deref();
             r.cache = Some(&w.cache);
             let r = &r;
@@ -341,6 +343,7 @@ impl Session {
         let n = times.len();
         let work = CamWork {
             project: self.project.clone(),
+            effects: self.effects.clone(),
             footage: self.footage.clone(),
             expr: self.expr.clone(),
             cache: self.layer_cache.clone(),

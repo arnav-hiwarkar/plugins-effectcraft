@@ -120,10 +120,10 @@ fn make_layer(p: &mut Project, comp: &Comp, spec: &LargeSpec, n: usize, solid: I
     };
     let mut l = build::layer(p, comp, &format!("Layer {n}"), src, size, None);
     if n.is_multiple_of(6)
-        && let Some(fx) = crate::effects::find("ec.blur.gaussian")
+        && let Some(fx) = crate::effects::builtin("ec.blur.gaussian")
     {
         let mut next = p.next_id;
-        let mut g = crate::effects::instantiate(fx, &mut Ids(&mut next), fx.name, [1920.0, 1080.0]);
+        let mut g = crate::effects::builtin_instance(fx, &mut Ids(&mut next), fx.name, [1920.0, 1080.0]);
         p.next_id = next;
         if let Some(b) = g.prop_mut("blurriness") {
             b.value = KValue::Scalar(4.0);

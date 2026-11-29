@@ -1449,7 +1449,14 @@ fn adjustment_footprint_uploads_once_under_time_dependent_effects() {
     let comp = s.p.comp(s.cid).expect("the scene's comp");
     let adj = comp.layers.last().expect("the adjustment layer");
     let key = |k: f64| {
-        effectcraft_render::cache::footprint_key(&effectcraft_render::EvalCtx::new(&s.p, s.cid, comp, Tick::from_seconds_f64(k)), adj, 1.0, false, false)
+        effectcraft_render::cache::footprint_key(
+            &Default::default(),
+            &effectcraft_render::EvalCtx::new(&s.p, s.cid, comp, Tick::from_seconds_f64(k)),
+            adj,
+            1.0,
+            false,
+            false,
+        )
     };
     assert!(key(0.0).is_some());
     assert_eq!(key(0.0), key(0.5), "the footprint key changes with time");

@@ -23,6 +23,7 @@ use crate::{Event, Session};
 /// One export handed to the [`Exporter`].
 pub struct ExportJob<'a> {
     pub project: &'a Project,
+    pub effects: &'a effectcraft_effects::Effects,
     pub footage: &'a dyn FootageSource,
     pub expr: Option<&'a dyn ExprHost>,
     pub item: &'a RenderQueueItem,
@@ -271,6 +272,7 @@ impl RenderJob {
 /// Everything the worker needs, detached from the session.
 struct Work {
     project: Arc<Project>,
+    effects: Arc<effectcraft_effects::Effects>,
     footage: Arc<dyn FootageSource>,
     expr: Option<Arc<dyn ExprHost>>,
     accel: Option<Arc<dyn effectcraft_render::Accelerator>>,
@@ -373,6 +375,7 @@ pub(crate) async fn run_items(
 ) {
     let work = Work {
         project: s.project.clone(),
+        effects: s.effects.clone(),
         footage: s.footage.clone(),
         expr: s.expr.clone(),
         accel: s.accel.clone(),
@@ -420,6 +423,7 @@ async fn run_work(w: Work, shared: &JobShared, notify: &mut dyn FnMut(&JobShared
             let index = w.project.render_queue.iter().position(|i| i.id == mitem.id).map_or(0, |i| i + 1);
             let job = ExportJob {
                 project: &w.project,
+                effects: &w.effects,
                 footage: w.footage.as_ref(),
                 expr: w.expr.as_deref(),
                 accel: w.accel.as_deref(),
@@ -688,6 +692,7 @@ impl Session {
         }
         let work = Work {
             project: self.project.clone(),
+            effects: self.effects.clone(),
             footage: self.footage.clone(),
             expr: self.expr.clone(),
             accel: self.accel.clone(),

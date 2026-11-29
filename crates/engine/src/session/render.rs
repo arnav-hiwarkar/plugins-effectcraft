@@ -14,6 +14,7 @@ impl Session {
     /// accelerator, and the render prefs (nested switches, draft shadows) over `opts`.
     pub fn renderer(&self, opts: RenderOpts) -> Renderer<'_> {
         let mut r = Renderer::new(&self.project, self.footage.as_ref(), self.render_opts(opts));
+        r.effects = &self.effects;
         r.expr = self.expr.as_deref();
         r.cache = Some(&self.layer_cache);
         r.accel = self.accel.as_deref();
@@ -90,6 +91,7 @@ impl Session {
         match &it.kind {
             effectcraft_project::ItemKind::Comp(c) => {
                 let (project, expr, cache) = (self.project.clone(), self.expr.clone(), self.layer_cache.clone());
+                let effects = self.effects.clone();
                 let long = c.width.max(c.height).max(1) as f64;
                 let scale = if max_side == 0 { 1.0 } else { (max_side as f64 / long).min(1.0) };
                 let opts = RenderOpts {
@@ -105,6 +107,7 @@ impl Session {
                     }
                     let src = CancellableFootage { inner: footage.as_ref(), cancel: closed.clone() };
                     let mut r = Renderer::new(&project, &src, opts);
+                    r.effects = &effects;
                     r.expr = expr.as_deref();
                     r.cache = Some(&cache);
                     let img = r.comp_frame(item, t);
@@ -167,7 +170,7 @@ impl Session {
         match &it.kind {
             effectcraft_project::ItemKind::Comp(_) => {
                 h.write_u64(1);
-                h.write(&effectcraft_render::disk_cache::comp_content_key(&self.project, item).to_le_bytes());
+                h.write(&effectcraft_render::disk_cache::comp_content_key(&self.effects, &self.project, item).to_le_bytes());
                 h.write_u64(t.0 as u64);
                 h.write_u64(u64::from(self.prefs.general.switches_affect_nested_comps));
                 h.write_u64(u64::from(self.prefs.three_d.realtime_shadows));
@@ -211,12 +214,12 @@ impl Session {
     /// every project change ([`Session::bump`]); the set is only sent when it changed, or after
     /// [`Session::replace_project`] cleared what was sent.
     pub(crate) fn refresh_aux_footage(&mut self) {
-        let paths = aux_footage(&self.project);
+        let paths = aux_footage(&self.effects, &self.project);
         if self.aux_footage.as_ref() != Some(&paths) {
             self.footage.set_aux_footage(&paths);
             self.aux_footage = Some(paths);
         }
-        let needs = aux_needs(&self.project);
+        let needs = aux_needs(&self.effects, &self.project);
         if self.aux_needs.as_ref() != Some(&needs) {
             self.footage.set_aux_needs(&needs);
             self.aux_needs = Some(needs);
@@ -226,9 +229,12 @@ impl Session {
 
 /// What the effects of [`aux_footage`]'s layers read of each file's channels (#3271), by
 /// [`effectcraft_project::Footage::path`], sorted: the union of what each enabled effect reading
-/// them declares ([`effectcraft_effects::aux_needs`]) with its parameters' values (channel
+/// them declares ([`effectcraft_effects::Effects::aux_needs`]) with its parameters' values (channel
 /// selection is static, as in After Effects). Several layers of one file add up.
-pub(crate) fn aux_needs(project: &effectcraft_project::Project) -> Vec<(String, effectcraft_raster::channels3d::AuxNeed)> {
+pub(crate) fn aux_needs(
+    effects: &effectcraft_effects::Effects,
+    project: &effectcraft_project::Project,
+) -> Vec<(String, effectcraft_raster::channels3d::AuxNeed)> {
     use effectcraft_project::{GroupKind, ItemKind, LayerSource};
     use effectcraft_raster::channels3d::AuxNeed;
     let mut out: std::collections::BTreeMap<String, AuxNeed> = std::collections::BTreeMap::new();
@@ -240,7 +246,7 @@ pub(crate) fn aux_needs(project: &effectcraft_project::Project) -> Vec<(String, 
         }
         for g in l.effects().into_iter().flat_map(|fx| fx.groups()).filter(|g| g.enabled) {
             let GroupKind::Effect { effect } = &g.kind else { continue };
-            if !effectcraft_effects::reads_aux(effect) {
+            if !effects.reads_aux(effect) {
                 continue;
             }
             // Channel selection is static (as in After Effects): the values say what is read. A
@@ -251,7 +257,7 @@ pub(crate) fn aux_needs(project: &effectcraft_project::Project) -> Vec<(String, 
                 SAID.call_once(|| log::warn!("an effect reading footage channels has animated parameters; its channels are read at their static values"));
             }
             let params = effectcraft_effects::flatten_params(g, &mut |p| p.value.clone());
-            let need = effectcraft_effects::aux_need(effect, &params);
+            let need = effects.aux_need(effect, &params);
             let merged = match out.remove(&f.path) {
                 Some(e) => e.union(need),
                 None => need,
@@ -264,17 +270,16 @@ pub(crate) fn aux_needs(project: &effectcraft_project::Project) -> Vec<(String, 
 
 /// The files (each footage item's [`effectcraft_project::Footage::path`], sorted, once each) of
 /// the footage layers that have an enabled effect reading their channels
-/// ([`effectcraft_effects::reads_aux`]), with the layer's Effects switch on. Several items can
+/// ([`effectcraft_effects::Effects::reads_aux`]), with the layer's Effects switch on. Several items can
 /// use one file: it stays in while any of them is read.
-pub(crate) fn aux_footage(project: &effectcraft_project::Project) -> Vec<String> {
+pub(crate) fn aux_footage(effects: &effectcraft_effects::Effects, project: &effectcraft_project::Project) -> Vec<String> {
     use effectcraft_project::{GroupKind, ItemKind, LayerSource};
     let mut paths: Vec<String> = project
         .comps()
         .flat_map(|(_, c)| c.layers.iter())
         .filter(|l| l.switches.effects)
         .filter(|l| {
-            l.effects()
-                .is_some_and(|fx| fx.groups().any(|g| g.enabled && matches!(&g.kind, GroupKind::Effect { effect } if effectcraft_effects::reads_aux(effect))))
+            l.effects().is_some_and(|fx| fx.groups().any(|g| g.enabled && matches!(&g.kind, GroupKind::Effect { effect } if effects.reads_aux(effect))))
         })
         .filter_map(|l| match &l.source {
             LayerSource::Footage { item } => match &project.item(*item)?.kind {
