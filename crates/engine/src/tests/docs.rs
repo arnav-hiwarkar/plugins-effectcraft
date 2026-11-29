@@ -222,7 +222,7 @@ fn the_catalogue_lists_the_effects_and_commands_the_app_can_run() {
 
 #[test]
 fn the_schema_covers_the_motion_family_and_names_a_layers_transform_and_effect_parameters() {
-    let schema = docs::schema();
+    let schema = docs::SchemaCache::default().schema();
     assert_eq!(schema.covers(&motion::family()), Ok(()));
     let kind = |name: &str| schema.kind(name).unwrap_or_else(|| panic!("no kind {name}"));
     assert!(kind(motion::LAYER).prop("transform").is_some_and(|transform| transform.writable));
@@ -236,7 +236,8 @@ fn the_schema_names_skew_and_separated_position_and_follows_the_effect_registry(
     use effectcraft_keyframe::Value;
     use effectcraft_project::ParamUi;
 
-    let first = docs::schema();
+    let cache = docs::SchemaCache::default();
+    let first = cache.schema();
     let Some(PropType::Struct(transform)) = first.kind(motion::LAYER).unwrap().prop("transform").map(|transform| transform.ty.clone()) else {
         panic!("a layer's transform is a struct")
     };
@@ -244,7 +245,7 @@ fn the_schema_names_skew_and_separated_position_and_follows_the_effect_registry(
         assert!(transform.iter().any(|field| field.name == name && field.animatable), "{name}");
     }
     assert!(first.kind(motion::EFFECT).unwrap().prop("doc_reach").is_none());
-    assert!(std::sync::Arc::ptr_eq(&first, &docs::schema()), "the schema is built once while the effects stay the same");
+    assert!(std::sync::Arc::ptr_eq(&first, &cache.schema()), "the schema is built once while the effects stay the same");
 
     dynamic::register(DynamicEffect {
         owner: "test.docs".into(),
@@ -272,9 +273,9 @@ fn the_schema_names_skew_and_separated_position_and_follows_the_effect_registry(
         aux: Vec::new(),
         identity: None,
     });
-    assert!(docs::schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_some_and(|reach| reach.animatable), "an effect installed later is in");
+    assert!(cache.schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_some_and(|reach| reach.animatable), "an effect installed later is in");
     dynamic::unregister("test.docs");
-    assert!(docs::schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_none(), "and out again when its plug-in leaves");
+    assert!(cache.schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_none(), "and out again when its plug-in leaves");
 }
 
 #[test]
@@ -464,7 +465,7 @@ mod edits {
             (motion::COMP, "background") => DocValue::Color([0.25, 0.5, 0.75, 1.0]),
             other => panic!("no sample for {other:?}"),
         };
-        let schema = docs::schema();
+        let schema = docs::SchemaCache::default().schema();
         let mut checked = 0;
         for (node, kind) in [(solid, motion::LAYER), (mask, motion::MASK), (expression, motion::EXPRESSION), (comp, motion::COMP)] {
             let props = schema.kind(kind).unwrap().props.clone();

@@ -31,14 +31,10 @@ fn bundle() -> &'static Path {
     path
 }
 
-fn spec() -> &'static EffectSpec {
-    static LOADED: OnceLock<()> = OnceLock::new();
-    LOADED.get_or_init(|| {
-        let config = crate::process_dir::ProcessDir::new().path().to_path_buf();
-        let mut session = effectcraft_host::session();
-        let plugins = effectcraft_plugin::install(&mut session, Some(&config));
-        plugins.load_for_session(bundle()).expect("Forge 3D loads");
-    });
+fn loaded(session: &mut effectcraft_engine::Session) -> &'static EffectSpec {
+    let config = crate::process_dir::ProcessDir::new().path().to_path_buf();
+    let plugins = effectcraft_plugin::install(session, Some(&config));
+    plugins.load_for_session(bundle()).expect("Forge 3D loads");
     effects::find(EFFECT).expect("Forge 3D registered its effect")
 }
 
@@ -53,7 +49,8 @@ fn params(spec: &EffectSpec, size: [u32; 2], values: &[(&str, Value)]) -> Params
 }
 
 fn render_over(background: Image, values: &[(&str, Value)]) -> Option<Image> {
-    let spec = spec();
+    let mut session = effectcraft_host::session();
+    let spec = loaded(&mut session);
     let gpu = gpu()?;
     assert!(spec.gpu && gpu.supports_effect(spec.id), "Forge 3D is offered to the GPU");
     let size = [background.width, background.height];
@@ -173,8 +170,8 @@ fn a_ring_of_models_draws_over_the_layer_at_1080p() {
 fn a_comp_light_replaces_the_key_light_in_a_rendered_composition() {
     let _shared = crate::shared();
     let Some(gpu) = gpu() else { return };
-    spec();
     let mut session = effectcraft_host::session();
+    loaded(&mut session);
     session.execute("comp.new", json!({"name": "Lit", "width": 160, "height": 96, "frameRate": 24, "duration": 2})).expect("comp.new");
     session.execute("layer.newSolid", json!({"name": "Black", "color": "#000000", "width": 160, "height": 96})).expect("layer.newSolid");
     session.execute("effect.apply", json!({"effect": EFFECT})).expect("effect.apply");
@@ -198,8 +195,8 @@ struct Comp {
 
 impl Comp {
     fn new(size: [u32; 2]) -> Comp {
-        spec();
         let mut session = effectcraft_host::session();
+        loaded(&mut session);
         session.execute("comp.new", json!({"name": "Scene", "width": size[0], "height": size[1], "frameRate": 24, "duration": 2})).expect("comp.new");
         let solid =
             session.execute("layer.newSolid", json!({"name": "Black", "color": "#000000", "width": size[0], "height": size[1]})).expect("layer.newSolid");
@@ -341,7 +338,6 @@ fn centre_of_coverage(image: &Image) -> [f64; 2] {
 fn aligned_centres(camera: Option<serde_json::Value>, at: [f64; 3]) -> Option<([f64; 2], [f64; 2])> {
     let gpu = gpu()?;
     const FRAME: [u32; 2] = [320, 180];
-    spec();
     let with_camera = |session: &mut effectcraft_engine::Session| {
         session.execute("comp.new", json!({"name": "Aligned", "width": FRAME[0], "height": FRAME[1], "frameRate": 24, "duration": 2})).expect("comp.new");
         if let Some(camera) = &camera {
@@ -356,6 +352,7 @@ fn aligned_centres(camera: Option<serde_json::Value>, at: [f64; 3]) -> Option<([
     let app = Comp { layer: solid.expect("a layer id"), session: app };
 
     let mut plugin = effectcraft_host::session();
+    loaded(&mut plugin);
     with_camera(&mut plugin);
     let layer = plugin.execute("layer.newSolid", json!({"name": "Forge", "color": "#000000", "width": FRAME[0], "height": FRAME[1]})).expect("layer.newSolid")
         ["layer"]

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, OnceLock};
 
 use craft_plugin::Form;
 use craft_plugin::doc_core::{NodeRef, Schema};
@@ -31,12 +31,6 @@ const MAX_FRAME_BYTES: f64 = (1u64 << 30) as f64;
 const RGBA_F32_BYTES: f64 = 16.0;
 
 pub type FilePicker = Box<dyn Fn(&PickFile) -> Option<PathBuf> + Send + Sync>;
-
-static FILE_PICKER: OnceLock<FilePicker> = OnceLock::new();
-
-pub fn set_file_picker(picker: FilePicker) {
-    let _ = FILE_PICKER.set(picker);
-}
 
 fn find_comp(session: &Session, name: Option<&str>, ids: bool) -> Result<ItemId, String> {
     let Some(name) = name else { return session.active_comp_id().ok_or_else(|| "there is no active composition".to_string()) };
@@ -134,7 +128,8 @@ fn refers_to_a_step(value: Option<&Value>) -> bool {
 
 impl<'a> SessionHost<'a> {
     pub fn new(session: &'a mut Session, plugin: &'a Loaded) -> Self {
-        SessionHost { session, plugin, schema: effectcraft_engine::docs::schema() }
+        let schema = session.schema.schema();
+        SessionHost { session, plugin, schema }
     }
 
     fn plugins(&self) -> Result<Arc<crate::manage::Plugins>, String> {
@@ -319,15 +314,19 @@ impl CoreHost for SessionHost<'_> {
     }
 
     fn clipboard(&mut self) -> Result<String, String> {
-        crate::panels::clipboard()?.text()
+        self.plugins()?.clipboard()?.text()
     }
 
     fn set_clipboard(&mut self, text: &str) -> Result<(), String> {
-        crate::panels::clipboard()?.set_text(text)
+        self.plugins()?.clipboard()?.set_text(text)
     }
 
     fn pick_file(&mut self, request: &PickFile) -> Answer<Option<PathBuf>> {
-        match FILE_PICKER.get() {
+        let plugins = match self.plugins() {
+            Ok(plugins) => plugins,
+            Err(why) => return Answer::Refused(why),
+        };
+        match plugins.file_picker() {
             Some(picker) => Answer::Now(picker(request)),
             None => Answer::Refused("a file dialog cannot open in a headless run".into()),
         }
