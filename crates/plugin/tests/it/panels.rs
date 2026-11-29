@@ -452,7 +452,7 @@ fn a_menu_command_behind_a_panel_call_that_does_not_return_leaves_the_ui_at_once
         let mut app = app("test.panels-menu", &["document.read", "document.write"]);
         let (mut panels, mut frame) = (Panels::default(), 0);
         relay(&mut app, &mut panels, &mut frame, json!({"command": "comp.info", "params": {}}), true);
-        let posted = panels.command(&app.session, &app.id, "edit");
+        let posted = panels.command(&app.session, &app.id, "edit", Default::default());
         let before = app.layer_names();
         release(&app);
         crate::viewer::settle(&mut app, &mut panels);
@@ -545,6 +545,11 @@ fn native_lanes_probe(app: &App) -> String {
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
     let shown = app.plugins.install(source.path()).unwrap();
     super::approve(&app.plugins, &shown);
+    let started = Instant::now();
+    while app.plugins.get(id).is_none() && started.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(ms(10));
+    }
+    assert!(app.plugins.get(id).is_some(), "the native lanes probe runs");
     id.into()
 }
 
@@ -570,41 +575,39 @@ fn a_held_panel_call_lets_wasm_overlay_and_tool_calls_pass_but_holds_every_call_
             data
         };
         let hold = hold_dir.join("hold");
-        let start = Instant::now();
-        let releaser = std::thread::spawn(move || {
-            std::thread::sleep(ms(1000));
-            std::fs::remove_file(hold).expect("remove the hold file");
-        });
         panels.tool(&app.session, &plugin, "stamp", crate::viewer::event(ToolEventKind::Key, [1.0, 2.0])).unwrap();
-        panels.command(&app.session, &plugin, "greet").unwrap();
-        let (mut overlay, mut tool, mut command) = (None, None, None);
-        while start.elapsed() < Duration::from_secs(10) && [overlay, tool, command].contains(&None) {
-            frame += 1;
-            panels.frame(&mut app.session, ms(16 * frame));
-            if overlay.is_none() && crate::viewer::try_shown(&mut app, &mut panels).is_some() {
-                overlay = Some(start.elapsed());
-            }
-            if tool.is_none() && stamped(&mut panels, &mut app, "Key 1.0 2.0") {
-                tool = Some(start.elapsed());
-            }
-            if command.is_none() && toasted(&app, "3 layers renamed") {
-                command = Some(start.elapsed());
-            }
+        panels.command(&app.session, &plugin, "greet", Default::default()).unwrap();
+        let mut arrived = [false; 3];
+        let pump = |app: &mut App, panels: &mut Panels, frame: &mut u64, arrived: &mut [bool; 3]| {
+            *frame += 1;
+            panels.frame(&mut app.session, ms(16 * *frame));
+            arrived[0] |= crate::viewer::try_shown(app, panels).is_some();
+            arrived[1] |= stamped(panels, app, "Key 1.0 2.0");
+            arrived[2] |= toasted(app, "3 layers renamed");
             std::thread::sleep(ms(1));
+        };
+        let held_for = Instant::now() + Duration::from_secs(if sandboxed { 30 } else { 1 });
+        while Instant::now() < held_for && !(sandboxed && arrived[0] && arrived[1]) {
+            pump(&mut app, &mut panels, &mut frame, &mut arrived);
         }
-        releaser.join().unwrap();
+        let while_held = arrived;
+        std::fs::remove_file(&hold).expect("remove the hold file");
+        let released = Instant::now();
+        while released.elapsed() < Duration::from_secs(30) && arrived.contains(&false) {
+            pump(&mut app, &mut panels, &mut frame, &mut arrived);
+        }
         crate::viewer::settle(&mut app, &mut panels);
-        eprintln!("lanes {plugin}: overlay {overlay:?} tool {tool:?} command {command:?}");
-        arrivals.push((plugin, sandboxed, [overlay, tool, command].map(|arrived| arrived.expect("every call answers within 10 s"))));
+        eprintln!("lanes {plugin}: while held {while_held:?}, after release {arrived:?}");
+        arrivals.push((plugin, sandboxed, while_held, arrived));
     }
-    for (plugin, sandboxed, [overlay, tool, command]) in arrivals {
-        let quick = |arrived: Duration| arrived < ms(200);
+    for (plugin, sandboxed, [overlay, tool, command], after) in arrivals {
+        assert_eq!(after, [true; 3], "{plugin}: every call answers once the panel call is released");
         assert_eq!(
-            (quick(overlay), quick(tool)),
+            (overlay, tool),
             (sandboxed, sandboxed),
-            "{plugin}: a wasm plugin's lanes pass a held panel call and a helper serves one call at a time; overlay {overlay:?} tool {tool:?}"
+            "{plugin}: a wasm plugin's lanes pass a held panel call and a helper serves one call at a time"
         );
-        assert!(command >= ms(1000), "{plugin}: a command waits for the held panel call; {command:?}");
+        assert!(!command, "{plugin}: a command waits for the held panel call");
     }
 }
 
@@ -711,7 +714,7 @@ fn a_command_its_plugin_turned_off_is_marked_off_and_refused_by_name_until_turne
         "automation sees the state the menus show"
     );
     assert_eq!(app.run("app-act"), Err("Probe turned its command `Probe Action` off for now, so it did not run".into()));
-    assert_eq!(panels.command(&app.session, &id, "app-act"), Err("Probe turned its command `Probe Action` off for now, so it did not run".into()));
+    assert_eq!(panels.command(&app.session, &id, "app-act", Default::default()), Err("Probe turned its command `Probe Action` off for now, so it did not run".into()));
     assert_eq!(set(&mut app, &mut panels, false), (false, Some(true)));
     assert_eq!(app.run("app-act"), Ok(()));
 }
@@ -785,7 +788,7 @@ fn a_command_makes_no_later_edit_once_another_edit_came_between_its_own() {
     let probe = sandboxed_lanes_probe(&app, "test.panels-between");
     std::fs::write(&probe.hold, "").unwrap();
     let (mut panels, mut frame) = (Panels::default(), 0);
-    panels.command(&app.session, &probe.id, "edit-twice").unwrap();
+    panels.command(&app.session, &probe.id, "edit-twice", Default::default()).unwrap();
     let mut frames = |app: &mut App, panels: &mut Panels, done: &dyn Fn(&App, &Panels) -> bool| {
         for _ in 0..5000 {
             if done(app, panels) {
