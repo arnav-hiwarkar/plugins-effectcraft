@@ -7,6 +7,7 @@ mod locale;
 mod manage;
 mod panels;
 mod presets;
+mod stamp;
 pub mod viewer;
 
 pub use craft_plugin_host::ui;
