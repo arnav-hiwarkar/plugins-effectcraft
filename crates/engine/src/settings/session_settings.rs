@@ -306,7 +306,7 @@ impl Session {
     pub fn shortcuts(&self) -> &ShortcutTable {
         self.shortcut_table.get_or_init(|| {
             let scripts: Vec<String> = crate::commands::scripts::scripts(self).into_iter().filter(|e| !e.panel).map(|e| e.name).collect();
-            let mut table = ShortcutTable::build_with_scripts(&self.keymaps, &self.ui_commands, &scripts);
+            let mut table = ShortcutTable::build_in(self, &scripts);
             table.add_plugin_commands(&self.keymaps, &self.plugin_items);
             table
         })
