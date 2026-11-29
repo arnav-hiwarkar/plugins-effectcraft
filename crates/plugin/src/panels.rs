@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use craft_plugin::{CoreCall, EffectSpec, NodeRef, RasterCall};
 use craft_plugin_host::forward::{AppQueue, Lanes, Queued, Waker, merges};
-use craft_plugin_host::ui::{AppEvent, ControlsReply, PanelReply, UiEvent, UiInput, Widget};
+use craft_plugin_host::ui::{AppEvent, ControlsReply, PanelReply, Topic, UiEvent, UiInput, Widget};
 use craft_plugin_host::viewer::Overlay;
 use craft_plugin_host::{
     Access, Answer, AudioRequest, Call, CallHost, CoreCallHost, CoreHost, Form, FrameRequest, PickFile, Pixels, Place, RasterCallHost, RasterHost, Retained,
@@ -879,6 +879,12 @@ impl Panels {
             match (stale, reply) {
                 (None, Ok(Reply::Panel(reply, edited))) => {
                     slot.retained.finish(Ok(reply), self.now);
+                    for topic in slot.retained.take_new_topics() {
+                        let now = self.seen.as_ref().map_or_else(|| Seen::of(session).event(topic), |seen| seen.event(topic));
+                        if let Some(event) = now {
+                            slot.retained.notify(&event);
+                        }
+                    }
                     if let (false, Some(value), Some(edit)) = (slot.hidden, edited, &edit)
                         && let Err(error) = edit.set(session, value)
                     {
@@ -963,6 +969,16 @@ impl Seen {
             time: comp.map(|comp| session.time_of(comp).seconds()),
             selection,
             project: session.project.clone(),
+        }
+    }
+
+    fn event(&self, topic: Topic) -> Option<AppEvent> {
+        match topic {
+            Topic::Selection => Some(self.selection.clone()),
+            Topic::Time => self.comp.zip(self.time).map(|(comp, time)| AppEvent::Time { comp: NodeRef(comp.0), time }),
+            Topic::Comp => Some(AppEvent::Comp { comp: self.comp.map(|comp| NodeRef(comp.0)) }),
+            Topic::Project => Some(AppEvent::Project { path: self.path.clone() }),
+            Topic::Edit | Topic::Unknown => None,
         }
     }
 

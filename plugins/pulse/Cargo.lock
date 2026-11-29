@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "craft-plugin"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=35f639e1ea54c45ae0f4ba806aa6703d1ed9820b#35f639e1ea54c45ae0f4ba806aa6703d1ed9820b"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
 dependencies = [
  "semver",
  "serde",

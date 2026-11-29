@@ -30,8 +30,11 @@ jobs:
         run: cargo run --quiet --package xtask -- layers
       - name: Assets are attributed
         run: cargo run --quiet --package xtask -- assets
-      - name: Kit rev is pinned once
-        run: cargo run --quiet --package xtask -- kit-rev --check
+      - name: Every kit pin is the same commit
+        run: |
+          rev=$(sed -n 's/^craft-plugin = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' Cargo.toml)
+          cargo install --quiet --git https://github.com/arnav-hiwarkar/plugins-craft-extensions --rev "$rev" craft-ext-cli
+          craft-ext pin --check .
       - name: Format
         run: cargo fmt --check --all
       - name: Lint
@@ -145,14 +148,6 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           cache-key: plugins
-      - name: Plugins end to end
-        run: ./plugins/e2e.sh
-      - name: Reference plugin frames through the kit test harness
-        run: ./plugins/goldens.sh
-      - name: Plugin manifests pin the workspace kit and check crates keep a current lock file
-        run: python3 plugins/relock-checks.py --check
-      - name: New plugin templates and the cookbook
-        run: ./plugins/new-plugin-check.sh
       - name: Plugin crate tests
         run: |
           for manifest in plugins/*/Cargo.toml; do

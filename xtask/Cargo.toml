@@ -10,12 +10,11 @@ workspace = true
 
 [dependencies]
 serde_json = { workspace = true }
-craft-plugin = { workspace = true }
-craft-plugin-host = { workspace = true, features = ["testing"] }
 
 chrono = { workspace = true }
-image = { workspace = true }
 sha2 = "0.10"
 tempfile = "3"
 pkg-config = "0.3"
-zip = { workspace = true }
+
+[dev-dependencies]
+craft-plugin-host = { workspace = true, features = ["testing"] }
