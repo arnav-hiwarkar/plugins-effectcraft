@@ -260,9 +260,8 @@ fn the_effect_forgets_the_channel_of_the_instance_it_showed_longest_ago() {
 
 fn selected_layer(takes_curves: bool) -> (FakeDoc, LayerId) {
     let mut doc = FakeDoc::new();
-    if takes_curves {
-        let effect = doc.schema.kinds.iter_mut().find(|kind| kind.name == motion::EFFECT).unwrap();
-        effect.props.push(PropSpec::new(PARAM, PropType::Text).writable());
+    if !takes_curves {
+        doc.schema.add_props(motion::EFFECT, [PropSpec::new(PARAM, PropType::Text)]).unwrap();
     }
     let layer = doc.add_layer("Solid", LayerKind::Null);
     doc.selection.layers = vec![layer];
