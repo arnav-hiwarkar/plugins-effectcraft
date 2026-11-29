@@ -70,10 +70,26 @@ impl Effect for Later {
     }
 }
 
+struct Unplanned;
+
+impl Effect for Unplanned {
+    fn spec(&self) -> EffectSpec {
+        EffectSpec::new("unplanned", "Unplanned", "Probe").param(Param::checkbox("fail", "Fail", false))
+    }
+
+    fn layout(&self, cx: &Cx) -> Layout {
+        if cx.f("fail") > 0.5 {
+            panic!("no layout at these settings");
+        }
+        Layout::whole_frame()
+    }
+}
+
 fn plugin() -> Plugin {
     Plugin::new()
         .effect(Aim)
         .effect(Later)
+        .effect(Unplanned)
         .tool("stamp", "Stamp", Stamp)
         .panel("relay", "Relay", Relay::default())
         .command("greet", "Greet", || {

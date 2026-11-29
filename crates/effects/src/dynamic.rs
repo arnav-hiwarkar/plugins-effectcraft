@@ -29,7 +29,6 @@ pub struct Grid {
 }
 
 pub use craft_plugin_host::kernels::{GpuBytes, GpuDraw, GpuPass, GpuPicture, GpuProgram, GpuSlot};
-pub use craft_plugin_host::{Blend as GpuBlend, Cull as GpuCull};
 
 pub struct DynamicParam {
     pub id: String,

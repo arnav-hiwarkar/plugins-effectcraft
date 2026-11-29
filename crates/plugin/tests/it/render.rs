@@ -721,6 +721,23 @@ fn cx_at_on_a_200_percent_layer_reads_twice_the_comp_time() {
 }
 
 #[test]
+fn a_failing_layout_is_the_effects_error_and_in_its_log() {
+    let mut app = app("test.render-unplanned", &[]);
+    let id = later_probe(&app);
+    let effect = format!("{id}.unplanned");
+    app.session.execute("layer.newSolid", json!({"name": "Unplanned", "color": "#ff3300", "width": 64, "height": 36})).unwrap();
+    app.session.execute("effect.apply", json!({"layer": "Unplanned", "effect": effect})).unwrap();
+    centre_pixel(&app);
+    assert_eq!(app.plugins.render_error(&effect), None, "a layout that answers is no error");
+    app.session.execute("prop.set", json!({"layer": "Unplanned", "path": "effects/#1/fail", "value": true})).unwrap();
+    centre_pixel(&app);
+    let shown = app.plugins.render_error(&effect).expect("the failed layout is the effect's error");
+    assert!(shown.contains("no layout at these settings"), "{shown}");
+    let logs: Vec<String> = app.plugins.get(&id).expect("loaded").plugin.logs(0).into_iter().map(|line| line.message).collect();
+    assert!(logs.iter().any(|line| line.contains("no layout at these settings")), "{logs:?}");
+}
+
+#[test]
 fn a_failing_effect_instance_keeps_its_error_while_another_instance_of_the_effect_renders() {
     let mut app = app("test.render-instance", &[]);
     let id = later_probe(&app);
