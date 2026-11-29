@@ -82,7 +82,14 @@ fn audio_to_keys(s: &mut Session, p: &Value) -> Result<Value> {
     let mut rows = vec![];
     for f in f0..f1 {
         let t = fr.tick_of(f);
-        let buf = effectcraft_render::audio::mix_comp(&s.project, s.footage.as_ref(), s.expr.as_deref(), cid, t, per, RATE);
+        let sources = effectcraft_render::audio::AudioSources {
+            project: &s.project,
+            footage: s.footage.as_ref(),
+            effects: &s.effects,
+            expr: s.expr.as_deref(),
+            rate: RATE,
+        };
+        let buf = effectcraft_render::audio::mix_comp(&sources, cid, t, per);
         rows.push((t, amplitudes(&buf)));
     }
     let spec = effectcraft_effects::builtin("ec.control.slider").ok_or_else(|| EngineError::Other("Slider Control is missing".into()))?;

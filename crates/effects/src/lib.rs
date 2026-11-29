@@ -759,13 +759,6 @@ impl<'a> EffectEnv<'a> {
     }
 }
 
-impl Effects {
-    pub fn none() -> &'static Effects {
-        static NONE: std::sync::OnceLock<Effects> = std::sync::OnceLock::new();
-        NONE.get_or_init(Effects::default)
-    }
-}
-
 /// What an effect gets to render with.
 pub struct EffectCtx<'a> {
     pub params: &'a Params,

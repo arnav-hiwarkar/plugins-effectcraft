@@ -156,7 +156,7 @@ fn a_capped_plugin_frame_never_arrives_through_a_deferred_readback() {
     let id = "test.gpu.spin-deferred";
     crate::tests::plugin::register_spin(id, "\n\n\n");
     let registry = crate::tests::plugin::registry();
-    crate::fx_plugin::warm(&g.ctx, registry.id(), &registry.get(id).expect("registered"));
+    crate::fx_plugin::warm(&g.ctx, &registry.get(id).expect("registered"));
     let mut s = Scene::new(BitDepth::Bpc32);
     let mut layer = s.footage(8, 8);
     s.effect(&mut layer, id, &[]);

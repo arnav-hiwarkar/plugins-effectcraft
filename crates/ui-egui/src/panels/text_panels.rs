@@ -271,7 +271,8 @@ fn layer_fill_stroke(app: &EffectcraftApp, layer: u64) -> u32 {
     let (Some(comp), Some(cid)) = (app.session.active_comp(), app.session.active_comp_id()) else { return 0 };
     let Some(l) = comp.layer(effectcraft_engine::project::LayerId(layer)) else { return 0 };
     let Some(more) = l.props.sub("text").and_then(|t| t.sub("moreOptions")) else { return 0 };
-    let ectx = EvalCtx { expr: app.session.expr.as_deref(), ..EvalCtx::new(&app.session.project, cid, comp, app.session.time()) };
+    let ectx =
+        EvalCtx { expr: app.session.expr.as_deref(), effects: Some(&app.session.effects), ..EvalCtx::new(&app.session.project, cid, comp, app.session.time()) };
     ectx.e(l, more, "fillStroke")
 }
 
@@ -1122,6 +1123,56 @@ fn header_menu<H, R>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Fill & Stroke expression that samples a layer sees that layer's plug-in effects.
+    #[test]
+    fn fill_stroke_expression_samples_a_layer_with_a_plugin_effect() {
+        use effectcraft_engine::effects::dynamic::DynamicEffect;
+        let mut session = effectcraft_host::session();
+        session.effects.register(DynamicEffect {
+            owner: "test.ui".into(),
+            owner_name: "Test Plug-in".into(),
+            version: "1.0.0".into(),
+            id: "test.ui.paint-green".into(),
+            name: "Paint Green".into(),
+            category: "Test".into(),
+            params: Vec::new(),
+            render: Box::new(|_, mut buf| {
+                buf.img.data.iter_mut().for_each(|px| *px = [0.0, 1.0, 0.0, 1.0]);
+                buf
+            }),
+            shader: None,
+            gpu: None,
+            time_dependent: false,
+            reads_other_frames: false,
+            reads_comp_scene: false,
+            reads_masks: false,
+            reads_param_history: false,
+            presets: Vec::new(),
+            revision: 1,
+            files: None,
+            margin: None,
+            state_version: 0,
+            migrate: None,
+            param_state: None,
+            aux: Vec::new(),
+            identity: None,
+        });
+        session.execute("comp.new", json!({"width": 32, "height": 32, "duration": 1})).unwrap();
+        let probe = session.execute("layer.newSolid", json!({"name": "Probe", "color": "#ff0000"})).unwrap()["layer"].as_u64().unwrap();
+        let text = session.execute("layer.newText", json!({"text": "Hi"})).unwrap()["layer"].as_u64().unwrap();
+        let expression = "thisComp.layer('Probe').sampleImage([16, 16])[1] > 0.5 ? 2 : 1";
+        // An imported project can carry this expression; the command refuses to add one.
+        let cid = session.active_comp_id().unwrap();
+        let comp = std::sync::Arc::make_mut(&mut session.project).comp_mut(cid).unwrap();
+        let layer = comp.layer_mut(effectcraft_engine::project::LayerId(text)).unwrap();
+        layer.props.prop_mut("text/moreOptions/fillStroke").unwrap().expr =
+            Some(effectcraft_engine::project::Expression { text: expression.into(), enabled: true });
+        let mut app = EffectcraftApp::new(session);
+        let before = layer_fill_stroke(&app, text);
+        app.session.execute("effect.apply", json!({"layer": probe, "effect": "test.ui.paint-green"})).unwrap();
+        assert_ne!(layer_fill_stroke(&app, text), before, "the sample sees the plug-in effect painted on the probe");
+    }
 
     /// #577: every font's "Sample" preview lands inside its row's preview box: at its natural size
     /// when it fits, else scaled down; nothing for no outlines.

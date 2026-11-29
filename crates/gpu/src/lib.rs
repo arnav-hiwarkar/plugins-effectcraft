@@ -201,8 +201,8 @@ impl Gpu {
             return None;
         }
         self.ctx.plugin_gpu_for(effects).ok()?;
-        let (ctx, registry) = (self.ctx.clone(), effects.id());
-        let warm = move || registered.iter().for_each(|registered| fx_plugin::warm(&ctx, registry, registered));
+        let ctx = self.ctx.clone();
+        let warm = move || registered.iter().for_each(|registered| fx_plugin::warm(&ctx, registered));
         std::thread::Builder::new().name("gpu plugin warm-up".into()).spawn(warm).ok()
     }
 

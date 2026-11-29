@@ -450,9 +450,7 @@ fn feed_block(state: &Mutex<Feeder>, comp: ItemId, feed: &AudioFeed, span: &Play
         block = Some(if timeline.normal() {
             mix_block(&src, comp, timeline.time(cursor), n, timeline.rate(), mix)
         } else {
-            timeline.mix(cursor, n, mix, |t, frames| {
-                effectcraft_engine::render::audio::mix_comp(&src.project, src.footage.as_ref(), src.expr.as_deref(), comp, t, frames, mix)
-            })
+            timeline.mix(cursor, n, mix, |t, frames| effectcraft_engine::render::audio::mix_comp(&sources(&src, mix), comp, t, frames))
         });
         cursor += n as i64;
     }
@@ -467,11 +465,21 @@ fn feed_block(state: &Mutex<Feeder>, comp: ItemId, feed: &AudioFeed, span: &Play
     s.cursor = cursor;
 }
 
+/// What a mix of `src` at `rate` Hz reads.
+fn sources(src: &RenderSource, rate: u32) -> effectcraft_engine::render::audio::AudioSources<'_> {
+    effectcraft_engine::render::audio::AudioSources {
+        project: &src.project,
+        footage: src.footage.as_ref(),
+        effects: &src.effects,
+        expr: src.expr.as_deref(),
+        rate,
+    }
+}
+
 /// `n` stereo frames of `comp`'s mix from comp time `t` at the device `rate`, mixed at `mix` Hz
 /// (resampled when they differ).
 fn mix_block(src: &RenderSource, comp: ItemId, t: Tick, n: usize, rate: u32, mix: u32) -> Vec<f32> {
-    let render =
-        |frames: usize, at: u32| effectcraft_engine::render::audio::mix_comp(&src.project, src.footage.as_ref(), src.expr.as_deref(), comp, t, frames, at);
+    let render = |frames: usize, at: u32| effectcraft_engine::render::audio::mix_comp(&sources(src, at), comp, t, frames);
     if mix == rate {
         return render(n, rate);
     }

@@ -79,10 +79,10 @@ fn reports(g: &crate::Gpu, id: &str) -> Vec<String> {
     g.ctx.plugin_gpu().expect("the device runs plugin programs").reports(id)
 }
 
-fn shader_modules_built(effects: &Effects, g: &crate::Gpu, id: &str, wgsl: &str, program: &GpuProgram) -> usize {
+fn shader_modules_built(g: &crate::Gpu, id: &str, wgsl: &str, program: &GpuProgram) -> usize {
     let mut built = 0;
     let executor = g.ctx.plugin_gpu().expect("the device runs plugin programs");
-    let key = EffectKey { id, revision: crate::fx_plugin::program_revision(effects.id(), 1, wgsl), wgsl };
+    let key = EffectKey { id, revision: crate::fx_plugin::program_revision(1, wgsl), wgsl };
     executor.warm(key, program, &mut |event| built += usize::from(event == Counted::ShaderModule)).expect("the program builds");
     built
 }
@@ -190,7 +190,7 @@ fn the_shader_cache_forgets_an_unloaded_plugin() {
     let Some(g) = gpu() else { return };
     registry().register(DynamicEffect { owner: "test.unload".into(), ..effect("test.gpu.unloaded", TINT_WGSL, tint_program()) });
     assert!(run("test.gpu.unloaded").is_some());
-    let built = |id: &str| shader_modules_built(registry(), g, id, TINT_WGSL, &tint_program());
+    let built = |id: &str| shader_modules_built(g, id, TINT_WGSL, &tint_program());
     assert_eq!(built("test.gpu.unloaded"), 0, "the shader of a frame that ran is kept");
     registry().unregister("test.unload");
     register("test.gpu.after-unload", TINT_WGSL, tint_program());
@@ -302,7 +302,7 @@ fn the_sixty_fifth_host_module_evicts_only_the_least_recently_used() {
         passes: vec![GpuPass { host: Some(source(i)), ..pass(&format!("craft_probe_{i}"), GpuSlot::Source, GpuSlot::Output) }],
         ..Default::default()
     };
-    let built = |i: usize| shader_modules_built(registry(), &g, "test.gpu.host-modules", TINT_WGSL, &program(i));
+    let built = |i: usize| shader_modules_built(&g, "test.gpu.host-modules", TINT_WGSL, &program(i));
     assert_eq!(built(0), 2, "the plugin's own module and the first host module");
     assert!((1..64).all(|i| built(i) == 1), "each new host module is built once");
     assert_eq!((built(0), built(64)), (0, 1), "module 0 is still kept, and module 64 is new");
@@ -417,7 +417,7 @@ fn a_capped_frame_declines_while_another_encoder_holds_a_flag_read_of_the_same_s
 fn a_capped_frame_goes_on_screen_at_once_then_is_turned_away_and_never_read_back() {
     let Some(g) = gpu() else { return };
     register_spin("test.gpu.spin-display", "\n\n");
-    crate::fx_plugin::warm(&g.ctx, registry().id(), &registry().get("test.gpu.spin-display").expect("registered"));
+    crate::fx_plugin::warm(&g.ctx, &registry().get("test.gpu.spin-display").expect("registered"));
     let mut scene = crate::tests::Scene::new(effectcraft_project::BitDepth::Bpc32);
     let mut layer = scene.footage(8, 8);
     scene.effect(&mut layer, "test.gpu.spin-display", &[]);
@@ -473,8 +473,8 @@ fn a_plugin_effect_the_project_uses_is_built_before_its_first_frame_and_an_unuse
     let before = modules();
     g.warm_plugins(registry(), &scene.p).expect("a newly used plugin effect starts a warm-up").join().expect("the warm-up finishes");
     assert_eq!(modules() - before, 1, "the warm-up built the one shader the project uses, off the frame path");
-    assert_eq!(shader_modules_built(registry(), &g, "test.gpu.warm", FLIP_WGSL, &flip()), 0, "its first frame builds no shader");
-    assert_eq!(shader_modules_built(registry(), &g, "test.gpu.unused", FLIP_WGSL, &flip()), 1, "an effect the project does not use was not built");
+    assert_eq!(shader_modules_built(&g, "test.gpu.warm", FLIP_WGSL, &flip()), 0, "its first frame builds no shader");
+    assert_eq!(shader_modules_built(&g, "test.gpu.unused", FLIP_WGSL, &flip()), 1, "an effect the project does not use was not built");
     assert!(g.warm_plugins(registry(), &scene.p).is_none(), "an unchanged project warms again");
 }
 
@@ -508,7 +508,7 @@ fn warming_up_leaves_the_buffers_of_a_live_render_alone() {
     let before = mesh_uploads();
     assert!(small("test.gpu.warm-draw").is_some(), "the live frame draws on the GPU");
     assert_eq!(mesh_uploads() - before, 1, "the live render uploads its one triangle");
-    crate::fx_plugin::warm(&g.ctx, registry().id(), &registry().get("test.gpu.warm-draw").expect("registered"));
+    crate::fx_plugin::warm(&g.ctx, &registry().get("test.gpu.warm-draw").expect("registered"));
     let warmed = mesh_uploads();
     assert!(small("test.gpu.warm-draw").is_some(), "the live frame draws again");
     assert_eq!(mesh_uploads() - warmed, 0, "the kept triangle is still the live one: the warm-up's two triangles did not replace it");
@@ -529,7 +529,7 @@ fn the_gpu_program_cache_follows_its_own_registrys_generation() {
     let (one, other) = (Effects::default(), Effects::default());
     let kept = "test.gpu.own-registry";
     let owned = |owner: &str, id: &str| DynamicEffect { owner: owner.into(), ..effect(id, TINT_WGSL, tint_program()) };
-    let built = |id: &str| shader_modules_built(&one, g, id, TINT_WGSL, &tint_program());
+    let built = |id: &str| shader_modules_built(g, id, TINT_WGSL, &tint_program());
     one.register(owned("test.own", kept));
     assert!(run_in(&one, kept).is_some());
 
@@ -632,4 +632,26 @@ fn two_sessions_render_their_own_build_of_one_plugin_effect() {
         assert_eq!(d.over, 0, "the GPU draws this session's build, not the other's: worst {:?}", d.worst);
     }
     assert!(diff(&frames(&one).0.img, &frames(&other).0.img, 1e-4).over > 0, "the two builds draw the same frame");
+}
+
+#[test]
+fn two_sessions_with_one_build_share_its_program() {
+    let Some(g) = gpu() else { return };
+    let id = "test.gpu.one-build";
+    let (one, other) = (Effects::default(), Effects::default());
+    one.register(effect(id, TINT_WGSL, tint_program()));
+    other.register(effect(id, TINT_WGSL, tint_program()));
+    let params = Params::default();
+    let draw = |effects: &Effects| {
+        let spec = effects.find(id).expect("registered");
+        let env = EffectEnv { effects: Some(effects), ..Default::default() };
+        let ctx = EffectCtx { env, ..context(&params) };
+        g.effects(&[FxStep { spec, ctx }], &input(), None).expect("the GPU runs this build");
+    };
+    draw(&one);
+    let built = g.ctx.counters().shader_modules;
+    for effects in [&other, &one] {
+        draw(effects);
+    }
+    assert_eq!(g.ctx.counters().shader_modules, built, "switching sessions compiled the same build again");
 }

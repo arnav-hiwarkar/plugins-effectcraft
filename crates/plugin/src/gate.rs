@@ -532,9 +532,11 @@ impl SessionHost<'_> {
             Some(layer) => Arc::new(only_layer(&session.project, comp, find_layer(&session.project, comp, layer, false)?, false)?),
             None => session.project.clone(),
         };
-        let (footage, expr, start, rate) = (session.footage.clone(), session.expr.clone(), Tick::from_seconds_f64(request.start), request.rate);
+        let (footage, effects, expr) = (session.footage.clone(), session.effects.clone(), session.expr.clone());
+        let (start, rate) = (Tick::from_seconds_f64(request.start), request.rate);
         Ok(Box::new(move || {
-            let samples = audio::mix_comp(&project, footage.as_ref(), expr.as_deref(), comp, start, frames.round() as usize, rate);
+            let sources = audio::AudioSources { project: &project, footage: footage.as_ref(), effects: &effects, expr: expr.as_deref(), rate };
+            let samples = audio::mix_comp(&sources, comp, start, frames.round() as usize);
             Samples { channels: 2, rate, samples }
         }))
     }

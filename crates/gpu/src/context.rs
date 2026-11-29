@@ -1529,7 +1529,7 @@ impl GpuContext {
             let current = |effect: &str| {
                 let registered = effects.get(effect)?;
                 let wgsl = registered.effect.shader.as_deref()?;
-                Some(crate::fx_plugin::program_revision(effects.id(), registered.effect.revision, wgsl))
+                Some(crate::fx_plugin::program_revision(registered.effect.revision, wgsl))
             };
             gpu.retain(|effect, revision| !had.contains(effect) || current(effect) == Some(revision));
             *had = effects.snapshot().iter().map(|r| r.spec.id.to_string()).collect();

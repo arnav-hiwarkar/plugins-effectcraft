@@ -165,6 +165,7 @@ fn measure(gpu: &Gpu, session: &Session, comp: ItemId) -> Result<Measured, Strin
     let cache = LayerCache::new(1 << 30);
     let render = |backend, frame: u32, cache: Option<&LayerCache>| {
         let mut renderer = Renderer::new(&session.project, session.footage.as_ref(), RenderOpts { backend, ..Default::default() });
+        renderer.effects = &session.effects;
         renderer.cache = cache;
         let tick = Tick::from_seconds_f64(f64::from(frame) / FPS);
         match backend {

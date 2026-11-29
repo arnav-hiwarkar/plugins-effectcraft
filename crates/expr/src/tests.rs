@@ -1720,6 +1720,78 @@ fn sample_image_notes_the_files_it_reads() {
     }
 }
 
+/// An Audio Levels expression that samples a layer sees the plug-in effects of the registry the
+/// mix is given.
+#[test]
+fn an_audio_expression_samples_a_layer_through_the_mix_registry() {
+    use effectcraft_effects::Effects;
+    use effectcraft_render::audio::{AudioSources, mix_comp};
+    /// Footage audio that is a constant half on both channels.
+    struct Hum;
+    impl effectcraft_render::FootageSource for Hum {
+        fn frame(&self, _: ItemId, _: &effectcraft_project::Footage, _: Tick) -> Option<std::sync::Arc<effectcraft_render::Image>> {
+            None
+        }
+        fn audio(&self, _: ItemId, _: &effectcraft_project::Footage, _: Tick, frames: usize, _: u32) -> Option<Vec<f32>> {
+            Some(vec![0.5; frames * 2])
+        }
+    }
+    let id = "test.expr.paint-green";
+    let effects = Effects::default();
+    effects.register(painted_green(id));
+    let mut p = Project::default();
+    let comp = Comp::new(20, 20, FrameRate::FPS_30, secs(1.0));
+    let mut probe = solid(&mut p, &comp, "Probe", [1.0, 0.0, 0.0], 20, 20);
+    let instance = group_push(&mut p, |ids| effects.instantiate(effects.find(id).unwrap(), ids, "Paint", [20.0, 20.0]));
+    probe.props.sub_mut("effects").unwrap().children.push(instance.into());
+    let footage = effectcraft_project::Footage { path: "/hum.wav".into(), has_audio: true, ..Default::default() };
+    let item = p.add_item("Hum", Label::SeaFoam, None, ItemKind::Footage(footage));
+    let mut hum = build::layer(&mut p, &comp, "Hum", LayerSource::Footage { item }, (0, 0), None);
+    hum.props.prop_mut("audio/levels").unwrap().expr =
+        Some(Expression { text: "thisComp.layer('Probe').sampleImage([10, 10])[1] > 0.5 ? [0, 0] : [-192, -192]".into(), enabled: true });
+    let mut comp = comp;
+    comp.layers = vec![probe, hum].into();
+    let cid = p.add_item("C", Label::Sandstone, None, ItemKind::Comp(comp.into()));
+    let loudest = |effects: &Effects| {
+        let sources = AudioSources { project: &p, footage: &Hum, effects, expr: Some(&Expressions), rate: 8000 };
+        mix_comp(&sources, cid, Tick::ZERO, 80).into_iter().fold(0.0f32, f32::max)
+    };
+    assert!(loudest(&effects) > 0.25, "the sample sees the plug-in effect: {}", loudest(&effects));
+    assert!(loudest(Effects::none()) < 1e-6, "without it the sampled layer stays red");
+}
+
+fn painted_green(id: &str) -> effectcraft_effects::dynamic::DynamicEffect {
+    effectcraft_effects::dynamic::DynamicEffect {
+        owner: "test.expr".into(),
+        owner_name: "Test Plug-in".into(),
+        version: "1.0.0".into(),
+        id: id.into(),
+        name: id.into(),
+        category: "Test".into(),
+        params: Vec::new(),
+        render: Box::new(|_, mut buf| {
+            buf.img.data.iter_mut().for_each(|px| *px = [0.0, 1.0, 0.0, 1.0]);
+            buf
+        }),
+        shader: None,
+        gpu: None,
+        time_dependent: false,
+        reads_other_frames: false,
+        reads_comp_scene: false,
+        reads_masks: false,
+        reads_param_history: false,
+        presets: Vec::new(),
+        revision: 1,
+        files: None,
+        margin: None,
+        state_version: 0,
+        migrate: None,
+        param_state: None,
+        aux: Vec::new(),
+        identity: None,
+    }
+}
+
 /// A huge sample point saturates the pixel coordinates; it must not overflow the loop bounds.
 #[test]
 fn sample_image_huge_point_is_transparent() {

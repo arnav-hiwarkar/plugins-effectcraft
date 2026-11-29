@@ -8,7 +8,8 @@ use effectcraft_project::build::{self, Ids};
 use effectcraft_project::{Comp, Footage, FootageKind, ItemId, ItemKind, LayerSource, Project, Solid};
 use effectcraft_time::{FrameRate, Tick};
 
-use crate::audio::{MAX_READ, comp_has_audio, footage_peaks, mix_comp, peak_summary};
+use crate::Effects;
+use crate::audio::{AudioSources, MAX_READ, comp_has_audio, footage_peaks, mix_comp, peak_summary};
 use crate::{FootageSource, Image};
 
 const SR: u32 = 8000;
@@ -85,7 +86,8 @@ fn comp_with(id: Option<&str>, vals: &[(&str, Value)], solid: bool) -> (Project,
 }
 
 fn mix(p: &Project, src: &dyn FootageSource, cid: ItemId, from: f64, frames: usize) -> Vec<f32> {
-    mix_comp(p, src, None, cid, Tick::from_seconds_f64(from), frames, SR)
+    let sources = AudioSources { project: p, footage: src, effects: Effects::none(), expr: None, rate: SR };
+    mix_comp(&sources, cid, Tick::from_seconds_f64(from), frames)
 }
 
 fn ramp(t: f64) -> (f32, f32) {

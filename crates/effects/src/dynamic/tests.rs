@@ -122,3 +122,15 @@ fn a_plugin_effect_in_one_registry_is_unknown_to_another() {
     assert_eq!(seen_through(&one), (true, Some(12.0)));
     assert_eq!(seen_through(&other), (false, None), "the other registry neither renders nor measures it");
 }
+
+#[test]
+fn the_empty_registry_takes_no_plugins_presets_or_luts() {
+    let id = "test.sealed.tint";
+    let generation = Effects::none().generation();
+    Effects::none().register(tint(id, Arc::default()));
+    Effects::none().replace("test.sealed", vec![(id.into(), "Preset".into(), Vec::new())], vec![("Look".into(), "look.cube".into(), "/look.cube".into())]);
+    let none = Effects::none();
+    assert!(none.get(id).is_none() && none.owners().is_empty());
+    assert!(none.presets(id).is_empty() && none.luts().is_empty());
+    assert_eq!(none.generation(), generation);
+}

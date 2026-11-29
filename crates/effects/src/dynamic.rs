@@ -118,6 +118,7 @@ impl Registered {
 /// The plug-in effects of one app: its registered effects and the presets and LUTs its plug-ins contribute.
 pub struct Effects {
     id: u64,
+    sealed: bool,
     registered: RwLock<Vec<Arc<Registered>>>,
     generation: AtomicU64,
     specs: RwLock<Vec<&'static EffectSpec>>,
@@ -129,6 +130,7 @@ impl Default for Effects {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Effects {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            sealed: false,
             registered: Default::default(),
             generation: Default::default(),
             specs: Default::default(),
@@ -158,6 +160,17 @@ fn declares(spec: &EffectSpec, effect: &DynamicEffect) -> bool {
 }
 
 impl Effects {
+    /// The registry with no plug-in effects, for renders that have no session. It is shared by
+    /// the whole process, so it takes no registrations, presets or LUTs.
+    pub fn none() -> &'static Effects {
+        static NONE: std::sync::OnceLock<Effects> = std::sync::OnceLock::new();
+        NONE.get_or_init(|| Effects { sealed: true, ..Effects::default() })
+    }
+
+    pub(crate) fn sealed(&self) -> bool {
+        self.sealed
+    }
+
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -185,7 +198,11 @@ impl Effects {
         spec
     }
 
+    /// Adds `effect`, replacing one with the same id. [`Effects::none`] ignores it.
     pub fn register(&self, effect: DynamicEffect) {
+        if self.sealed {
+            return;
+        }
         let spec = self.spec_of(&effect);
         effectcraft_project::declare_reads_other_frames(spec.id, effect.reads_other_frames);
         let mut registry = self.registered.write().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -204,6 +221,9 @@ impl Effects {
     }
 
     pub fn unregister(&self, owner: &str) {
+        if self.sealed {
+            return;
+        }
         let mut registry = self.registered.write().unwrap_or_else(|poisoned| poisoned.into_inner());
         for gone in registry.iter().filter(|r| r.effect.owner == owner) {
             effectcraft_project::declare_reads_other_frames(gone.spec.id, false);

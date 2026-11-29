@@ -33,7 +33,11 @@ pub(crate) struct Store {
 }
 
 impl Effects {
+    /// Sets the presets and LUTs `owner` contributes. [`Effects::none`] ignores them.
     pub fn replace(&self, owner: &str, presets: Vec<(String, String, PresetValues)>, luts: Vec<(String, String, String)>) {
+        if self.sealed() {
+            return;
+        }
         let mut store = self.contributed.write().unwrap_or_else(|poisoned| poisoned.into_inner());
         store.presets.retain(|(known, ..)| known != owner);
         store.presets.extend(presets.into_iter().map(|(effect, name, values)| (owner.to_string(), effect, name, values)));
