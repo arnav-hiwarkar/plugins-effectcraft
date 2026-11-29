@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use craft_plugin::{CoreCall, EffectSpec, NodeRef, RasterCall};
+use craft_plugin::{CoreCall, EffectSpec, Invoke, NodeRef, RasterCall};
 use craft_plugin_host::forward::{AppQueue, Lanes, Queued, Waker, merges};
 use craft_plugin_host::ui::{AppEvent, ControlsReply, PanelReply, Topic, UiEvent, UiInput, Widget};
 use craft_plugin_host::viewer::Overlay;
@@ -32,16 +32,11 @@ pub(crate) fn run_command(session: &mut Session, loaded: Arc<Loaded>, command: &
     let asking = Arc::new(());
     let plugin = loaded.bundle.manifest.id.clone();
     let gesture = Some(Gesture::command(&loaded, command));
+    let invoke = Invoke { keys: effectcraft_engine::docs::selected_keys(session), ..Default::default() };
     let bound = bound(loaded, session, Arc::downgrade(&asking));
     run_now(
         session,
-        Request {
-            key: Key::Command(plugin),
-            bound,
-            call: Call::Core(CoreCall::Command { command: command.to_string(), invoke: Default::default() }),
-            edit: None,
-            gesture,
-        },
+        Request { key: Key::Command(plugin), bound, call: Call::Core(CoreCall::Command { command: command.to_string(), invoke }), edit: None, gesture },
         deadline,
     )
 }

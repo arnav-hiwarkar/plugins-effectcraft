@@ -3,7 +3,7 @@
 
 use craft_plugin::doc_core::motion;
 use craft_plugin::doc_core::{DocEdit, DocMade, DocOp, DocValue, Key, NodeRef, PropPath, Ref, Time};
-use effectcraft_keyframe::{Ease, Interp, Keyframe, ShapePath, Value, set_key};
+use effectcraft_keyframe::{Ease, Interp, Keyframe, ShapePath, Value};
 use effectcraft_project::{GroupKind, ItemId, LayerId, MaskMode, Node, Project, PropGroup, Property};
 use effectcraft_time::Tick;
 use serde_json::{Value as Json, json};
@@ -617,7 +617,10 @@ fn apply(
                     prop.keys.clear();
                 }
                 for frame in frames {
-                    set_key(&mut prop.keys, frame);
+                    match prop.keys.binary_search_by(|held| held.time.cmp(&frame.time)) {
+                        Ok(at) => prop.keys[at] = frame,
+                        Err(at) => prop.keys.insert(at, frame),
+                    }
                 }
                 Ok(())
             })?;
