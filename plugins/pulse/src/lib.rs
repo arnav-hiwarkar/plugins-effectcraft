@@ -10,7 +10,10 @@ use craft_plugin::Plugin;
 use crate::panel::PulsePanel;
 
 fn plugin() -> Plugin {
-    Plugin::new().panel("pulse", "Pulse", PulsePanel::default()).task("analyse", "Analyse Audio", analyse::analyse)
+    let plugin = Plugin::new().panel("pulse", "Pulse", PulsePanel::default()).task("analyse", "Analyse Audio", analyse::analyse);
+    #[cfg(test)]
+    let plugin = plugin.task("write", "Write Keys", tests::write);
+    plugin
 }
 
 craft_plugin::export!(plugin);

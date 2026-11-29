@@ -1,15 +1,20 @@
+use craft_plugin::doc::{Key, LayerKind};
+use craft_plugin::doc_core::{self, DocEdit, DocMade, NodeRef, motion};
 use craft_plugin::{AudioRequest, Result, Task, host};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::dsp::{self, WINDOW};
 
 pub const RATE: u32 = 48_000;
+pub const SLIDER_EFFECT: &str = "ec.control.slider";
+const SLIDER_PARAM: &str = "slider";
 const CHUNK_SECONDS: f64 = 2.0;
 pub const SPECTRUM_BARS: usize = 64;
 
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 pub struct Request {
+    pub comp: NodeRef,
     #[serde(default)]
     pub layer: Option<String>,
     pub low: f64,
@@ -25,7 +30,7 @@ pub struct Analysis {
     pub values: Vec<f64>,
     pub spectrum: Vec<f64>,
     pub keys: usize,
-    pub target: Option<u64>,
+    pub target: Option<NodeRef>,
 }
 
 pub fn analyse(task: &Task) -> Result<Value> {
@@ -45,7 +50,7 @@ pub fn analyse(task: &Task) -> Result<Value> {
         let lead = (WINDOW / 2) as f64 / f64::from(RATE);
         let start = first as f64 / request.fps - lead;
         let duration = (last - first) as f64 / request.fps + 2.0 * lead;
-        let audio = host::audio(AudioRequest { layer: request.layer.clone(), start, duration, rate: RATE, comp: None })?;
+        let audio = host::audio(audio_request(&request, start, duration))?;
         let mono = dsp::mono(&audio.samples, audio.channels as usize);
         for frame in first..last {
             let center = ((frame - first) as f64 * hop).round() as isize + (WINDOW / 2) as isize;
@@ -61,11 +66,15 @@ pub fn analyse(task: &Task) -> Result<Value> {
     let mut analysis = Analysis { values, spectrum, ..Default::default() };
     if request.write {
         task.progress(1.0, "Writing keyframes")?;
-        let target = write_keys(&analysis.values, request.fps, &request)?;
+        let target = write_keys(&analysis.values, &request)?;
         analysis.keys = analysis.values.len();
         analysis.target = Some(target);
     }
     Ok(serde_json::to_value(analysis)?)
+}
+
+pub fn audio_request(request: &Request, start: f64, duration: f64) -> AudioRequest {
+    AudioRequest { layer: request.layer.clone(), start, duration, rate: RATE, scope: Some(request.comp) }
 }
 
 fn bars(sum: &[f64], count: f64) -> Vec<f64> {
@@ -79,18 +88,16 @@ pub fn label(request: &Request) -> String {
     format!("Pulse {:.0}-{:.0} Hz", request.low, request.high)
 }
 
-fn write_keys(values: &[f64], fps: f64, request: &Request) -> Result<u64> {
-    let made = host::command("layer.newNull", json!({"name": label(request)}))?;
-    let layer = made["layer"].as_u64().ok_or("the app made no layer")?;
-    host::command("effect.apply", json!({"layers": [layer], "effect": "ec.control.slider"}))?;
-    let steps: Vec<Value> = values
-        .iter()
-        .enumerate()
-        .map(|(frame, value)| {
-            let params = json!({"layer": layer, "path": "effects/#1/slider", "time": frame as f64 / fps, "timeBase": "comp", "value": value});
-            json!({"command": "prop.addKey", "params": params})
-        })
-        .collect();
-    host::command("engine.batch", json!({"label": format!("{}: Keyframes", label(request)), "steps": steps}))?;
-    Ok(layer)
+pub fn write_keys(values: &[f64], request: &Request) -> Result<NodeRef> {
+    let name = label(request);
+    let keys: Vec<Key> =
+        values.iter().enumerate().map(|(frame, value)| Key { time: frame as f64 / request.fps, value: (*value).into(), ..Key::default() }).collect();
+    let mut edit = DocEdit::new(&name);
+    let null = edit.step(motion::new_layer(request.comp.into(), &LayerKind::Null, &name));
+    let slider = edit.step(motion::apply_effect(null, SLIDER_EFFECT));
+    edit.step(motion::set_keys(slider, SLIDER_PARAM.into(), &keys, false));
+    match doc_core::edit(edit)?.first() {
+        Some(DocMade::Node(layer)) => Ok(*layer),
+        _ => Err("the app made no layer".into()),
+    }
 }

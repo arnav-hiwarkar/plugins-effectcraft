@@ -1,6 +1,83 @@
 use std::f64::consts::PI;
 
+use craft_plugin::doc_core::{DocInfo, DocRead, DocValue, NodeRef, PropSpec, PropType, Time, Unit, motion};
+use craft_plugin::{Result, Task};
+use craft_plugin_host::testing::{FakeDoc, TestPlugin, json};
+use serde_json::Value;
+
+use crate::analyse::{Request, audio_request, write_keys};
 use crate::dsp::{WINDOW, band_energy, fft, mono, spectrum, window_at};
+
+pub fn write(task: &Task) -> Result<Value> {
+    let (values, request): (Vec<f64>, Request) = serde_json::from_value(task.args().clone())?;
+    Ok(serde_json::to_value(write_keys(&values, &request)?)?)
+}
+
+const VALUES: [f64; 4] = [0.0, 50.0, 100.0, 25.0];
+
+fn request(comp: u64) -> Request {
+    Request { comp: NodeRef(comp), layer: None, low: 60.0, high: 250.0, fps: 10.0, duration: 0.4, write: true }
+}
+
+fn with_slider() -> FakeDoc {
+    let mut doc = FakeDoc::new();
+    let effect = doc.schema.kinds.iter_mut().find(|kind| kind.name == motion::EFFECT).unwrap();
+    effect.props.push(PropSpec::new("slider", PropType::Number { unit: Unit::Plain }).animatable());
+    doc
+}
+
+fn written(doc: FakeDoc) -> (TestPlugin, std::result::Result<Value, String>) {
+    let plugin = TestPlugin::of(super::plugin);
+    let comp = doc.comp.id.0;
+    plugin.set_doc(doc);
+    let outcome = plugin.task("write", json!([VALUES, request(comp)]));
+    (plugin, outcome)
+}
+
+#[test]
+fn pulse_makes_a_null_effect_and_keys_in_one_undo_step() {
+    let (plugin, outcome) = written(with_slider());
+    let doc = plugin.doc();
+    let layers = doc.layers();
+    let [null] = layers.as_slice() else { panic!("{layers:?}") };
+    assert_eq!((null.kind.as_str(), null.name.as_str()), ("null", "Pulse 60-250 Hz"));
+    assert_eq!(outcome, Ok(json!(null.id)));
+    assert_eq!(doc.undo_steps(), ["Pulse 60-250 Hz"]);
+    assert!(plugin.commands().is_empty(), "{:?}", plugin.commands());
+    let effects = doc.read(&[DocRead::Children { node: NodeRef(null.id.0) }]).unwrap();
+    let [DocInfo::Nodes(effects)] = effects.as_slice() else { panic!("{effects:?}") };
+    let [slider] = effects.as_slice() else { panic!("{effects:?}") };
+    let reads = [DocRead::Get { node: slider.node, props: vec!["effect".into()], at: None }, DocRead::Keys { node: slider.node, prop: "slider".into() }];
+    let answers = doc.read(&reads).unwrap();
+    let [DocInfo::Values(effect), DocInfo::Keys(keys)] = answers.as_slice() else { panic!("{answers:?}") };
+    assert_eq!(effect, &[Some(DocValue::Text("ec.control.slider".into()))]);
+    let keys: Vec<(Time, DocValue)> = keys.iter().map(|key| (key.time, key.value.clone())).collect();
+    let per_frame = (0..).zip(VALUES).map(|(frame, value)| (Time::Seconds(f64::from(frame) / 10.0), DocValue::Number(value)));
+    assert_eq!(keys, per_frame.collect::<Vec<_>>());
+}
+
+#[test]
+fn a_refused_key_step_leaves_the_document_unchanged() {
+    let before = FakeDoc::new();
+    let (plugin, outcome) = written(before.clone());
+    let error = outcome.unwrap_err();
+    assert!(error.contains("slider"), "{error}");
+    assert_eq!(plugin.doc(), before);
+}
+
+#[test]
+fn the_audio_is_heard_in_the_comp_the_keys_are_written_to() {
+    assert_eq!(audio_request(&request(7), 0.0, 1.0).scope, Some(NodeRef(7)));
+}
+
+#[test]
+fn analyse_reads_the_open_comp_from_the_document_and_listens_to_it() {
+    let plugin = TestPlugin::of(super::plugin);
+    plugin.panel("pulse").unwrap().click("Analyse").unwrap();
+    assert_eq!(plugin.wait(1), Err("audio is not available here".into()));
+    assert!(plugin.commands().is_empty(), "{:?}", plugin.commands());
+    assert!(plugin.doc().undo_steps().is_empty());
+}
 
 fn tone(freq: f64, rate: f64, n: usize) -> Vec<f32> {
     (0..n).map(|i| (2.0 * PI * freq * i as f64 / rate).sin() as f32).collect()
