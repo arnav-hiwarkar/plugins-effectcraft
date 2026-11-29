@@ -1,5 +1,5 @@
 use craft_plugin::prelude::*;
-use craft_plugin::{Curve, Gradient, Read};
+use craft_plugin::{Curve, Gradient};
 
 use crate::settings::{Shape, SizeCurve};
 
@@ -106,11 +106,5 @@ params! {
 }
 
 pub fn effect() -> EffectSpec {
-    EffectSpec::new("ember", "Ember", "Simulation")
-        .params(Controls::params())
-        .time_dependent()
-        .reads_param_history()
-        .reads_scene()
-        .reads_masks()
-        .reads([Read::OtherFrames])
+    EffectSpec::new("ember", "Ember", "Simulation").params(Controls::params()).time_dependent().reads_param_history().reads_scene().reads_masks()
 }
