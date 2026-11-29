@@ -7,6 +7,7 @@ use effectcraft_keyframe::{Ease, Interp, Keyframe, ShapePath, Value};
 use effectcraft_project::{GroupKind, ItemId, LayerId, MaskMode, Node, Project, PropGroup, Property};
 use effectcraft_time::Tick;
 use serde_json::{Value as Json, json};
+use sha2::{Digest, Sha256};
 
 use super::{EXPRESSION, Found, find, layers, marker_node, property};
 use crate::{EngineError, Session};
@@ -291,14 +292,19 @@ fn move_node(session: &mut Session, moved: Target, parent: Target, index: Option
     let place = move |len: usize| index.and_then(|index| usize::try_from(index).ok()).map_or(len, |index| index.min(len));
     match (moved, parent) {
         (Target::Item(item, _), parent @ (Target::Project | Target::Item(_, motion::FOLDER))) => move_items(session, item, folder_of(&parent)?),
-        (Target::Layer(comp, layer), Target::Item(into, motion::COMP)) if comp == into => change(session, "Move Layer", move |project| {
-            let layers = &mut project.comp_mut(comp).ok_or("the composition left the project")?.layers;
-            let from = layers.iter().position(|found| found.id == layer).ok_or("the layer left the composition")?;
-            let moved = layers.remove(from);
+        (Target::Layer(comp, layer), Target::Item(into, motion::COMP)) => change(session, "Move Layer", move |project| {
+            let shown = project.comp(comp).and_then(|from| from.layer(layer)).ok_or("the layer left the composition")?.source.item();
+            if comp != into && shown.is_some_and(|shown| project.comp_contains(shown, into)) {
+                return Err("a composition cannot contain itself".into());
+            }
+            let from = &mut project.comp_mut(comp).ok_or("the composition left the project")?.layers;
+            let at = from.iter().position(|found| found.id == layer).ok_or("the layer left the composition")?;
+            let moved = from.remove(at);
+            let layers = &mut project.comp_mut(into).ok_or("the composition left the project")?.layers;
             layers.insert(place(layers.len()), moved);
             Ok(())
         }),
-        (Target::Layer(..), _) => Err("EffectCraft moves a layer within its own composition".into()),
+        (Target::Layer(..), _) => Err("a layer moves into a composition".into()),
         (Target::Shape(comp, layer, shape), parent) => {
             let into = shape_holder(&parent)?;
             change(session, "Move Shape", move |project| {
@@ -310,6 +316,46 @@ fn move_node(session: &mut Session, moved: Target, parent: Target, index: Option
         }
         _ => Err("EffectCraft cannot move that node there through the document API".into()),
     }
+}
+
+/// After layers moved between compositions, a layer follows, or is matted by, a layer of its own composition
+/// only: a link that now reaches into another composition is dropped. Layers that moved together keep theirs.
+fn unlink_strays(session: &mut Session) -> Result<(), String> {
+    let mut strays = Vec::new();
+    for (comp, found) in session.project.comps() {
+        let gone = |other: LayerId| found.layer(other).is_none();
+        let stray = |layer: &effectcraft_project::Layer| layer.parent.is_some_and(gone) || layer.track_matte.is_some_and(|matte| gone(matte.layer));
+        strays.extend(found.layers.iter().filter(|layer| stray(layer)).map(|layer| (*comp, layer.id)));
+    }
+    if strays.is_empty() {
+        return Ok(());
+    }
+    change(session, "Move Layer", move |project| {
+        for (comp, layer) in strays {
+            let here: Vec<LayerId> = project.comp(comp).map(|comp| comp.layers.iter().map(|layer| layer.id).collect()).unwrap_or_default();
+            let layer = layer_mut(project, comp, layer)?;
+            layer.parent = layer.parent.filter(|parent| here.contains(parent));
+            layer.track_matte = layer.track_matte.filter(|matte| here.contains(&matte.layer));
+        }
+        Ok(())
+    })
+}
+
+/// The path a footage node's `file` names, once the file there is the one the plugin was given: the same
+/// SHA-256, and the same size when the reference says one.
+fn checked_file(session: &Session, file: &DocValue) -> Result<String, String> {
+    let DocValue::Struct(file) = file else { return Err("a footage file is its `path`, `digest` and `size`".into()) };
+    let Some(DocValue::Text(path)) = file.get("path") else { return Err("a footage file names its `path`".into()) };
+    let Some(DocValue::Bytes(digest)) = file.get("digest") else { return Err(format!("{path}: a footage file carries the `digest` of the file it names")) };
+    let bytes = session.services.read_file(path).map_err(|why| format!("{path}: {why}"))?;
+    let sized = match file.get("size") {
+        Some(DocValue::Int(size)) => u64::try_from(*size).ok() == u64::try_from(bytes.len()).ok(),
+        _ => true,
+    };
+    if !sized || Sha256::digest(&bytes).as_slice() != digest.as_slice() {
+        return Err(format!("{path} is not the file the plugin was given: its digest is another"));
+    }
+    Ok(path.clone())
 }
 
 fn set_mask(session: &mut Session, (comp, layer, mask): (ItemId, LayerId, u64), name: &str, value: &DocValue, made: &[DocMade]) -> Result<(), String> {
@@ -376,10 +422,12 @@ fn set_mask(session: &mut Session, (comp, layer, mask): (ItemId, LayerId, u64), 
 
 fn new_layer(session: &mut Session, comp: ItemId, props: &[(PropPath, DocValue)], made: &[DocMade]) -> Result<DocMade, String> {
     let mut params = json!({"comp": comp.0});
-    if let Some(name) = word(given(props, "name")) {
+    let name = word(given(props, "name"));
+    let kind = word(given(props, "kind")).unwrap_or("null");
+    if let Some(name) = name.filter(|_| kind != "footage") {
         params["name"] = json!(name);
     }
-    let command = match word(given(props, "kind")).unwrap_or("null") {
+    let command = match kind {
         "null" => "layer.newNull",
         "solid" => {
             if let Some(DocValue::Color(colour)) = given(props, "solid_colour") {
@@ -412,6 +460,9 @@ fn new_layer(session: &mut Session, comp: ItemId, props: &[(PropPath, DocValue)]
     let layer = result.get("layer").and_then(Json::as_u64).ok_or_else(|| format!("`{command}` did not say which layer it made"))?;
     if session.project.comp(comp).and_then(|comp| comp.layer(LayerId(layer))).is_none() {
         return Err("EffectCraft makes a layer in the open composition only".into());
+    }
+    if let Some(name) = name.filter(|_| kind == "footage") {
+        run(session, "layer.rename", json!({"comp": comp.0, "layer": layer, "name": name}))?;
     }
     Ok(DocMade::Node(NodeRef(layer)))
 }
@@ -450,7 +501,23 @@ fn create(session: &mut Session, kind: &str, parent: Target, props: &[(PropPath,
             }
             Ok(DocMade::Node(NodeRef(made_item(&run(session, "project.newFolder", params)?, "item", "project.newFolder")?)))
         }
-        (motion::FOOTAGE, _) => Err("EffectCraft imports footage from its own Import commands, not through the document API".into()),
+        (motion::FOOTAGE, parent @ (Target::Project | Target::Item(_, motion::FOLDER))) => {
+            let path = checked_file(session, given(props, "file").ok_or("new footage names its `file`")?)?;
+            let imported = run(session, "file.import", json!({"paths": [path], "importAs": "footage"}))?;
+            let item = imported.get("items").and_then(|items| items.get(0)).and_then(Json::as_u64).map(ItemId);
+            let item = item.filter(|item| matches!(find(&session.project, NodeRef(item.0)), Some(Found::Footage(_))));
+            let item = item.ok_or_else(|| match imported.get("errors").and_then(|errors| errors.get(0)).and_then(Json::as_str) {
+                Some(why) => why.to_string(),
+                None => format!("{path} did not import as footage"),
+            })?;
+            if let Some(name) = word(given(props, "name")) {
+                run(session, "project.rename", json!({"item": item.0, "name": name}))?;
+            }
+            if let Some(folder) = folder_of(&parent)? {
+                move_items(session, item, Some(folder))?;
+            }
+            Ok(DocMade::Node(NodeRef(item.0)))
+        }
         (motion::LAYER, Target::Item(comp, motion::COMP)) => new_layer(session, comp, props, made),
         (motion::EFFECT, Target::Layer(comp, layer)) => {
             let effect = word(given(props, "effect")).ok_or("a new effect names its `effect`")?;
@@ -554,6 +621,10 @@ fn set(session: &mut Session, at: Target, node_ref: NodeRef, prop: &PropPath, va
             run(session, "prop.setExpression", json!({"layer": layer.0, "prop": uid, "expression": text})).map(drop)
         }
         (Target::Item(item, _), "name", DocValue::Text(name)) => run(session, "project.rename", json!({"item": item.0, "name": name})).map(drop),
+        (Target::Item(item, motion::FOOTAGE), "file", file) => {
+            let path = checked_file(session, file)?;
+            run(session, "file.replaceFootage", json!({"item": item.0, "path": path})).map(drop)
+        }
         (Target::Item(comp, motion::COMP), name, value) => {
             let mut params = json!({"comp": comp.0});
             comp_setting(&mut params, name, value)?;
@@ -699,6 +770,9 @@ pub fn edit(session: &mut Session, edit: &DocEdit, data: DataWriter) -> Result<V
         for (at, op) in edit.ops.iter().enumerate() {
             let step = apply(session, op, &made, data).map_err(|why| EngineError::Other(format!("step {at}: {why}")))?;
             made.push(step);
+        }
+        if edit.ops.iter().any(|op| matches!(op, DocOp::Move { .. })) {
+            unlink_strays(session).map_err(EngineError::Other)?;
         }
         Ok(made)
     });
