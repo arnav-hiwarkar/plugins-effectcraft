@@ -126,6 +126,7 @@ fn only_layer(project: &Project, comp: ItemId, layer: LayerId, video: bool) -> R
 pub(crate) struct SessionHost<'a> {
     session: &'a mut Session,
     plugin: &'a Loaded,
+    schema: std::sync::Arc<Schema>,
 }
 
 fn steps(batch: &Value) -> Result<Vec<(&str, &Value)>, String> {
@@ -185,7 +186,7 @@ fn refers_to_a_step(value: Option<&Value>) -> bool {
 
 impl<'a> SessionHost<'a> {
     pub fn new(session: &'a mut Session, plugin: &'a Loaded) -> Self {
-        SessionHost { session, plugin }
+        SessionHost { session, plugin, schema: effectcraft_engine::docs::schema() }
     }
 
     fn confinement(&self) -> Result<Confinement, String> {
@@ -440,7 +441,7 @@ impl TimeReadsHost for SessionHost<'_> {
 /// the project's own id for it.
 impl DocHost for SessionHost<'_> {
     fn schema(&self) -> &Schema {
-        doc_schema()
+        &self.schema
     }
 
     fn kind_of(&self, node: NodeRef) -> Option<String> {
@@ -460,11 +461,6 @@ impl DocHost for SessionHost<'_> {
         };
         effectcraft_engine::docs::edit(self.session, edit, &mut data)
     }
-}
-
-pub(crate) fn doc_schema() -> &'static Schema {
-    static SCHEMA: OnceLock<Schema> = OnceLock::new();
-    SCHEMA.get_or_init(effectcraft_engine::docs::schema)
 }
 
 impl CoreCallHost for SessionHost<'_> {

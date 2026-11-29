@@ -3,6 +3,7 @@
 //! are the project's own ids, read from the project and edited through the engine's commands as one batch.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use craft_plugin::doc::BezierPath;
 use craft_plugin::doc_core::motion;
@@ -33,6 +34,8 @@ fn number(unit: Unit) -> PropType {
 }
 
 const TRANSFORM: [(&str, u8); 3] = [("anchor", 3), ("position", 3), ("scale", 3)];
+const SEPARATED: [&str; 3] = ["positionX", "positionY", "positionZ"];
+const ANGLES: [&str; 5] = ["rotation", "rotationX", "rotationY", "skew", "skewAxis"];
 
 /// A property path as the project writes it: ids joined by `/`, a listed child as `#<its place>`.
 fn id_path(path: &PropPath) -> String {
@@ -73,11 +76,28 @@ fn param_type(ui: &ParamUi, value: &Value) -> Option<PropType> {
 
 /// What EffectCraft's documents are made of: the motion family, a layer's transform, and every parameter of
 /// every effect the app can run now. Two effects that give one parameter name different types keep the first.
-pub fn schema() -> Schema {
+/// It is built again when an effect is registered or leaves, so a plug-in's effect is in it once it is loaded.
+pub fn schema() -> Arc<Schema> {
+    static BUILT: Mutex<Option<(u64, Arc<Schema>)>> = Mutex::new(None);
+    let now = effectcraft_effects::dynamic::generation();
+    let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+    match &*built {
+        Some((at, schema)) if *at == now => schema.clone(),
+        _ => {
+            let schema = Arc::new(build_schema());
+            *built = Some((now, schema.clone()));
+            schema
+        }
+    }
+}
+
+fn build_schema() -> Schema {
     let mut schema = motion::schema("effectcraft");
     let animated = |name: &str, ty: PropType| PropSpec::new(name, ty).animatable();
     let mut transform: Vec<PropSpec> = TRANSFORM.iter().map(|(name, size)| animated(name, PropType::Point(*size))).collect();
-    transform.extend([animated("rotation", number(Unit::Degrees)), animated("opacity", number(Unit::Percent))]);
+    transform.extend(SEPARATED.iter().map(|name| animated(name, number(Unit::Pixels))));
+    transform.extend(ANGLES.iter().map(|name| animated(name, number(Unit::Degrees))));
+    transform.extend([animated("orientation", PropType::Point(3)), animated("opacity", number(Unit::Percent))]);
     let mut params: Vec<PropSpec> = Vec::new();
     for spec in effectcraft_effects::all() {
         for param in &spec.params {
@@ -518,24 +538,25 @@ fn interp(interp: Interp) -> DocValue {
     })
 }
 
-/// A keyframe as the motion family reads it back: seconds, and its interpolation, eases, tangents and flags.
-pub(crate) fn key(key: &Keyframe) -> Option<Key> {
+/// A keyframe of `layer` as the motion family reads it back: its time in the composition's seconds, an ease's
+/// influence in percent, the spatial tangents it was given (none when the app works them out), and its flags.
+pub(crate) fn key(layer: &Layer, key: &Keyframe) -> Option<Key> {
     let pair = |first: DocValue, second: DocValue| DocValue::List(vec![first, second]);
+    let ease = |side: &effectcraft_keyframe::Ease| point(side.speed, side.influence * 100.0);
     let mut more = BTreeMap::from([("interp".to_string(), pair(interp(key.in_interp), interp(key.out_interp)))]);
-    let eases: Vec<DocValue> =
-        key.in_ease.iter().zip(&key.out_ease).map(|(coming, going)| pair(point(coming.speed, coming.influence), point(going.speed, going.influence))).collect();
+    let eases: Vec<DocValue> = key.in_ease.iter().zip(&key.out_ease).map(|(coming, going)| pair(ease(coming), ease(going))).collect();
     if !eases.is_empty() {
         more.insert("ease".into(), DocValue::List(eases));
     }
-    if key.spatial_in != [0.0; 3] || key.spatial_out != [0.0; 3] {
+    if !key.spatial_auto {
         more.insert("spatial".into(), pair(DocValue::Point(key.spatial_in.to_vec()), DocValue::Point(key.spatial_out.to_vec())));
     }
-    for (name, on) in [("continuous", key.continuous), ("auto_bezier", key.auto_bezier)] {
+    for (name, on) in [("continuous", key.continuous), ("auto_bezier", key.auto_bezier), ("roving", key.roving)] {
         if on {
             more.insert(name.into(), DocValue::Bool(true));
         }
     }
-    Some(Key { time: Time::Seconds(key.time.seconds()), value: doc_value(&key.value)?, more })
+    Some(Key { time: Time::Seconds(layer.comp_time(key.time).seconds()), value: doc_value(&key.value)?, more })
 }
 
 /// The property a path names under a layer or an effect node.
@@ -611,8 +632,8 @@ pub fn read(session: &mut Session, own: Option<NodeRef>, read: &DocRead) -> Resu
             }
         }
         DocRead::Keys { node, prop } => {
-            let (_, found) = property(&project, *node, prop).ok_or_else(|| format!("node {} has no such property", node.0))?;
-            DocInfo::Keys(found.keys.iter().filter_map(key).collect())
+            let (layer, found) = property(&project, *node, prop).ok_or_else(|| format!("node {} has no such property", node.0))?;
+            DocInfo::Keys(found.keys.iter().filter_map(|held| key(layer, held)).collect())
         }
         DocRead::Find { kind, under, where_ } => {
             let mut found = Vec::new();

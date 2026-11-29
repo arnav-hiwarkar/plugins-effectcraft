@@ -133,13 +133,20 @@ fn both(value: Option<&DocValue>) -> Option<(&DocValue, &DocValue)> {
     }
 }
 
-fn keyframe(key: &Key, like: &Value, made: &[DocMade]) -> Result<Keyframe, String> {
-    let mut frame = Keyframe::new(seconds(key.time)?, held(&key.value, like, made)?);
+/// The keyframe `key` asks for at the layer time `time`. `was` is the key the property has there now: what the
+/// motion family does not carry (its label, its mute, how its tangents join) stays as it is, and so do its
+/// spatial tangents when `key` gives none.
+fn keyframe(key: &Key, time: Tick, like: &Value, made: &[DocMade], was: Option<&Keyframe>) -> Result<Keyframe, String> {
+    let mut frame = Keyframe::new(time, held(&key.value, like, made)?);
+    if let Some(was) = was {
+        (frame.label, frame.muted, frame.spatial_continuous) = (was.label, was.muted, was.spatial_continuous);
+        (frame.spatial_in, frame.spatial_out, frame.spatial_auto) = (was.spatial_in, was.spatial_out, was.spatial_auto);
+    }
     if let Some((coming, going)) = both(key.more.get("interp")) {
         (frame.in_interp, frame.out_interp) = (interp(coming).unwrap_or_default(), interp(going).unwrap_or_default());
     }
     let ease = |value: &DocValue| match value {
-        DocValue::Point(point) if point.len() == 2 => Some(Ease { speed: point[0], influence: point[1] }),
+        DocValue::Point(point) if point.len() == 2 => Some(Ease { speed: point[0], influence: point[1] / 100.0 }),
         _ => None,
     };
     if let Some(DocValue::List(eases)) = key.more.get("ease") {
@@ -155,10 +162,10 @@ fn keyframe(key: &Key, like: &Value, made: &[DocMade]) -> Result<Keyframe, Strin
         _ => None,
     };
     if let Some((coming, going)) = both(key.more.get("spatial")).and_then(|(coming, going)| tangent(coming).zip(tangent(going))) {
-        (frame.spatial_in, frame.spatial_out) = (coming, going);
+        (frame.spatial_in, frame.spatial_out, frame.spatial_auto) = (coming, going, false);
     }
     let on = |name: &str| matches!(key.more.get(name), Some(DocValue::Bool(true)));
-    (frame.continuous, frame.auto_bezier) = (on("continuous"), on("auto_bezier"));
+    (frame.continuous, frame.auto_bezier, frame.roving) = (on("continuous"), on("auto_bezier"), on("roving"));
     Ok(frame)
 }
 
@@ -599,8 +606,11 @@ fn apply(
             let at = place(&session.project, node(made, keyed)?, prop)?;
             let (keys, replace, made) = (keys.clone(), *replace, made.to_vec());
             change(session, "Set Keyframes", move |project| {
-                let prop = prop_mut(project, at)?;
-                let frames = keys.iter().map(|key| keyframe(key, &prop.value, &made)).collect::<Result<Vec<_>, String>>()?;
+                let layer = layer_mut(project, at.0, at.1)?;
+                let times = keys.iter().map(|key| seconds(key.time).map(|time| layer.layer_time(time))).collect::<Result<Vec<Tick>, String>>()?;
+                let prop = layer.props.find_mut(at.2).ok_or("the property left the layer")?;
+                let frame = |(key, time): (&Key, Tick)| keyframe(key, time, &prop.value, &made, prop.keys.iter().find(|was| was.time == time));
+                let frames = keys.iter().zip(times).map(frame).collect::<Result<Vec<_>, String>>()?;
                 if replace {
                     prop.keys.clear();
                 }
@@ -614,11 +624,15 @@ fn apply(
             let at = place(&session.project, node(made, keyed)?, prop)?;
             let times = times.iter().map(|time| seconds(*time)).collect::<Result<Vec<Tick>, String>>()?;
             change(session, "Remove Keyframes", move |project| {
-                let prop = prop_mut(project, at)?;
-                if let Some(missing) = times.iter().find(|time| !prop.keys.iter().any(|key| key.time == **time)) {
-                    return Err(format!("no key at {}", missing.seconds()));
+                let layer = layer_mut(project, at.0, at.1)?;
+                let held: Vec<Tick> = layer.props.find(at.2).ok_or("the property left the layer")?.keys.iter().map(|key| key.time).collect();
+                let mut gone = Vec::with_capacity(times.len());
+                for time in times {
+                    let own = layer.layer_time(time);
+                    let found = held.iter().find(|held| **held == own || layer.comp_time(**held) == time);
+                    gone.push(*found.ok_or_else(|| format!("no key at {}", time.seconds()))?);
                 }
-                prop.keys.retain(|key| !times.contains(&key.time));
+                layer.props.find_mut(at.2).ok_or("the property left the layer")?.keys.retain(|key| !gone.contains(&key.time));
                 Ok(())
             })?;
         }

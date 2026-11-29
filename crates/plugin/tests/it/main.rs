@@ -4,6 +4,7 @@ mod build_plugin;
 mod controls;
 mod data;
 mod data_only;
+mod docs;
 mod forge;
 mod gate;
 mod gpu;

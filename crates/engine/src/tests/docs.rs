@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use craft_plugin::doc_core::motion;
-use craft_plugin::doc_core::{CatalogueKind, DocInfo, DocRead, DocValue, Filter, NodeInfo, NodeRef, Time};
+use craft_plugin::doc_core::{CatalogueKind, DocInfo, DocRead, DocValue, Filter, NodeInfo, NodeRef, PropType, Time};
 use effectcraft_project::LayerId;
 use serde_json::json;
 
@@ -231,6 +231,53 @@ fn the_schema_covers_the_motion_family_and_names_a_layers_transform_and_effect_p
 }
 
 #[test]
+fn the_schema_names_skew_and_separated_position_and_follows_the_effect_registry() {
+    use effectcraft_effects::dynamic::{self, DynamicEffect, DynamicParam};
+    use effectcraft_keyframe::Value;
+    use effectcraft_project::ParamUi;
+
+    let first = docs::schema();
+    let Some(PropType::Struct(transform)) = first.kind(motion::LAYER).unwrap().prop("transform").map(|transform| transform.ty.clone()) else {
+        panic!("a layer's transform is a struct")
+    };
+    for name in ["skew", "skewAxis", "positionX", "positionY", "positionZ"] {
+        assert!(transform.iter().any(|field| field.name == name && field.animatable), "{name}");
+    }
+    assert!(first.kind(motion::EFFECT).unwrap().prop("doc_reach").is_none());
+    assert!(std::sync::Arc::ptr_eq(&first, &docs::schema()), "the schema is built once while the effects stay the same");
+
+    dynamic::register(DynamicEffect {
+        owner: "test.docs".into(),
+        owner_name: "Test Plug-in".into(),
+        version: "1.0.0".into(),
+        id: "test.docs.reach".into(),
+        name: "Reach".into(),
+        category: "Test".into(),
+        params: vec![DynamicParam { id: "doc_reach".into(), name: "Reach".into(), default: Value::Scalar(1.0), ui: ParamUi::default() }],
+        render: Box::new(|ctx, buf| ctx.unchanged(buf)),
+        shader: None,
+        gpu: None,
+        time_dependent: false,
+        reads_other_frames: false,
+        reads_comp_scene: false,
+        reads_masks: false,
+        reads_param_history: false,
+        presets: Vec::new(),
+        revision: 1,
+        files: None,
+        margin: None,
+        state_version: 0,
+        migrate: None,
+        param_state: None,
+        aux: Vec::new(),
+        identity: None,
+    });
+    assert!(docs::schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_some_and(|reach| reach.animatable), "an effect installed later is in");
+    dynamic::unregister("test.docs");
+    assert!(docs::schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_none(), "and out again when its plug-in leaves");
+}
+
+#[test]
 fn shape_content_is_read_under_its_layer_and_its_group() {
     let mut doc = doc();
     let shape = doc.s.execute_checked("layer.newShape", json!({"name": "Mark"})).unwrap()["layer"].as_u64().unwrap();
@@ -271,7 +318,9 @@ mod edits {
     use craft_plugin::doc::BezierPath;
     use craft_plugin::doc_core::motion;
     use craft_plugin::doc_core::{DocEdit, DocInfo, DocMade, DocOp, DocRead, DocValue, Key, NodeRef, PropPath, Ref, Time};
-    use effectcraft_project::LayerId;
+    use effectcraft_keyframe::Keyframe;
+    use effectcraft_project::{ItemId, LayerId};
+    use effectcraft_time::Tick;
     use serde_json::json;
 
     use super::{Doc, doc, nodes, of_kind, values};
@@ -305,6 +354,27 @@ mod edits {
 
     fn key(time: f64, value: f64) -> Key {
         Key { time: Time::Seconds(time), value: DocValue::Number(value), more: BTreeMap::new() }
+    }
+
+    fn held(doc: &Doc, layer: NodeRef, prop: &str) -> Vec<Keyframe> {
+        doc.s.active_comp().unwrap().layer(LayerId(layer.0)).unwrap().props.prop(prop).unwrap().keys.clone()
+    }
+
+    fn read_keys(doc: &mut Doc, node: NodeRef, prop: &str) -> Vec<Key> {
+        match super::read(doc, DocRead::Keys { node, prop: prop.into() }) {
+            DocInfo::Keys(keys) => keys,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn in_layer(doc: &mut Doc, layer: NodeRef, change: impl FnOnce(&mut effectcraft_project::Layer)) {
+        let comp = ItemId(doc.comp.0);
+        doc.s
+            .edit("Test", None, |project, _| {
+                change(project.comp_mut(comp).unwrap().layer_mut(LayerId(layer.0)).unwrap());
+                Ok(())
+            })
+            .unwrap();
     }
 
     fn layer_count(doc: &Doc) -> usize {
@@ -568,5 +638,75 @@ mod edits {
         let DocMade::Node(other) = made[0] else { panic!("{made:?}") };
         assert!(apply(&mut doc, "Across", vec![DocOp::Move { node: solid.into(), parent: other.into(), index: None }]).is_err());
         assert_eq!(index(&mut doc, solid), layer_count(&doc) as i64);
+    }
+
+    #[test]
+    fn a_keys_ease_influence_is_percent() {
+        let mut doc = doc();
+        let solid = doc.solid;
+        let pair = |first: DocValue, second: DocValue| DocValue::List(vec![first, second]);
+        let mut eased = key(1.0, 50.0);
+        eased.more.insert("interp".into(), pair(DocValue::Enum("bezier".into()), DocValue::Enum("bezier".into())));
+        eased.more.insert("ease".into(), DocValue::List(vec![pair(DocValue::Point(vec![0.0, 75.0]), DocValue::Point(vec![0.0, 25.0]))]));
+        let keys = DocOp::SetKeys { node: solid.into(), prop: "transform/opacity".into(), keys: vec![eased.clone()], replace: false };
+        apply(&mut doc, "Ease", vec![keys]).unwrap();
+
+        let stored = held(&doc, solid, "transform/opacity").into_iter().find(|key| key.time == Tick::from_seconds_f64(1.0)).unwrap();
+        let (coming, going) = (stored.in_ease[0].influence, stored.out_ease[0].influence);
+        assert!((coming - 0.75).abs() < 1e-9 && (going - 0.25).abs() < 1e-9, "the project keeps a fraction: {coming} {going}");
+        let read = read_keys(&mut doc, solid, "transform/opacity").into_iter().find(|key| key.time == Time::Seconds(1.0)).unwrap();
+        assert_eq!(read.more.get("ease"), eased.more.get("ease"), "and it is read back in percent");
+    }
+
+    #[test]
+    fn key_times_are_composition_seconds_whatever_the_layers_start() {
+        let mut doc = doc();
+        let solid = doc.solid;
+        in_layer(&mut doc, solid, |layer| layer.start_time = Tick::from_seconds_f64(1.0));
+        let read = |doc: &mut Doc| read_keys(doc, solid, "transform/opacity").iter().map(|key| key.time).collect::<Vec<_>>();
+        let own = |doc: &Doc| held(doc, solid, "transform/opacity").iter().map(|key| key.time.seconds()).collect::<Vec<_>>();
+        assert_eq!(read(&mut doc), [Time::Seconds(1.0), Time::Seconds(3.0)], "a layer that starts a second in has its keys a second later");
+
+        let keys = DocOp::SetKeys { node: solid.into(), prop: "transform/opacity".into(), keys: vec![key(2.0, 50.0)], replace: false };
+        apply(&mut doc, "Add", vec![keys]).unwrap();
+        assert_eq!(own(&doc), [0.0, 1.0, 2.0], "a key asked for at two seconds of the composition is one second into the layer");
+        assert_eq!(read(&mut doc), [Time::Seconds(1.0), Time::Seconds(2.0), Time::Seconds(3.0)]);
+        let gone = DocOp::RemoveKeys { node: solid.into(), prop: "transform/opacity".into(), times: vec![Time::Seconds(3.0)] };
+        apply(&mut doc, "Remove", vec![gone]).unwrap();
+        assert_eq!(own(&doc), [0.0, 1.0]);
+    }
+
+    #[test]
+    fn rewritten_keys_keep_their_roving_label_mute_and_spatial_tangents() {
+        let mut doc = doc();
+        let solid = doc.solid;
+        for (time, x) in [(0, 10), (1, 30), (2, 50)] {
+            doc.s.execute_checked("prop.addKey", json!({"layer": solid.0, "path": "transform/position", "time": time, "value": [x, 18, 0]})).unwrap();
+        }
+        in_layer(&mut doc, solid, |layer| {
+            let middle = &mut layer.props.find_mut(layer.props.prop("transform/position").unwrap().uid).unwrap().keys[1];
+            (middle.roving, middle.label, middle.muted) = (true, 3, true);
+            (middle.spatial_in, middle.spatial_out, middle.spatial_auto) = ([-4.0, 2.0, 0.0], [4.0, -2.0, 0.0], false);
+        });
+        let kept = |doc: &Doc| {
+            let middle = held(doc, solid, "transform/position").remove(1);
+            (middle.roving, middle.label, middle.muted, middle.spatial_in, middle.spatial_out, middle.spatial_auto)
+        };
+        let before = kept(&doc);
+
+        let mut keys = read_keys(&mut doc, solid, "transform/position");
+        assert!(keys[1].more.contains_key("spatial") && keys[1].more.get("roving") == Some(&DocValue::Bool(true)), "{:?}", keys[1].more);
+        assert!(!keys[0].more.contains_key("spatial"), "tangents the app works out are not given as the key's own");
+        for key in &mut keys {
+            key.value = DocValue::Point(vec![64.0, 18.0, 0.0]);
+        }
+        let rewrite = |keys: Vec<Key>| DocOp::SetKeys { node: solid.into(), prop: "transform/position".into(), keys, replace: true };
+        apply(&mut doc, "Rewrite", vec![rewrite(keys.clone())]).unwrap();
+        assert_eq!(kept(&doc), before);
+        assert!(held(&doc, solid, "transform/position").iter().all(|key| key.value == effectcraft_keyframe::Value::Vec3([64.0, 18.0, 0.0])));
+
+        keys[1].more.remove("spatial");
+        apply(&mut doc, "Rewrite", vec![rewrite(keys)]).unwrap();
+        assert_eq!(kept(&doc), before, "a key written without tangents keeps the ones it had");
     }
 }

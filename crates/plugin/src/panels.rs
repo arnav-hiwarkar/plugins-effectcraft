@@ -196,6 +196,7 @@ struct Remote {
     gesture: Option<Gesture>,
     forms: bool,
     spec: EffectSpec,
+    schema: Arc<craft_plugin::doc_core::Schema>,
 }
 
 impl Remote {
@@ -372,9 +373,32 @@ impl SceneHost for Remote {
     }
 }
 
+/// The document on a lane: each read and edit is answered on the app's thread by the session's own host. The
+/// schema is the one the effect registry gives when the call starts.
+impl craft_plugin_host::DocHost for Remote {
+    fn schema(&self) -> &craft_plugin::doc_core::Schema {
+        &self.schema
+    }
+
+    fn kind_of(&self, node: NodeRef) -> Option<String> {
+        self.on_app(move |host| craft_plugin_host::DocHost::kind_of(host, node)).ok().flatten()
+    }
+
+    fn read(&mut self, reads: &[craft_plugin::doc_core::DocRead]) -> Result<Vec<craft_plugin::doc_core::DocInfo>, String> {
+        let reads = reads.to_vec();
+        self.on_app(move |host| craft_plugin_host::DocHost::read(host, &reads))?
+    }
+
+    fn edit(&mut self, edit: &craft_plugin::doc_core::DocEdit) -> Result<Vec<craft_plugin::doc_core::DocMade>, String> {
+        let edit = edit.clone();
+        self.on_app(move |host| craft_plugin_host::DocHost::edit(host, &edit))?
+    }
+}
+
 impl CoreCallHost for Remote {
     fn doc(&mut self) -> Option<&mut dyn craft_plugin_host::DocHost> {
-        None
+        self.schema = effectcraft_engine::docs::schema();
+        Some(self)
     }
 
     fn time(&mut self) -> Option<&mut dyn TimeReadsHost> {
@@ -484,7 +508,8 @@ fn run(request: &Request, wake: &Waker, forms: bool) -> Result<Reply, String> {
         _ => None,
     };
     let spec = effect.and_then(|effect| plugin.contributions().effects.iter().find(|spec| spec.id == *effect)).cloned().unwrap_or_default();
-    let mut host = Remote { bound: request.bound.clone(), queue: queue()?, wake: wake.clone(), gesture: request.gesture.clone(), forms, spec };
+    let schema = effectcraft_engine::docs::schema();
+    let mut host = Remote { bound: request.bound.clone(), queue: queue()?, wake: wake.clone(), gesture: request.gesture.clone(), forms, spec, schema };
     if matches!(call, Call::Raster(RasterCall::Button { .. })) {
         host.on_app(|_| ())?;
     }
