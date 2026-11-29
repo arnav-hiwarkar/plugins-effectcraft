@@ -265,3 +265,55 @@ fn a_timer_runs_with_no_panel_open() {
     let ticks: f64 = recorded(&harness, "ticks.txt").unwrap().parse().unwrap();
     assert!(ticks <= elapsed / 0.1 + 1.0, "{ticks} runs in {elapsed} s of a 100 ms timer");
 }
+
+fn data_dir(harness: &Harness<'_, EffectcraftApp>) -> std::path::PathBuf {
+    effectcraft_plugin::plugins(&harness.state().session).and_then(|plugins| plugins.get(INVOKE_PROBE)).map(|loaded| loaded.data_dir.clone()).unwrap()
+}
+
+fn heard_times(harness: &Harness<'_, EffectcraftApp>) -> Vec<f64> {
+    recorded(harness, "times.txt").unwrap_or_default().lines().filter_map(|line| line.parse().ok()).collect()
+}
+
+#[test]
+fn a_slow_time_listener_hears_the_latest_time_without_a_backlog_of_the_times_it_missed() {
+    let mut harness = harness(invoke_session());
+    settle(&mut harness, |h| h.state().session.plugin_items.iter().any(|item| item.plugin == INVOKE_PROBE));
+    let hold = data_dir(&harness).join("hold.txt");
+    std::fs::create_dir_all(hold.parent().unwrap()).unwrap();
+    std::fs::write(&hold, "").unwrap();
+    let changes = 40;
+    for frame in 1..=changes {
+        harness.state_mut().session.execute("time.set", json!({"time": f64::from(frame) / 24.0})).unwrap();
+        harness.run_steps(1);
+    }
+    std::fs::remove_file(&hold).unwrap();
+    let comp = harness.state().session.active_comp_id().unwrap();
+    let latest = harness.state().session.time_of(comp).seconds();
+    settle(&mut harness, |h| heard_times(h).last().is_some_and(|time| (time - latest).abs() < 1e-6));
+    harness.run_steps(10);
+    let heard = heard_times(&harness).len();
+    assert!(heard < changes as usize / 4, "the listener ran {heard} times for {changes} time changes");
+}
+
+#[test]
+fn a_viewer_command_on_a_selected_layers_path_gets_that_layer_not_the_one_on_top() {
+    let mut session = invoke_session();
+    let masked = session.execute("layer.newSolid", json!({"name": "Masked"})).unwrap()["layer"].as_u64().unwrap();
+    session.execute("layer.addMask", json!({"layer": masked, "shape": "rect", "rect": [80, 40, 160, 100]})).unwrap();
+    session.execute("layer.newSolid", json!({"name": "Cover"})).unwrap();
+    session.execute("layer.select", json!({"layers": [masked]})).unwrap();
+    let mut harness = harness(session);
+    let edge = [160.0, 40.0];
+    settle(&mut harness, |h| {
+        crate::panels::viewer::comp_to_screen(&h.ctx, edge).is_some() && h.state().session.plugin_items.iter().any(|item| item.plugin == INVOKE_PROBE)
+    });
+    let pos = crate::panels::plugin_tools::tests::comp_point(&harness, edge);
+    click(&mut harness, pos, egui::PointerButton::Secondary);
+    let entry = format!("viewer.context.plugin.{INVOKE_PROBE}.who");
+    settle(&mut harness, |h| h.state().auto.find(&entry).is_some());
+    let pos = center(&harness, &entry);
+    click(&mut harness, pos, egui::PointerButton::Primary);
+    let invoke = invoked(&mut harness);
+    assert_eq!(invoke.from, craft_plugin::Trigger::Context(craft_plugin::Context::Viewer));
+    assert_eq!(invoke.selected, [craft_plugin::NodeRef(masked)], "the selected layer whose path was right-clicked, not the layer on top of it");
+}

@@ -896,18 +896,23 @@ fn phase_menu(app: &mut EffectcraftApp, ui: &mut egui::Ui, ectx: &EvalCtx, v: &m
         return resp;
     }
     let menu_hits_id = egui::Id::unique(("viewer-menu-hits", cid.0));
+    let menu_clicked_id = egui::Id::unique(("viewer-menu-clicked", cid.0));
     // A right-click an overlay took (the Cryptomatte eyedropper's) opens the menu too.
     let forwarded = ui.data_mut(|d| d.remove_temp::<egui::Pos2>(egui::Id::unique(FORWARDED_SECONDARY)));
     if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()).or(forwarded) {
         // The layer a left click there would select: the topmost one, keeping the group when it
         // is already selected (#1535), or the selected layer whose shown path is under the
         // pointer. The menu's list reaches the layers under it.
-        if ov::segment_at(&v.paths, &map, pos, 6.0).is_none() {
-            click_pick(app, ectx, map.to_comp(pos), false);
-        }
+        let clicked = match ov::segment_at(&v.paths, &map, pos, 6.0) {
+            Some((layer, ..)) => Some(layer),
+            None => click_pick(app, ectx, map.to_comp(pos), false),
+        };
         let point = map.to_comp(pos);
         let hits: Vec<(u64, String)> = layers_at(ectx, point).map(|l| (l.id.0, l.name.clone())).collect();
-        ui.data_mut(|d| d.insert_temp(menu_hits_id, hits));
+        ui.data_mut(|d| {
+            d.insert_temp(menu_hits_id, hits);
+            d.insert_temp(menu_clicked_id, clicked.map(|layer| layer.0));
+        });
     }
     let context_layers: Vec<u64> =
         app.session.state.selected_layers.iter().filter(|id| comp.layer(**id).is_some_and(|l| !l.switches.locked)).map(|id| id.0).collect();
@@ -917,6 +922,7 @@ fn phase_menu(app: &mut EffectcraftApp, ui: &mut egui::Ui, ectx: &EvalCtx, v: &m
     let open = forwarded.map(|_| egui::containers::SetOpenCommand::Bool(true));
     if open.is_some() { menu.open_memory(open) } else { menu }.show(|ui| {
         let hits = ui.data(|d| d.get_temp::<Vec<(u64, String)>>(menu_hits_id)).unwrap_or_default();
+        let clicked = ui.data(|d| d.get_temp::<Option<u64>>(menu_clicked_id)).flatten();
         if !hits.is_empty() {
             ui.menu_button(crate::i18n::tr("Select"), |ui| {
                 crate::widgets::menu_scroll(ui, false, |ui| {
@@ -961,7 +967,7 @@ fn phase_menu(app: &mut EffectcraftApp, ui: &mut egui::Ui, ectx: &EvalCtx, v: &m
             ui,
             &app.session.plugin_items,
             effectcraft_engine::PluginContext::Viewer,
-            hits.first().map(|(id, _)| *id),
+            clicked,
             &mut app.auto,
             "viewer.context",
         ) {

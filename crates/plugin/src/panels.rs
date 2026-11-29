@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::mem::{Discriminant, discriminant};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
@@ -487,6 +488,46 @@ impl Queued for Posted {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Heard {
+    Event(Discriminant<AppEvent>),
+    Timer(String),
+}
+
+fn heard(request: &Request) -> Option<(String, Heard)> {
+    let Key::Listener(plugin) = &request.key else { return None };
+    let (Call::Core(CoreCall::Event { invoke }) | Call::Core(CoreCall::Timer { invoke })) = &request.call else { return None };
+    let heard = match &invoke.from {
+        Trigger::Event(event) => Heard::Event(discriminant(event)),
+        Trigger::Timer(name) => Heard::Timer(name.clone()),
+        _ => return None,
+    };
+    Some((plugin.clone(), heard))
+}
+
+fn edited_layers(request: &mut Request) -> Option<&mut Vec<NodeRef>> {
+    match &mut request.call {
+        Call::Core(CoreCall::Event { invoke }) => match &mut invoke.from {
+            Trigger::Event(AppEvent::Edit { layers }) => Some(layers),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn superseding(waiting: Option<Request>, mut next: Request) -> Request {
+    if let Some(mut waiting) = waiting
+        && let (Some(earlier), Some(layers)) = (edited_layers(&mut waiting), edited_layers(&mut next))
+    {
+        for layer in earlier.drain(..) {
+            if !layers.contains(&layer) {
+                layers.push(layer);
+            }
+        }
+    }
+    next
+}
+
 #[derive(Clone, Default)]
 struct Wake {
     waker: Arc<Mutex<Option<Waker>>>,
@@ -661,6 +702,7 @@ pub struct Panels {
     pub(crate) tool: Option<Tooling>,
     lanes: Lanes<Posted, Reply>,
     newest: HashMap<Key, u64>,
+    listening: HashMap<(String, Heard), Option<Request>>,
     posted: u64,
     wake: Wake,
     seen: Option<Seen>,
@@ -689,6 +731,7 @@ impl Default for Panels {
                 waker,
             ),
             newest: HashMap::new(),
+            listening: HashMap::new(),
             posted: 0,
             wake,
             seen: None,
@@ -773,7 +816,7 @@ impl Panels {
                 let plugin = loaded.bundle.manifest.id.clone();
                 let invoke = invoke_of(session, Trigger::Timer(name), None, Value::Null);
                 let bound = bound(loaded.clone(), session, Arc::downgrade(&self.open));
-                self.post(session, Request { key: Key::Listener(plugin), bound, call: Call::Core(CoreCall::Timer { invoke }), edit: None, gesture: None });
+                self.listen(session, Request { key: Key::Listener(plugin), bound, call: Call::Core(CoreCall::Timer { invoke }), edit: None, gesture: None });
             }
         }
     }
@@ -786,7 +829,7 @@ impl Panels {
             let plugin = loaded.bundle.manifest.id.clone();
             let invoke = invoke_of(session, Trigger::Event(event.clone()), None, Value::Null);
             let bound = bound(loaded, session, Arc::downgrade(&self.open));
-            self.post(session, Request { key: Key::Listener(plugin), bound, call: Call::Core(CoreCall::Event { invoke }), edit: None, gesture: None });
+            self.listen(session, Request { key: Key::Listener(plugin), bound, call: Call::Core(CoreCall::Event { invoke }), edit: None, gesture: None });
         }
     }
 
@@ -923,6 +966,18 @@ impl Panels {
         self.queue(request);
     }
 
+    fn listen(&mut self, session: &Session, request: Request) {
+        let Some(heard) = heard(&request) else { return self.post(session, request) };
+        match self.listening.get_mut(&heard) {
+            Some(waiting) if self.lanes.busy(&request.key) => *waiting = Some(superseding(waiting.take(), request)),
+            _ => {
+                let request = superseding(self.listening.remove(&heard).flatten(), request);
+                self.listening.insert(heard, None);
+                self.post(session, request);
+            }
+        }
+    }
+
     pub(crate) fn queue(&mut self, request: Request) {
         self.posted += 1;
         self.newest.insert(request.key.clone(), self.posted);
@@ -939,6 +994,13 @@ impl Panels {
 
     fn answer(&mut self, session: &mut Session) -> bool {
         let Some((Posted { order, request }, reply)) = self.lanes.done() else { return false };
+        if let Some(heard) = heard(&request)
+            && let Some(waiting) = self.listening.remove(&heard)
+            && let Some(next) = waiting
+        {
+            self.listening.insert(heard, None);
+            self.post(session, next);
+        }
         if self.lanes.idle() {
             self.newest.clear();
         } else if self.newest.get(&request.key) == Some(&order) {
