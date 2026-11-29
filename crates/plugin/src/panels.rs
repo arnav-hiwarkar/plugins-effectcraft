@@ -81,13 +81,13 @@ struct Press {
 }
 
 fn pressable(session: &Session, &Pressed { comp, layer, prop }: &Pressed) -> Result<Press, String> {
-    use effectcraft_engine::commands::expr_tools::{effect_param, eval_ctx, param_state};
+    use effectcraft_engine::commands::expr_tools::{effect_param, eval_ctx, param_state_in};
     let found = session.project.comp(comp).ok_or("its composition was closed or deleted")?;
     let on = found.layer(effectcraft_engine::project::LayerId(layer)).ok_or_else(|| format!("layer {layer} was deleted"))?;
     let (root, param) = effect_param(on, prop).ok_or_else(|| format!("its effect was removed from layer {layer}"))?;
     let button = on.props.find(prop).filter(|pr| matches!(pr.ui, effectcraft_engine::project::ParamUi::Button));
     let name = button.ok_or_else(|| format!("@{prop} is not a plug-in button"))?.name.clone();
-    match param_state(&eval_ctx(session, comp, found, session.time_of(comp)), on, root, &param) {
+    match param_state_in(&session.effects, &eval_ctx(session, comp, found, session.time_of(comp)), on, root, &param) {
         [true, true] => Ok(Press { effect: root.match_id.clone(), param, instance: root.uid, name }),
         _ => Err(format!("the button `{name}` is hidden or turned off by another control")),
     }

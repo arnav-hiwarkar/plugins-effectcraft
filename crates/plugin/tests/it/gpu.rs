@@ -65,7 +65,7 @@ fn probe_gpu_effects_render_on_the_gpu_as_their_cpu_render_does() {
         chain.iter().map(|(local, _)| effects::find(&format!("{}.{local}", app.id)).expect("the probe registered its GPU effects")).collect();
     let all_params: Vec<Params> = specs.iter().zip(&chain).map(|(spec, (_, values))| params(spec, values)).collect();
     for (spec, params) in specs.iter().zip(&all_params) {
-        assert!(spec.gpu && gpu.supports_effect(effects::dynamic::shared(), spec.id), "{}: offered to the GPU", spec.id);
+        assert!(spec.gpu && gpu.supports_effect(&app.session.effects, spec.id), "{}: offered to the GPU", spec.id);
         let cpu = effects::apply(spec, &ctx(params), picture());
         assert_eq!(app.plugins.render_error(spec.id), None, "{}: the CPU render succeeded", spec.id);
         let mut unchanged = picture();
@@ -127,7 +127,7 @@ fn an_effect_without_wgsl_reaches_the_gpu_at_the_settings_its_plan_allows() {
     assert_eq!(effects::apply(spec, &ctx(&plain), picture()).img.data[0], [0.5, 0.45, 0.0, 0.5]);
     assert_eq!(effects::apply(spec, &ctx(&planned), picture()).img.data[0], [0.5, 0.45, 0.0, 0.5]);
     assert_eq!(picture().img.data[0], first);
-    assert!(spec.gpu && gpu.supports_effect(effects::dynamic::shared(), spec.id), "a frame rendered with a host kernel plan offers the effect to the GPU");
+    assert!(spec.gpu && gpu.supports_effect(&app.session.effects, spec.id), "a frame rendered with a host kernel plan offers the effect to the GPU");
     let out = gpu.effects(&[FxStep { spec, ctx: ctx(&planned) }], &picture(), None).expect("the plan of host kernels runs on the GPU");
     assert_eq!(out.img.data[0], [0.5, 0.45, 0.0, 0.5]);
     assert!(gpu.effects(&[FxStep { spec, ctx: ctx(&plain) }], &picture(), None).is_none(), "without a plan the GPU declines the frame");
@@ -270,7 +270,7 @@ fn every_host_kernel_renders_on_the_gpu_within_two_levels_of_the_cpu() {
     let app = app("test.gpu-kernels", &[]);
     let Some(gpu) = gpu() else { return };
     let spec = effects::find(&format!("{}.host-kernels", app.id)).expect("the probe registered its host kernel effect");
-    assert!(spec.gpu && gpu.supports_effect(effects::dynamic::shared(), spec.id), "a plan of host kernels needs no plugin WGSL to run on the GPU");
+    assert!(spec.gpu && gpu.supports_effect(&app.session.effects, spec.id), "a plan of host kernels needs no plugin WGSL to run on the GPU");
     let cases = (0..16).chain(26..34).map(|kernel| (kernel, 0)).chain((1..10).map(|mode| (3, mode)));
     for (kernel, mode) in cases {
         let params = params(spec, &[("kernel", f64::from(kernel)), ("mode", f64::from(mode))]);
@@ -393,7 +393,7 @@ fn an_effect_without_wgsl_whose_plan_covers_small_frames_is_offered_to_the_gpu()
     let app = app("test.gpu-small-swap", &[]);
     let Some(gpu) = gpu() else { return };
     let spec = effects::find(&format!("{}.small-swap", app.id)).expect("the probe registered its small swap effect");
-    assert!(spec.gpu && gpu.supports_effect(effects::dynamic::shared(), spec.id), "a plan at the probe's frame size offers the effect to the GPU");
+    assert!(spec.gpu && gpu.supports_effect(&app.session.effects, spec.id), "a plan at the probe's frame size offers the effect to the GPU");
     let params = params(spec, &[]);
     let out = gpu.effects(&[FxStep { spec, ctx: ctx(&params) }], &picture(), None).expect("the plan of host kernels runs on the GPU");
     assert_eq!(out.img.data[0], effects::apply(spec, &ctx(&params), picture()).img.data[0]);

@@ -428,3 +428,28 @@ fn the_effect_menu_is_rebuilt_only_when_the_registry_generation_changes() {
     s.effects.unregister(PROBE_OWNER);
     assert_eq!(category_of(&effect_menu(&s), PROBE_EFFECT), None, "and it leaves the menu with its plugin");
 }
+
+#[test]
+fn the_effect_menu_follows_a_swapped_registry_at_the_same_generation() {
+    let mut s = own_effects();
+    s.effects.register(probe_effect());
+    assert_eq!(category_of(&effect_menu(&s), PROBE_EFFECT).as_deref(), Some("Test Kit"));
+
+    let other = Arc::new(effectcraft_effects::Effects::default());
+    other.register(effectcraft_effects::dynamic::DynamicEffect { id: "test.menu.other".into(), ..probe_effect() });
+    assert_eq!(other.generation(), s.effects.generation());
+    s.effects = other;
+    let menu = effect_menu(&s);
+    assert_eq!(category_of(&menu, PROBE_EFFECT), None, "the menu of the registry the session no longer has");
+    assert!(category_of(&menu, "test.menu.other").is_some());
+}
+
+#[test]
+fn a_plugin_that_brings_only_effects_is_bindable_once_the_plugins_are_listed_again() {
+    let mut s = own_effects();
+    let bindable = |s: &Session| s.shortcuts().bindables.iter().any(|bound| bound.command == "effect.apply" && bound.params["effect"] == PROBE_EFFECT);
+    assert!(!bindable(&s));
+    s.effects.register(probe_effect());
+    s.set_plugin_items(Vec::new());
+    assert!(bindable(&s), "the table was built before the effect was registered");
+}

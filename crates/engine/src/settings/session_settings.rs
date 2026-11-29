@@ -315,7 +315,9 @@ impl Session {
     /// The running plug-ins' panels and commands changed: list their commands again in the
     /// shortcut table.
     pub fn set_plugin_items(&mut self, items: Vec<crate::PluginItem>) {
-        if self.plugin_items != items {
+        let effects = Some((self.effects.id(), self.effects.generation()));
+        let effects_changed = self.shortcut_table.get().is_some_and(|table| table.listed_effects != effects);
+        if effects_changed || self.plugin_items != items {
             self.plugin_items = items;
             self.shortcut_table = std::sync::OnceLock::new();
         }

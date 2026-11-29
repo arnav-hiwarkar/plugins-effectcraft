@@ -607,12 +607,12 @@ pub fn parse(text: &str, mac: bool) -> Result<Vec<MenuNode>, String> {
 const EFFECTS: &str = "effects";
 
 /// A session's Effect menu, kept until its effect registry changes.
-pub type EffectMenu = Mutex<Option<(u64, Arc<Vec<MenuNode>>)>>;
+pub type EffectMenu = Mutex<Option<((u64, u64), Arc<Vec<MenuNode>>)>>;
 
 /// Effect ▸ category submenus of the effects this session has now, the app's own and its plugins'. They are
 /// built again only after an effect was registered or left.
 pub fn effect_menu(s: &Session) -> Arc<Vec<MenuNode>> {
-    let now = s.effects.generation();
+    let now = (s.effects.id(), s.effects.generation());
     let mut kept = s.effect_menu.lock().unwrap_or_else(PoisonError::into_inner);
     match &*kept {
         Some((at, nodes)) if *at == now => nodes.clone(),

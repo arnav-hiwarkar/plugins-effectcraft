@@ -290,7 +290,7 @@ pub fn viewer_hook(
                 let shown = (!picking && app.ui.viewer.show_layer_controls)
                     .then(|| super::plugin_overlay::effect_overlay(app, ui, map, ectx, layer, g, &mut actions))
                     .flatten();
-                let scope = FxScope { effect: &g.match_id, root: g, path: String::new() };
+                let scope = FxScope { effects: &app.session.effects, effect: &g.match_id, root: g, path: String::new() };
                 let mut pts = Vec::new();
                 visible_points(g, &scope, layer, ectx, 0, &mut pts);
                 if let Some(shown) = &shown {

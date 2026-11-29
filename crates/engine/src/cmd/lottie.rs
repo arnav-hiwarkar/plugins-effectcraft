@@ -40,8 +40,9 @@ fn import_lottie(s: &mut Session, p: &Value) -> Result<Value> {
         let file = std::path::Path::new(&dir).join(format!("{stem}_{safe}.{}", img.ext)).to_string_lossy().to_string();
         services.write_file(&file, &img.bytes).ok().map(|_| file)
     };
+    let effects = s.effects.clone();
     let res = s.edit("Import Lottie", None, |proj, st| {
-        let r = effectcraft_lottie::import(proj, &bytes, &stem, &dir, &mut store).map_err(|e| EngineError::Other(e.to_string()))?;
+        let r = effectcraft_lottie::import(&effects, proj, &bytes, &stem, &dir, &mut store).map_err(|e| EngineError::Other(e.to_string()))?;
         st.project_selection = vec![r.comp];
         Ok(r)
     })?;

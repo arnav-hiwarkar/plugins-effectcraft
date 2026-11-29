@@ -39,7 +39,7 @@ struct GpuWorker {
 
 impl GpuWorker {
     fn new(s: &Session, gpu: Gpu, disk: Arc<Mutex<HashMap<u128, Vec<u8>>>>) -> GpuWorker {
-        let mut server = FrameServer::new(s.footage.clone(), s.expr.clone());
+        let mut server = FrameServer::new(s.footage.clone(), s.expr.clone(), s.effects.clone());
         server.set_accel(Some(Arc::new(gpu.clone())));
         GpuWorker { gpu, state: Mutex::new((Mirror::default(), server, 0)), disk, rendered: Mutex::default() }
     }

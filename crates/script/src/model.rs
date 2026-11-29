@@ -56,7 +56,8 @@ pub fn query(s: &mut Session, kind: &str, a: &J) -> R {
         "exprError" => expr_error(s, a),
         "labels" => Ok(json!(Label::ALL.iter().map(|l| l.name()).collect::<Vec<_>>())),
         "effects" => Ok(json!(
-            effectcraft_engine::effects::all()
+            s.effects
+                .all()
                 .into_iter()
                 .map(|e| json!({"id": e.id, "name": e.name, "matchName": matchnames::effect(e.id), "category": e.category}))
                 .collect::<Vec<_>>()
@@ -722,7 +723,7 @@ fn resolve_add(s: &Session, a: &J) -> R {
     let in_group = l.props.sub("contents").is_some_and(|c| c.uid == g.uid || c.find_group(g.uid).is_some());
     Ok(match g.match_id.as_str() {
         "effects" => {
-            let id = matchnames::effect_from_match(name).map(str::to_string).or_else(|| effectcraft_engine::effects::lookup(name).map(|e| e.id.to_string()));
+            let id = matchnames::effect_from_match(name).map(str::to_string).or_else(|| s.effects.lookup(name).map(|e| e.id.to_string()));
             match id {
                 Some(id) => json!({"kind": "effect", "effect": id}),
                 None => json!({"error": format!("Can not add a property with name \"{name}\" to this PropertyGroup (unknown effect)")}),

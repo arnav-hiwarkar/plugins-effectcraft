@@ -31,7 +31,11 @@ struct FakeWorker {
 
 impl FakeWorker {
     fn new(s: &Session, slots: usize) -> FakeWorker {
-        FakeWorker { slots, state: Mutex::new((Mirror::default(), FrameServer::new(s.footage.clone(), s.expr.clone()), vec![], 0)), syncs: Mutex::default() }
+        FakeWorker {
+            slots,
+            state: Mutex::new((Mirror::default(), FrameServer::new(s.footage.clone(), s.expr.clone(), s.effects.clone()), vec![], 0)),
+            syncs: Mutex::default(),
+        }
     }
     fn pending(&self) -> usize {
         self.state.lock().unwrap().2.len()

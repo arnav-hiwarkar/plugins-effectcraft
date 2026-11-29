@@ -60,7 +60,7 @@ fn roundtrip(p: &Project, cid: ItemId, opts: &ExportOptions) -> (Project, ItemId
     let res = export_comp(p, cid, opts, &no_read).unwrap();
     let text = res.to_string_compact();
     let mut q = Project::default();
-    let imp = import(&mut q, text.as_bytes(), "Imported", "", &mut |_| None).unwrap();
+    let imp = import(&Default::default(), &mut q, text.as_bytes(), "Imported", "", &mut |_| None).unwrap();
     (q, imp.comp, res.warnings, res.json)
 }
 
@@ -391,7 +391,7 @@ fn offset_paths_miter_uses_animatable_lottie_value() {
     old["layers"][0]["shapes"][1]["ml"] = json!(6.0);
     let mut legacy = Project::default();
     let bytes = serde_json::to_vec(&old).unwrap();
-    let imported = import(&mut legacy, &bytes, "Legacy", "", &mut |_| None).unwrap();
+    let imported = import(&Default::default(), &mut legacy, &bytes, "Legacy", "", &mut |_| None).unwrap();
     let constant = &legacy.comp(imported.comp).unwrap().layers[0].props;
     let second = constant
         .sub("contents")
@@ -513,7 +513,7 @@ fn zero_time_stretch_is_not_imported() {
     let doc = json!({"w": 20, "h": 20, "fr": 30, "ip": 0, "op": 30, "assets": [],
         "layers": [{"ty": 1, "ind": 1, "sc": "#ff0000", "sw": 20, "sh": 20, "sr": 0, "ip": 0, "op": 30, "st": 0, "ks": {}}]});
     let mut q = Project::default();
-    let imp = import(&mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap();
+    let imp = import(&Default::default(), &mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap();
     let l = &q.comp(imp.comp).unwrap().layers[0];
     // layer.timeStretch refuses anything below 1 %, and keyframe commands refuse a layer with 0 %.
     assert_eq!(l.stretch, 100.0);
@@ -527,7 +527,7 @@ fn a_time_stretch_past_9900_percent_is_held_to_it() {
         let doc = json!({"w": 20, "h": 20, "fr": 30, "ip": 0, "op": 30, "assets": [],
             "layers": [{"ty": 1, "ind": 1, "sc": "#ff0000", "sw": 20, "sh": 20, "sr": sr, "ip": 0, "op": 30, "st": 0, "ks": {}}]});
         let mut q = Project::default();
-        let imp = import(&mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap();
+        let imp = import(&Default::default(), &mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap();
         let l = &q.comp(imp.comp).unwrap().layers[0];
         assert_eq!(l.stretch, want, "sr {sr}");
         let warned = imp.warnings.iter().any(|w| w.contains("time stretch"));
@@ -541,7 +541,8 @@ fn embedded_glyphs_are_reported_when_dropped() {
     let doc = json!({"w": 20, "h": 20, "fr": 30, "ip": 0, "op": 30, "assets": [], "layers": [],
         "fonts": {"list": [{"fName": "Sans-Regular", "fFamily": "Sans", "fStyle": "Regular"}]},
         "chars": [glyph("A", "Sans"), glyph("B", ""), glyph("C", "Serif")]});
-    let warnings = |doc: &Json| import(&mut Project::default(), doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap().warnings;
+    let warnings =
+        |doc: &Json| import(&Default::default(), &mut Project::default(), doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap().warnings;
     // A blank family name is left out, not listed as "of , …".
     assert_eq!(warnings(&doc), ["embedded glyphs (`chars`) of Sans, Serif are not imported; text uses the installed fonts"]);
     let blank = json!({"w": 20, "h": 20, "fr": 30, "layers": [], "chars": [glyph("A", " ")]});
@@ -559,7 +560,7 @@ fn legacy_closed_flags_close_masks_and_paths() {
         {"ty": 1, "ind": 2, "sc": "#ff0000", "sw": 20, "sh": 20, "ip": 0, "op": 30, "st": 0, "ks": {},
          "masksProperties": [{"mode": "a", "cl": true, "pt": {"k": square}}]}]});
     let mut q = Project::default();
-    let nc = import(&mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap().comp;
+    let nc = import(&Default::default(), &mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap().comp;
     let comp = q.comp(nc).unwrap();
     let closed = |v: &Value| matches!(v, Value::Path(sp) if sp.closed);
     let shape = comp.layers[0].props.sub("contents").unwrap().groups().next().unwrap();
@@ -611,7 +612,7 @@ fn precomp_size_comes_from_the_layer_when_the_asset_has_none() {
         "assets": [{"id": "c", "layers": []}],
         "layers": [{"ty": 0, "ind": 1, "refId": "c", "w": 50, "h": 40, "ip": 0, "op": 30, "st": 0, "ks": {}}]});
     let mut q = Project::default();
-    let nc = import(&mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap().comp;
+    let nc = import(&Default::default(), &mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap().comp;
     let LayerSource::Comp { item } = q.comp(nc).unwrap().layers[0].source else { panic!("not a precomp") };
     let pc = q.comp(item).unwrap();
     assert_eq!((pc.width, pc.height), (50, 40));
@@ -656,7 +657,7 @@ fn text_layers_roundtrip_as_text_and_as_shapes() {
     let res = export_comp(&p, cid, &opts, &no_read).unwrap();
     assert_eq!(res.json["layers"][0]["ty"], json!(4));
     let mut q2 = Project::default();
-    let imp = import(&mut q2, res.to_string_compact().as_bytes(), "x", "", &mut |_| None).unwrap();
+    let imp = import(&Default::default(), &mut q2, res.to_string_compact().as_bytes(), "x", "", &mut |_| None).unwrap();
     let (a, b) = (render_frame(&p, cid, s(0.5), 1.0), render_frame(&q2, imp.comp, s(0.5), 1.0));
     let (ca, cb) = (a.data.iter().map(|px| px[3] as f64).sum::<f64>(), b.data.iter().map(|px| px[3] as f64).sum::<f64>());
     assert!(ca > 50.0 && (ca - cb).abs() / ca < 0.05, "glyph coverage {ca} vs {cb}");
@@ -710,7 +711,7 @@ fn effects_expressions_and_warnings() {
     assert_eq!(ef.iter().map(|e| e["ty"].as_u64().unwrap()).collect::<Vec<_>>(), vec![29, 20, 25, 5]);
     assert!((ef[2]["ef"][1]["v"]["k"].as_f64().unwrap() - 40.0 * 2.55).abs() < 1e-9);
     let mut q = Project::default();
-    let imp = import(&mut q, res.to_string_compact().as_bytes(), "x", "", &mut |_| None).unwrap();
+    let imp = import(&Default::default(), &mut q, res.to_string_compact().as_bytes(), "x", "", &mut |_| None).unwrap();
     let lq = &q.comp(imp.comp).unwrap().layers[0];
     let fxq: Vec<&PropGroup> = lq.effects().unwrap().groups().collect();
     assert_eq!(fxq.len(), 4);
@@ -762,7 +763,7 @@ fn images_embed_as_base64_and_come_back() {
     assert_eq!(res.json["layers"][0]["ty"], json!(2));
     let mut q = Project::default();
     let mut stored = vec![];
-    let imp = import(&mut q, res.to_string_compact().as_bytes(), "x", "", &mut |img| {
+    let imp = import(&Default::default(), &mut q, res.to_string_compact().as_bytes(), "x", "", &mut |img| {
         stored.push(img.bytes.clone());
         Some(format!("/tmp/{}.{}", img.id, img.ext))
     })
@@ -795,7 +796,7 @@ fn dotlottie_archive_roundtrip() {
     let zip = crate::to_dotlottie(&res, "Main");
     assert!(zip.starts_with(b"PK"));
     let mut q = Project::default();
-    let imp = import(&mut q, &zip, "x", "", &mut |_| None).unwrap();
+    let imp = import(&Default::default(), &mut q, &zip, "x", "", &mut |_| None).unwrap();
     assert_eq!(q.comp(imp.comp).unwrap().layers.len(), 1);
 }
 
@@ -803,7 +804,7 @@ fn dotlottie_archive_roundtrip() {
 fn dotlottie_archive_without_animation_is_rejected() {
     let zip = craft_lottie::zip::try_store(&[("manifest.json".into(), b"{}".to_vec())]).unwrap();
     let mut project = Project::default();
-    let err = import(&mut project, &zip, "empty archive", "", &mut |_| None).unwrap_err();
+    let err = import(&Default::default(), &mut project, &zip, "empty archive", "", &mut |_| None).unwrap_err();
     assert!(matches!(err, LottieError::Parse(message) if message.contains("without a JSON animation")));
 }
 
@@ -821,7 +822,7 @@ fn deflated_dotlottie_archive_imports() {
     )
     .unwrap();
     let mut q = Project::default();
-    let imp = import(&mut q, &zip, "compressed", "", &mut |_| None).unwrap();
+    let imp = import(&Default::default(), &mut q, &zip, "compressed", "", &mut |_| None).unwrap();
     assert_eq!(q.comp(imp.comp).unwrap().layers.len(), 1);
 }
 
@@ -831,7 +832,7 @@ fn fixture(name: &str) -> (Project, ItemId, Vec<String>) {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     let bytes = std::fs::read(&path).unwrap();
     let mut q = Project::default();
-    let imp = import(&mut q, &bytes, name, "", &mut |_| None).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let imp = import(&Default::default(), &mut q, &bytes, name, "", &mut |_| None).unwrap_or_else(|e| panic!("{name}: {e}"));
     (q, imp.comp, imp.warnings)
 }
 
@@ -943,7 +944,7 @@ fn extreme_enum_numbers_do_not_overflow() {
     patch(&mut doc, &mut hits);
     assert!(hits > 0);
     let mut q = Project::default();
-    import(&mut q, doc.to_string().as_bytes(), "x", "", &mut |_| None).unwrap();
+    import(&Default::default(), &mut q, doc.to_string().as_bytes(), "x", "", &mut |_| None).unwrap();
 }
 
 /// External image assets are taken from the Lottie file's folder; one on another computer is not
@@ -962,7 +963,7 @@ fn external_images_are_local_or_skipped() {
     }
     let doc = serde_json::json!({"w": 10, "h": 10, "fr": 30, "ip": 0, "op": 30, "assets": assets, "layers": []});
     let mut q = Project::default();
-    let r = import(&mut q, doc.to_string().as_bytes(), "x", &base.to_string_lossy(), &mut |_| None).unwrap();
+    let r = import(&Default::default(), &mut q, doc.to_string().as_bytes(), "x", &base.to_string_lossy(), &mut |_| None).unwrap();
     let paths: Vec<String> = q.items.values().filter_map(|i| if let ItemKind::Footage(f) = &i.kind { Some(f.path.clone()) } else { None }).collect();
     assert_eq!(paths.len(), 1, "{paths:?}");
     assert_eq!(std::path::Path::new(&paths[0]), base.join("images").join("a.png"));
@@ -1036,7 +1037,7 @@ fn many_layers_and_precomps_import_with_their_parents_and_sizes() {
     layers.push(json!({"ty": 0, "ind": n + 1, "refId": "last", "w": 50, "h": 40, "ip": 0, "op": 30, "st": 0, "ks": {}}));
     let doc = json!({"w": 200, "h": 120, "fr": 30, "ip": 0, "op": 30, "assets": assets, "layers": layers});
     let mut q = Project::default();
-    let nc = import(&mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap().comp;
+    let nc = import(&Default::default(), &mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap().comp;
     let c = q.comp(nc).unwrap();
     assert_eq!(c.layers.len(), n as usize + 1);
     assert_eq!(c.layers.get(0).unwrap().parent, None);
@@ -1062,7 +1063,7 @@ fn deeply_nested_shape_groups_and_long_font_names_import() {
         {"ty": 5, "ind": 2, "ip": 0, "op": 60, "st": 0, "ks": {}, "t": {"d": {"k": keys}}}
     ]});
     let mut q = Project::default();
-    let nc = import(&mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap().comp;
+    let nc = import(&Default::default(), &mut q, doc.to_string().as_bytes(), "Imported", "", &mut |_| None).unwrap().comp;
     let c = q.comp(nc).unwrap();
     let st = c.layers.get(1).unwrap().props.prop("text/sourceText").unwrap();
     assert_eq!(st.keys.len(), 50);
@@ -1096,4 +1097,23 @@ fn dotlottie_export_rejects_an_unrepresentable_entry_name() {
     let err = crate::try_to_dotlottie(&res, &"a".repeat(usize::from(u16::MAX))).unwrap_err();
     assert!(matches!(err, LottieError::Invalid(message) if message.contains("dotLottie ZIP")));
     assert_eq!(crate::try_to_dotlottie(&res, "Main").unwrap(), crate::to_dotlottie(&res, "Main"));
+}
+
+#[test]
+fn a_lottie_import_finds_its_effects_through_the_registry_it_is_given() {
+    let (mut p, cid) = setup();
+    let mut l = solid_layer(&mut p, cid, [1.0; 3], 80, 60);
+    let mut next = p.next_id;
+    let spec = effectcraft_effects::builtin("ec.color.tint").unwrap();
+    let tint = effectcraft_effects::builtin_instance(spec, &mut Ids(&mut next), spec.name, [80.0, 60.0]);
+    p.next_id = next;
+    l.props.sub_mut("effects").unwrap().children.push(Node::Group(tint));
+    push(&mut p, cid, l);
+    let res = export_comp(&p, cid, &ExportOptions::default(), &no_read).unwrap();
+    let mut q = Project::default();
+    let own = effectcraft_effects::Effects::default();
+    let imp = import(&own, &mut q, res.to_string_compact().as_bytes(), "x", "", &mut |_| None).unwrap();
+    let layer = &q.comp(imp.comp).unwrap().layers[0];
+    let found: Vec<&str> = layer.effects().unwrap().groups().map(|g| g.match_id.as_str()).collect();
+    assert_eq!(found, ["ec.color.tint"], "{:?}", imp.warnings);
 }

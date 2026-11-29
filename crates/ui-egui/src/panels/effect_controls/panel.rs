@@ -492,7 +492,8 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
                     effect_editor(app, ui, &EditorCx { bp: &bp, layer: &layer, ectx: &ectx }, g, er, &mut actions);
                 }
             }
-            let scope = FxScope { effect: effect.as_str(), root: g, path: String::new() };
+            let registry = app.session.effects.clone();
+            let scope = FxScope { effects: &registry, effect: effect.as_str(), root: g, path: String::new() };
             group_rows(app, ui, &bp, &layer, g, &ectx, body, &mut y, 0, &scope, &mut actions);
             if effect == "ec.color.tint" {
                 let r = Rect::from_min_size(pos2(body.min.x + PARAM_NAME_X, y + 2.0), vec2(120.0, ROW));

@@ -177,3 +177,17 @@ fn reload_removes_a_pack_deleted_from_disk_from_the_menus() {
     assert!(effectcraft_engine::effects::presets("ec.color.brightnesscontrast").iter().all(|(name, _)| name != "Gone"));
     assert!(contributed::luts().iter().all(|lut| lut.owner != id));
 }
+
+#[test]
+fn a_data_only_preset_for_an_effect_only_another_session_has_is_refused() {
+    let first = super::app_with_its_own_effects("test.preset-owner", &[]);
+    let second = super::app_with_its_own_effects("test.preset-stranger", &[]);
+    let effect = format!("{}.invert", first.id);
+    let look = |id: &str| pack(id, &[], json!([{"effect": effect, "name": "Look", "values": {}}]));
+    let (_source, dir) = look("test.preset-elsewhere");
+    let refused = second.plugins.install(&dir).unwrap_err();
+    assert!(refused.contains("is not a built-in effect or an installed plugin's effect"), "{refused}");
+    let (_source, dir) = look("test.preset-at-home");
+    first.plugins.install(&dir).unwrap();
+    first.plugins.uninstall("test.preset-at-home").unwrap();
+}

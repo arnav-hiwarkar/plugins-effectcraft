@@ -2127,3 +2127,45 @@ fn stdio_batch_transcript() {
     assert_eq!(replies[2], json!([{"jsonrpc": "2.0", "id": 2, "result": {}}]));
     assert_eq!(replies[3], json!({"jsonrpc": "2.0", "id": 3, "result": {}}));
 }
+
+fn probe_effect() -> effectcraft_engine::effects::dynamic::DynamicEffect {
+    effectcraft_engine::effects::dynamic::DynamicEffect {
+        owner: "test.5c".into(),
+        owner_name: "Test Plug-in".into(),
+        version: "1.0.0".into(),
+        id: "test.mcp.probe".into(),
+        name: "Session Probe".into(),
+        category: "Test".into(),
+        params: Vec::new(),
+        render: Box::new(|ctx, buf| ctx.unchanged(buf)),
+        shader: None,
+        gpu: None,
+        time_dependent: false,
+        reads_other_frames: false,
+        reads_comp_scene: false,
+        reads_masks: false,
+        reads_param_history: false,
+        presets: Vec::new(),
+        revision: 1,
+        files: None,
+        margin: None,
+        state_version: 0,
+        migrate: None,
+        param_state: None,
+        aux: Vec::new(),
+        identity: None,
+    }
+}
+
+#[test]
+fn add_effect_names_its_undo_step_after_the_effect() {
+    let session = Session { effects: Default::default(), ..Session::default() };
+    session.effects.register(probe_effect());
+    let mut s = McpServer::new(Backend::headless(session));
+    call_json(&mut s, "execute_command", json!({"command": "comp.new", "params": {"name": "A", "width": 64, "height": 64}}));
+    call_json(&mut s, "execute_command", json!({"command": "layer.newSolid", "params": {"name": "S", "color": "#ff0000"}}));
+    call_json(&mut s, "add_effect", json!({"layer": "S", "effect": "test.mcp.probe"}));
+    let undo = call_json(&mut s, "get_project", json!({}))["undo"].clone();
+    let newest = undo.as_array().and_then(|steps| steps.last()).cloned();
+    assert!(newest.as_ref().is_some_and(|step| step.to_string().contains("Apply Session Probe")), "{undo}");
+}

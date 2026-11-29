@@ -116,12 +116,25 @@ impl Registered {
 }
 
 /// The plug-in effects of one app: its registered effects and the presets and LUTs its plug-ins contribute.
-#[derive(Default)]
 pub struct Effects {
+    id: u64,
     registered: RwLock<Vec<Arc<Registered>>>,
     generation: AtomicU64,
     specs: RwLock<Vec<&'static EffectSpec>>,
     pub(crate) contributed: RwLock<contributed::Store>,
+}
+
+impl Default for Effects {
+    fn default() -> Effects {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        Effects {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            registered: Default::default(),
+            generation: Default::default(),
+            specs: Default::default(),
+            contributed: Default::default(),
+        }
+    }
 }
 
 /// The one registry the free functions use until every caller holds its own.
@@ -151,6 +164,10 @@ fn declares(spec: &EffectSpec, effect: &DynamicEffect) -> bool {
 }
 
 impl Effects {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }

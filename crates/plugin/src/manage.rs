@@ -111,11 +111,11 @@ impl AppAdapter for Ec {
     }
 
     fn check_data(&self, bundle: &Bundle) -> Result<(), String> {
-        data_only::check(&self.effects, bundle).map(|_| ())
+        data_only::check(bundle, &self.effects).map(|_| ())
     }
 
     fn register_data(&self, bundle: &Bundle) -> Result<(), String> {
-        data_only::register(&self.effects, &bundle.manifest.id, data_only::check(&self.effects, bundle)?);
+        data_only::register(&self.effects, &bundle.manifest.id, data_only::check(bundle, &self.effects)?);
         Ok(())
     }
 

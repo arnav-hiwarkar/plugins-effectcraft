@@ -60,7 +60,7 @@ fn before_bundle() -> &'static Path {
 }
 
 struct Loaded {
-    _session: effectcraft_engine::Session,
+    session: effectcraft_engine::Session,
     spec: &'static EffectSpec,
     before: &'static EffectSpec,
 }
@@ -73,7 +73,7 @@ fn loaded() -> Loaded {
     plugins.load_for_session(before_bundle()).expect("Lumen Glow as built before host kernels loads");
     let spec = effects::find(EFFECT).expect("Lumen Glow registered its effect");
     let before = effects::find(&format!("{BEFORE}.glow")).expect("the old Lumen Glow registered its effect");
-    Loaded { _session: session, spec, before }
+    Loaded { session, spec, before }
 }
 
 fn picture() -> Buf {
@@ -225,7 +225,7 @@ fn lumen_glow_renders_on_the_gpu_as_its_cpu_render_does() {
     let lumen = loaded();
     let spec = lumen.spec;
     let Some(gpu) = gpu() else { return };
-    assert!(spec.gpu && gpu.supports_effect(effects::dynamic::shared(), spec.id), "Lumen Glow is offered to the GPU");
+    assert!(spec.gpu && gpu.supports_effect(&lumen.session.effects, spec.id), "Lumen Glow is offered to the GPU");
     for (name, values) in cases() {
         let params = params(spec, &values);
         let cpu = effects::apply(spec, &ctx(&params), picture());

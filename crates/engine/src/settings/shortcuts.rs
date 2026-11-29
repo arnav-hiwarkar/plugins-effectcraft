@@ -573,6 +573,7 @@ pub struct ShortcutTable {
     pub bindables: Vec<Bindable>,
     /// Effective keys per binding key.
     pub keys: HashMap<String, Vec<String>>,
+    pub(crate) listed_effects: Option<(u64, u64)>,
 }
 
 impl ShortcutTable {
@@ -589,7 +590,8 @@ impl ShortcutTable {
     /// [`ShortcutTable::build_with_scripts`] for the session `s`: its presets, its frontend's commands and the
     /// effects it has, each bindable like any other menu entry.
     pub fn build_in(s: &crate::Session, scripts: &[String]) -> ShortcutTable {
-        Self::of(bindables_in(s, &s.ui_commands), &s.keymaps, scripts)
+        let listed_effects = Some((s.effects.id(), s.effects.generation()));
+        ShortcutTable { listed_effects, ..Self::of(bindables_in(s, &s.ui_commands), &s.keymaps, scripts) }
     }
 
     fn of(mut bindables: Vec<Bindable>, maps: &Keymaps, scripts: &[String]) -> ShortcutTable {
@@ -597,7 +599,7 @@ impl ShortcutTable {
         let new: Vec<Bindable> = script_bindables(scripts).into_iter().filter(|s| !bindables.iter().any(|b| b.key == s.key)).collect();
         bindables.splice(at..at, new);
         let keys = bindables.iter().map(|b| (b.key.clone(), maps.keys_of(b))).collect();
-        ShortcutTable { bindables, keys }
+        ShortcutTable { bindables, keys, listed_effects: None }
     }
 
     /// Plug-in commands, bindable like any other. A plug-in's default shortcut is kept only when

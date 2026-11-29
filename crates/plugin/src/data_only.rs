@@ -12,7 +12,7 @@ pub(crate) struct Checked {
     luts: Vec<(String, String, String)>,
 }
 
-pub(crate) fn check(effects: &Effects, bundle: &Bundle) -> Result<Checked, String> {
+pub(crate) fn check(bundle: &Bundle, effects: &Effects) -> Result<Checked, String> {
     let manifest = &bundle.manifest;
     let presets = manifest
         .contributes

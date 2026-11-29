@@ -817,6 +817,7 @@ fn held_gesture(ui: &egui::Ui, gesture: egui::Id, started: bool) -> bool {
 /// ([`effectcraft_engine::effects::catalog::param_shown`]): effect id, the instance's root
 /// group and the spec-id path of the group being drawn (`""` or `cameraPosition/`).
 pub(super) struct FxScope<'a> {
+    pub(super) effects: &'a effectcraft_engine::effects::Effects,
     pub(super) effect: &'a str,
     pub(super) root: &'a PropGroup,
     pub(super) path: String,
@@ -824,7 +825,7 @@ pub(super) struct FxScope<'a> {
 
 impl<'a> FxScope<'a> {
     pub(super) fn sub(&self, m: &str) -> FxScope<'a> {
-        FxScope { effect: self.effect, root: self.root, path: format!("{}{m}/", self.path) }
+        FxScope { effects: self.effects, effect: self.effect, root: self.root, path: format!("{}{m}/", self.path) }
     }
     /// Whether child `m` of the current group is shown.
     pub(super) fn shown(&self, layer: &Layer, ectx: &EvalCtx, m: &str) -> bool {
@@ -833,7 +834,7 @@ impl<'a> FxScope<'a> {
 
     /// Whether child `m` is shown and whether it is enabled.
     pub(super) fn state(&self, layer: &Layer, ectx: &EvalCtx, m: &str) -> [bool; 2] {
-        effectcraft_engine::commands::expr_tools::param_state(ectx, layer, self.root, &format!("{}{m}", self.path))
+        effectcraft_engine::commands::expr_tools::param_state_in(self.effects, ectx, layer, self.root, &format!("{}{m}", self.path))
     }
 }
 
