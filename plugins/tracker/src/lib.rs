@@ -1,3 +1,4 @@
+mod document;
 mod panel;
 mod stabilise;
 mod track;

@@ -1,12 +1,22 @@
+use craft_plugin::doc_core::{self, NodeRef, motion};
 use craft_plugin::prelude::*;
+
+use crate::nulls::open_comp;
+
+fn frame_rate(comp: NodeRef) -> Result<f64> {
+    let answers = doc_core::read(vec![motion::comp_read(comp)])?;
+    let info = motion::comp_info(comp, answers.first().ok_or("the app did not describe the composition")?)?;
+    Ok(Some(info.frame_rate).filter(|fps| *fps > 0.0).ok_or("the composition has no frame rate")?)
+}
 
 pub fn measure(task: &Task) -> Result<serde_json::Value> {
     let frames = task.args()["frames"].as_u64().unwrap_or(10).max(1);
-    let fps = host::command("comp.info", json!({}))?["frameRate"].as_f64().filter(|fps| *fps > 0.0).ok_or("the composition has no frame rate")?;
+    let comp = open_comp()?;
+    let fps = frame_rate(comp)?;
     let mut total = 0.0;
     for n in 0..frames {
         task.progress(n as f64 / frames as f64, &format!("Frame {} of {frames}", n + 1))?;
-        let image = host::frame(FrameRequest { time: n as f64 / fps, scale: 0.25, ..Default::default() })?;
+        let image = host::frame(FrameRequest { scope: Some(comp), time: n as f64 / fps, scale: 0.25, ..Default::default() })?;
         let sum: f32 = image.pixels().iter().map(|p| (p[0] + p[1] + p[2]) / 3.0).sum();
         total += f64::from(sum) / image.pixels().len() as f64;
     }
