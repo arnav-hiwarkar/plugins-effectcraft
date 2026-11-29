@@ -68,14 +68,18 @@ impl ReadFile {
 
 /// The files effect `g` of `layer` reads at the context time (Apply Color LUT, Lumetri's Input
 /// LUT and Look, OCIO File Transform, a custom OCIO config and its LUTs: see
-/// [`effectcraft_effects::lut_params`]), each with its identity now. A layer's cache key holds them and a render
+/// [`effectcraft_effects::lut_params`], and any file parameter, such as a plug-in's), each with its identity now. A layer's cache key holds them and a render
 /// notes them, so what was made with a file that changed since is not used (#3493).
 pub(crate) fn lut_files(ctx: &crate::EvalCtx, layer: &effectcraft_project::Layer, g: &effectcraft_project::PropGroup) -> Vec<ReadFile> {
     let effectcraft_project::GroupKind::Effect { effect } = &g.kind else { return Vec::new() };
-    effectcraft_effects::lut_params(effect)
-        .iter()
-        .filter_map(|param| match ctx.value(layer, g.prop(param)?) {
-            effectcraft_keyframe::Value::Str(src) => Some(source_files(&src)),
+    let named = effectcraft_effects::lut_params(effect).iter().filter_map(|param| g.prop(param));
+    let files = g.props().filter(|prop| matches!(prop.ui, effectcraft_project::ParamUi::File { .. }));
+    let mut seen = std::collections::BTreeSet::new();
+    named
+        .chain(files)
+        .filter(|prop| seen.insert(prop.uid))
+        .filter_map(|prop| match ctx.value(layer, prop) {
+            effectcraft_keyframe::Value::Str(src) if !src.is_empty() => Some(source_files(&src)),
             _ => None,
         })
         .flatten()

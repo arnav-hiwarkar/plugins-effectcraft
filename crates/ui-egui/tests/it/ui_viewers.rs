@@ -102,7 +102,8 @@ fn new_viewers_lock_route_comps_and_activate_on_click() {
     invoke(&mut h, "comp.open", json!({"comp": c}));
     assert_eq!((h.state().ui.active_viewer, shows(&h, 0), shows(&h, 1)), (1, Some(a), Some(c)));
     // Every viewer locked: opening B makes a new viewer.
-    h.state_mut().ui.locked_tabs.insert(PanelKind::Viewer(1).id());
+    let viewer = PanelKind::Viewer(1).id(&h.state().ui.plugin_panels);
+    h.state_mut().ui.locked_tabs.insert(viewer);
     invoke(&mut h, "comp.open", json!({"comp": b}));
     assert_eq!(h.state().ui.active_viewer, 2);
     assert!(h.state().ui.dock.is_docked(PanelKind::Viewer(2)));

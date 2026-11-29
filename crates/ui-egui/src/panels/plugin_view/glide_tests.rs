@@ -39,7 +39,7 @@ pub(crate) fn session_with(plugins: &[&str]) -> effectcraft_engine::Session {
     for name in plugins {
         installed.load_for_session(bundle(name)).expect("the plugin loads");
     }
-    effectcraft_plugin::install(&mut session, Some(config.path()));
+    effectcraft_plugin::pump(&mut session);
     session
 }
 

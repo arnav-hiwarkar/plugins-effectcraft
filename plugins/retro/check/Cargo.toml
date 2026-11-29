@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-craft-plugin = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "c96d3b95a33b428b157ada597fd4ec0c026914ca" }
-craft-plugin-host = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "c96d3b95a33b428b157ada597fd4ec0c026914ca" }
+craft-plugin = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "85982bbafa479eb0733e019fcd71c276dabb961c" }
+craft-plugin-host = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "85982bbafa479eb0733e019fcd71c276dabb961c" }
 effectcraft-engine = { path = "../../../crates/engine" }
 effectcraft-gpu = { path = "../../../crates/gpu" }
 effectcraft-host = { path = "../../../crates/host" }

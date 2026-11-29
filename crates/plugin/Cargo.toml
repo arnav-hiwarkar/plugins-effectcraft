@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 craft-plugin = { workspace = true }
 craft-plugin-host = { workspace = true }
+craft-plugin-adapter = { workspace = true }
 craft-ext-core = { workspace = true }
 craft-ext-store = { workspace = true }
 craft-ext-market = { workspace = true }

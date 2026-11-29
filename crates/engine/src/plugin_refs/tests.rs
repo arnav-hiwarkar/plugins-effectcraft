@@ -273,3 +273,47 @@ fn a_plugin_that_restarts_with_new_params_upgrades_its_effects_without_an_undo_s
     assert_eq!(s.history.undo.len(), undo, "no undo step");
     assert!(!s.is_dirty(), "a saved project stays saved");
 }
+
+struct Build(&'static str);
+
+impl crate::plugin_hooks::PluginSide for Build {
+    fn command(&self, _: &mut Session, id: &str, _: &Value) -> crate::Result<Value> {
+        Err(crate::EngineError::UnknownCommand(id.to_string()))
+    }
+
+    fn hook(&self, _: &Session, _: crate::plugin_hooks::PluginHook, _: &str, _: &[String]) -> Vec<crate::plugin_hooks::PluginVeto> {
+        Vec::new()
+    }
+
+    fn installed(&self, id: &str) -> Option<effectcraft_project::PluginUse> {
+        let digest = Some(self.0.to_string());
+        (id == OWNER).then(|| effectcraft_project::PluginUse { id: OWNER.into(), version: "2.1.0".into(), digest, name: Some("Refs Glow Pack".into()) })
+    }
+
+    fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync> {
+        self
+    }
+}
+
+#[test]
+fn a_project_from_another_build_of_the_same_version_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("built.ecproj");
+    let _registered = register();
+    let with_build = |digest: &'static str| Session { plugins: Some(Arc::new(Build(digest))), ..Session::new() };
+    let mut s = with_build("aa");
+    s.execute("comp.new", json!({"name": "Main"})).unwrap();
+    let layer = s.execute("layer.newSolid", json!({})).unwrap()["layer"].clone();
+    s.execute("effect.apply", json!({"layer": layer, "effect": EFFECT})).unwrap();
+    s.execute("file.saveAs", json!({"path": path})).unwrap();
+    assert_eq!(saved_json(&path)["plugins"], json!([{"id": OWNER, "version": "2.1.0", "digest": "aa", "name": "Refs Glow Pack"}]));
+
+    let same = with_build("aa").execute("file.open", json!({"path": path})).unwrap();
+    assert_eq!(same["plugins"], json!([]), "the build it was saved with is the build installed");
+
+    let mut other = with_build("bb");
+    let opened = other.execute("file.open", json!({"path": path})).unwrap();
+    assert_eq!(opened["plugins"], json!([{"id": OWNER, "version": "2.1.0", "installed": "2.1.0", "status": "differentBuild"}]));
+    let told = other.events.iter().any(|event| matches!(event, crate::Event::Toast { message, .. } if message.contains("another build of this version")));
+    assert!(told, "{:?}", other.events);
+}

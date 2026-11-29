@@ -67,7 +67,7 @@ impl Panels {
     /// The overlay of an effect, asked for on the pixels of the frame on screen: `scale` is that frame's render scale.
     pub fn overlay(&mut self, session: &mut Session, ctx: &EvalCtx, layer: &Layer, group: &PropGroup, scale: f64) -> Option<Arc<Shown>> {
         let GroupKind::Effect { effect } = &group.kind else { return None };
-        let (plugin, loaded, local) = effect_owner(effect).ok()?;
+        let (plugin, loaded, local) = effect_owner(session, effect).ok()?;
         let spec = loaded.plugin.contributions().effects.iter().find(|spec| spec.id == local)?.clone();
         let layer_size = ctx.effect_bounds(layer).0;
         let params = effectcraft_engine::effects::flatten_params(group, &mut |prop| ctx.value(layer, prop));
@@ -127,7 +127,7 @@ impl Panels {
         if slot.request != request {
             slot.request = request;
             let bound = slot.bound.clone();
-            self.post(Request { key: lane.clone(), bound, call, edit: None, gesture: None });
+            self.post(session, Request { key: lane.clone(), bound, call, edit: None, gesture: None });
         }
         self.wait(session, |panels| !panels.waiting(&lane));
         self.overlays.get(&key)?.shown.clone()
@@ -175,14 +175,14 @@ impl Panels {
                 };
                 let call = Call::Raster(RasterCall::Drag { effect: shown.effect.clone(), cx: shown.cx.clone(), key: key.clone(), to, value });
                 let lane = Key::Effect(shown.plugin.clone(), shown.cx.instance);
-                self.post(Request { key: lane, bound: shown.bound.clone(), call, edit: Some(edit), gesture: None });
+                self.queue(Request { key: lane, bound: shown.bound.clone(), call, edit: Some(edit), gesture: None });
                 Ok(Vec::new())
             }
         }
     }
 
     pub fn tool(&mut self, session: &Session, plugin: &str, tool: &str, event: ToolEvent) -> Result<(), String> {
-        let loaded = running(plugin)?;
+        let loaded = running(session, plugin)?;
         if event.kind.ui_level() > loaded.plugin.contributions().event_level() {
             return Ok(());
         }
@@ -214,7 +214,7 @@ impl Panels {
         };
         let bound = bound(loaded, session, Arc::downgrade(&state.open));
         let call = Call::Core(CoreCall::Tool { tool: tool.to_string(), event });
-        self.post(Request { key, bound, call, edit: None, gesture });
+        self.post(session, Request { key, bound, call, edit: None, gesture });
         Ok(())
     }
 
@@ -229,8 +229,8 @@ impl Panels {
     }
 }
 
-pub fn tools() -> Vec<(String, ToolSpec)> {
+pub fn tools(session: &Session) -> Vec<(String, ToolSpec)> {
     let of =
         |loaded: &Arc<Loaded>| loaded.plugin.contributions().tools.iter().map(|tool| (loaded.bundle.manifest.id.clone(), tool.clone())).collect::<Vec<_>>();
-    running_plugins().iter().flat_map(of).collect()
+    running_plugins(session).iter().flat_map(of).collect()
 }

@@ -1,6 +1,7 @@
 mod aux;
 #[path = "../support/build_plugin.rs"]
 mod build_plugin;
+mod conformance;
 mod controls;
 mod data;
 mod data_only;
@@ -77,7 +78,7 @@ fn exclusive() -> Hold {
 
 struct App {
     session: Session,
-    plugins: &'static Plugins,
+    plugins: std::sync::Arc<Plugins>,
     bundle: tempfile::TempDir,
     id: String,
     _hold: Hold,

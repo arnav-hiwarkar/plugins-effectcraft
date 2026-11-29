@@ -467,6 +467,10 @@ fn new_layer(session: &mut Session, comp: ItemId, props: &[(PropPath, DocValue)]
     Ok(DocMade::Node(NodeRef(layer)))
 }
 
+fn apply_preset(session: &mut Session, (comp, layer, effect): (ItemId, LayerId, u64), preset: &str) -> Result<(), String> {
+    run(session, "effect.applyPreset", json!({"comp": comp.0, "layer": layer.0, "effect": effect, "preset": preset})).map(drop)
+}
+
 fn create(session: &mut Session, kind: &str, parent: Target, props: &[(PropPath, DocValue)], made: &[DocMade]) -> Result<DocMade, String> {
     let group_made = |session: &Session, comp: ItemId, layer: LayerId, of: &str| {
         let found = session.project.comp(comp).and_then(|comp| comp.layer(layer)).and_then(|layer| layer.props.sub(of)).and_then(|group| group.groups().last());
@@ -523,7 +527,11 @@ fn create(session: &mut Session, kind: &str, parent: Target, props: &[(PropPath,
             let effect = word(given(props, "effect")).ok_or("a new effect names its `effect`")?;
             run(session, "effect.apply", json!({"comp": comp.0, "layer": layer.0, "effect": effect}))?;
             let uid = group_made(session, comp, layer, "effects")?;
-            for (path, value) in props.iter().filter(|(path, _)| *path != PropPath::from("effect")) {
+            if let Some(preset) = word(given(props, super::APPLY_PRESET)) {
+                apply_preset(session, (comp, layer, uid), preset)?;
+            }
+            let own = |path: &PropPath| *path != PropPath::from("effect") && *path != PropPath::from(super::APPLY_PRESET);
+            for (path, value) in props.iter().filter(|(path, _)| own(path)) {
                 let at = place(&session.project, NodeRef(uid), path)?;
                 set_value(session, at, value, made)?;
             }
@@ -615,6 +623,7 @@ fn set(session: &mut Session, at: Target, node_ref: NodeRef, prop: &PropPath, va
                 Ok(())
             })
         }
+        (Target::Effect(comp, layer, effect), super::APPLY_PRESET, DocValue::Text(preset)) => apply_preset(session, (comp, layer, effect), preset),
         (Target::Layer(..) | Target::Effect(..) | Target::Shape(..), _, value) => set_value(session, place(&session.project, node_ref, prop)?, value, made),
         (Target::Mask(comp, layer, mask), name, value) => set_mask(session, (comp, layer, mask), name, value, made),
         (Target::Expression(layer, uid), "text", DocValue::Text(text)) => {

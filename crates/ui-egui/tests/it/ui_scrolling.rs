@@ -429,7 +429,7 @@ fn panels_with_room_keep_their_full_width() {
     for (panel, prefix, bar, inset) in SCROLLED_PANELS {
         let h = panel_with_rows(panel, 1600.0, &folder);
         assert!(h.state().auto.find(bar).is_none(), "{bar}: the rows fit");
-        let edge = rect(&h, &format!("panel.{}", panel.id())).max.x - 1.0;
+        let edge = rect(&h, &format!("panel.{}", panel.id(&h.state().ui.plugin_panels))).max.x - 1.0;
         if let Some(inset) = inset {
             let right = rightmost(&h, prefix, bar, None).unwrap_or_else(|| panic!("{bar}: no rows"));
             assert!((edge - inset - right).abs() < 0.01, "{bar}: the rows end at {right}, {inset} in from {edge}");

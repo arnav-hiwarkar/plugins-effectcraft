@@ -43,7 +43,7 @@ fn preset_params() -> Vec<PropSpec> {
 }
 
 fn item(id: &str) -> CatalogueItem {
-    CatalogueItem { id: id.into(), name: id.into(), category: "Test".into(), kind: CatalogueKind::Effect, owner: None }
+    CatalogueItem { id: id.into(), name: id.into(), category: "Test".into(), kind: CatalogueKind::Effect, owner: None, apply_prop: None }
 }
 
 fn document(offered: &[&str]) -> (FakeDoc, [LayerId; 2]) {

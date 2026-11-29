@@ -23,6 +23,6 @@ impl effectcraft_plugin::Clipboard for SystemClipboard {
     }
 }
 
-pub fn install() {
-    effectcraft_plugin::set_clipboard(Box::new(SystemClipboard(Mutex::new(None))));
+pub fn install(session: &effectcraft_engine::Session) {
+    effectcraft_plugin::set_clipboard(session, Box::new(SystemClipboard(Mutex::new(None))));
 }

@@ -201,7 +201,7 @@ fn render_error_mark(app: &mut EffectcraftApp, ui: &mut egui::Ui, bp: &egui::Pai
             .map(|plugin| effectcraft_engine::plugin_refs::plugin_name(&app.session.project, &plugin))
             .map(|name| crate::i18n::tr_args("Plug-in {} is not installed: this effect is skipped until it is installed", &[&name]))
     };
-    let Some(err) = effectcraft_plugin::plugins().and_then(|plugins| plugins.instance_error(effect, instance)).or_else(missing) else { return };
+    let Some(err) = effectcraft_plugin::plugins(&app.session).and_then(|plugins| plugins.instance_error(effect, instance)).or_else(missing) else { return };
     let wr = bp.text(at, Align2::LEFT_CENTER, "⚠", Tokens::semibold(12.0), app.tokens.warning);
     let resp = ui.interact(wr.expand(2.0), egui::Id::unique(("ec-fx-error", g.uid)), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("⚠ {err}")));
@@ -210,7 +210,7 @@ fn render_error_mark(app: &mut EffectcraftApp, ui: &mut egui::Ui, bp: &egui::Pai
 }
 
 fn designer_button(app: &mut EffectcraftApp, ui: &mut egui::Ui, effect: &str, g: &PropGroup, row: Rect, actions: &mut Actions) -> f32 {
-    let Some(designer) = effectcraft_plugin::plugins().and_then(|plugins| plugins.designer(effect)) else { return 0.0 };
+    let Some(designer) = effectcraft_plugin::plugins(&app.session).and_then(|plugins| plugins.designer(effect)) else { return 0.0 };
     let label = crate::i18n::tr_args("Open {}", &[&designer.title]);
     let resp = ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| ui.button(&label)).inner;
     app.auto.add_response(&format!("effectControls.effect.{}.designer", g.uid), &resp, &label);

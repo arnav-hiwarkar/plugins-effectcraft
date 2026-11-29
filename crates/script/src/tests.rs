@@ -780,11 +780,29 @@ fn a_script_cannot_confirm_executing_a_file_for_itself() {
 
 #[test]
 fn scripts_cant_install_approve_or_unsandbox_plugins() {
-    fn reached(_: &mut Session, id: &str, _: &Value) -> effectcraft_engine::Result<Value> {
-        Ok(json!(id))
+    struct Reached;
+    impl effectcraft_engine::plugin_hooks::PluginSide for Reached {
+        fn command(&self, _: &mut Session, id: &str, _: &Value) -> effectcraft_engine::Result<Value> {
+            Ok(json!(id))
+        }
+        fn hook(
+            &self,
+            _: &Session,
+            _: effectcraft_engine::plugin_hooks::PluginHook,
+            _: &str,
+            _: &[String],
+        ) -> Vec<effectcraft_engine::plugin_hooks::PluginVeto> {
+            Vec::new()
+        }
+        fn installed(&self, _: &str) -> Option<effectcraft_engine::project::PluginUse> {
+            None
+        }
+        fn into_any(self: std::sync::Arc<Self>) -> std::sync::Arc<dyn std::any::Any + Send + Sync> {
+            self
+        }
     }
     let mut s = session();
-    s.plugin_commands = Some(reached);
+    s.plugins = Some(std::sync::Arc::new(Reached));
     for id in ["plugin.install", "plugin.approve", "plugin.setSandbox", "plugin.disable", "plugin.uninstall", "plugin.load", "plugin.reload"] {
         for code in [
             format!("__exec('{id}', JSON.stringify({{id: 'x', path: '/p'}}))"),

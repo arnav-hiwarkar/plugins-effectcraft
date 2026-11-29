@@ -561,7 +561,7 @@ fn run_desktop(reporter: &crash_report::Shutdown, arguments: &[std::ffi::OsStrin
             // Every dialog opens through `file_dialogs::guarded`: one that can't open is an error
             // in the status line, not a crash (#3084).
             let dialog_errors = file_dialogs::install_pickers(&mut app, &cc.egui_ctx);
-            plugin_clipboard::install();
+            plugin_clipboard::install(&app.session);
             // The window closes after a lost graphics device (#591); say why, unless an agent drives
             // the app through the control channel.
             if control_port.is_none() {
@@ -766,7 +766,7 @@ impl eframe::App for Desktop {
             nightly_session::finish_once(&self.nightly_session, shown);
             // Scripts in Scripts/Shutdown run with the project closed.
             let _ = self.app.session.execute("file.runShutdownScripts", json!({}));
-            effectcraft_plugin::end_run();
+            effectcraft_plugin::end_run(&self.app.session);
         }) {
             log::warn!("could not mark crash reporter clean after teardown: {error}");
         }

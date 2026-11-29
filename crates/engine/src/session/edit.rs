@@ -376,3 +376,47 @@ fn kept_state(layer: &str, effect: &str, state: effectcraft_effects::migrate::St
         }
     }
 }
+
+/// The session as it was when a group of edits began ([`Session::begin_group`]).
+pub struct Grouped {
+    project: Arc<Project>,
+    state: EditorState,
+    history: History,
+}
+
+impl Session {
+    pub fn begin_group(&self) -> Grouped {
+        Grouped { project: self.project.clone(), state: self.state.clone(), history: self.history.clone() }
+    }
+
+    /// Ends the group `begun` with what its edits answered: `Ok` leaves one undo step named `label` for all of
+    /// them, `Err` puts the project, the editor state and the history back as they were.
+    pub fn end_group<R, E>(&mut self, begun: Grouped, label: &str, done: std::result::Result<R, E>) -> std::result::Result<R, E> {
+        let changed = !Arc::ptr_eq(&self.project, &begun.project);
+        match &done {
+            Ok(_) if changed => {
+                self.history = begun.history;
+                self.history.record(label, begun.project, self.prefs.general.undo_levels.max(1) as usize);
+            }
+            Ok(_) => {}
+            Err(_) => {
+                (self.state, self.history) = (begun.state, begun.history);
+                if changed {
+                    self.project = begun.project;
+                    self.bump();
+                }
+            }
+        }
+        done
+    }
+}
+
+impl craft_plugin_adapter::UndoGroup for Session {
+    type Error = String;
+
+    fn group<R>(&mut self, label: &str, edits: impl FnOnce(&mut Self) -> std::result::Result<R, String>) -> std::result::Result<R, String> {
+        let begun = self.begin_group();
+        let done = edits(self);
+        self.end_group(begun, label, done)
+    }
+}

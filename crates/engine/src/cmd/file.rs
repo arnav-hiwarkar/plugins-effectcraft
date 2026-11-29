@@ -110,7 +110,7 @@ fn open_file(s: &mut Session, path: &str, home: impl FnOnce(&str) -> Option<Stri
     }
     // Lazy open: footage is checked in the background (Progress panel), not before the
     // project shows.
-    let plugins = crate::plugin_refs::on_open(&s.project);
+    let plugins = crate::plugin_refs::on_open(&s.project, s.plugins.as_deref());
     if let Some(notice) = crate::plugin_refs::open_notice(&plugins) {
         s.toast(notice);
     }
@@ -125,15 +125,19 @@ fn open_file(s: &mut Session, path: &str, home: impl FnOnce(&str) -> Option<Stri
 /// wouldn't read back.
 pub(crate) fn file_text(s: &Session, path: &str) -> Result<String> {
     let compact = s.prefs.project.compact_project_files && !crate::xml_project::is_xml_path(path);
-    let json = project_json(&s.project, &s.saved_view(), compact)?;
+    let json = project_json(&s.project, &s.saved_view(), compact, s.plugins.as_deref())?;
     if crate::xml_project::is_xml_path(path) { crate::xml_project::to_xml(&json).map_err(EngineError::Other) } else { Ok(json) }
 }
 
 /// The project file JSON of `project` with `view`, recording the plug-ins its effects come from,
 /// so a project opened where they are missing can name them. Every project file is written from this.
-pub(crate) fn project_json(project: &Project, view: &effectcraft_project::SavedView, compact: bool) -> Result<String> {
-    let plugins = crate::plugin_refs::record(project);
-    let plugin_refs = crate::plugin_refs::record_refs(project);
+pub(crate) fn project_json(
+    project: &Project,
+    view: &effectcraft_project::SavedView,
+    compact: bool,
+    plugins: Option<&dyn crate::plugin_hooks::PluginSide>,
+) -> Result<String> {
+    let (plugins, plugin_refs) = crate::plugin_refs::record(project, plugins);
     let plugin_files = crate::plugin_refs::record_files(project, |path| std::fs::read(path).ok());
     let project = if plugins == project.plugins && plugin_refs == project.plugin_refs && plugin_files == project.plugin_files {
         std::borrow::Cow::Borrowed(project)
@@ -144,9 +148,11 @@ pub(crate) fn project_json(project: &Project, view: &effectcraft_project::SavedV
 }
 
 fn save_to(s: &mut Session, path: &str) -> Result<Value> {
-    s.plugins_before_save(path);
     let json = file_text(s, path)?;
-    s.services.write_file(path, json.as_bytes()).map_err(|e| EngineError::Other(format!("cannot write {path}: {e}")))?;
+    let objections = s.guarded().save(path, json.as_bytes()).map_err(|refused| EngineError::Other(refused.to_string()))?;
+    for objection in objections.iter().flat_map(|told| told.lines()) {
+        s.toast(objection);
+    }
     s.path = Some(path.to_string());
     s.mark_saved();
     s.note_project_path(path);

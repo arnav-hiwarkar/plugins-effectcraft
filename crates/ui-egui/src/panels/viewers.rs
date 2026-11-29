@@ -66,7 +66,7 @@ pub fn active_panel(app: &EffectcraftApp) -> PanelKind {
 }
 
 pub fn locked(app: &EffectcraftApp, id: u32) -> bool {
-    app.ui.locked_tabs.contains(&panel(id).id())
+    app.ui.locked_tabs.contains(&panel(id).id(&app.ui.plugin_panels))
 }
 
 /// Viewer `id`'s panel is docked or floating.
@@ -403,7 +403,7 @@ pub fn on_open_comp(app: &mut EffectcraftApp, comp: ItemId) {
     // were closed (as in After Effects).
     for p in [active_panel(app), PanelKind::Timeline] {
         let closed = !app.ui.dock.is_open(p);
-        if closed || !app.ui.locked_tabs.contains(&p.id()) {
+        if closed || !app.ui.locked_tabs.contains(&p.id(&app.ui.plugin_panels)) {
             app.raise_panel(p);
         }
     }
@@ -415,7 +415,7 @@ pub fn new_viewer(app: &mut EffectcraftApp) -> u32 {
     let prev = app.ui.active_viewer;
     let active = app.session.active_comp_id().map(|c| c.0);
     app.ui.viewers.insert(prev, active);
-    app.ui.locked_tabs.insert(panel(prev).id());
+    app.ui.locked_tabs.insert(panel(prev).id(&app.ui.plugin_panels));
     let id = add_viewer(app, prev);
     app.ui.viewers.insert(id, active);
     app.ui.active_viewer = id;
@@ -443,7 +443,7 @@ pub fn on_close(app: &mut EffectcraftApp, p: PanelKind) {
     }
     if id != 0 {
         app.ui.viewers.remove(&id);
-        app.ui.locked_tabs.remove(&p.id());
+        app.ui.locked_tabs.remove(&p.id(&app.ui.plugin_panels));
     }
     if app.ui.active_viewer == id {
         let next = std::iter::once(0).chain(app.ui.viewers.keys().copied()).find(|v| *v != id && open(app, *v)).unwrap_or(0);

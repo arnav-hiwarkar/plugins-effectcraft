@@ -29,8 +29,8 @@ pub(super) fn refuse_scripts(s: &Session, id: &str) -> Result<()> {
 
 fn forward(s: &mut Session, id: &str, params: &Value) -> Result<Value> {
     refuse_scripts(s, id)?;
-    let run = s.plugin_commands.ok_or_else(|| EngineError::Other("plug-ins are not available in this session".into()))?;
-    run(s, id, params)
+    let plugins = s.plugins.clone().ok_or_else(|| EngineError::Other("plug-ins are not available in this session".into()))?;
+    plugins.command(s, id, params)
 }
 
 macro_rules! plugin {
@@ -68,7 +68,11 @@ pub fn specs() -> Vec<CommandSpec> {
         plugin!("plugin.reload", "Reload Plug-ins", "{}"),
         plugin!("plugin.restart", "Restart plugin", "{id}"),
         plugin!("plugin.report", "Open plugin issue tracker", "{id?}"),
-        plugin!("plugin.run", "Run Plug-in Command", "{plugin, command}"),
+        plugin!(
+            "plugin.run",
+            "Run Plug-in Command",
+            "{plugin, command, args?, invoke?, timeout?: seconds (600)} — without `invoke` the command is told it came from automation with `args`; answers the command's value"
+        ),
         plugin!(
             "plugin.press",
             "Press Plug-in Button",

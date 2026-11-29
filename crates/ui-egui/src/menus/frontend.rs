@@ -372,7 +372,7 @@ pub fn frontend(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, p: Valu
                 app.ui.status = "The Tools panel is the toolbar in the header".into();
                 return Ok(Value::Null);
             }
-            let panel = PanelKind::from_name(name).ok_or_else(|| format!("unknown panel `{name}`"))?;
+            let panel = PanelKind::from_name(name, &mut app.ui.plugin_panels).ok_or_else(|| format!("unknown panel `{name}`"))?;
             app.show_panel(panel);
             Value::Null
         }

@@ -100,6 +100,14 @@ fn shifted_alias(k: egui::Key) -> Option<egui::Key> {
 /// A key binding: modifiers, key, command id and bound params.
 pub type Binding = (egui::Modifiers, egui::Key, String, Value);
 
+fn shortcut_params(command: &str, params: &Value) -> Value {
+    let mut params = params.clone();
+    if command == "plugin.run" && params.is_object() {
+        params["from"] = serde_json::to_value(craft_plugin::Trigger::Shortcut).unwrap_or_default();
+    }
+    params
+}
+
 /// All bindings of the active keyboard shortcut preset, most modifiers first.
 pub fn bindings(session: &effectcraft_engine::Session) -> Vec<Binding> {
     let mut v: Vec<Binding> = Vec::new();
@@ -116,9 +124,9 @@ pub fn bindings(session: &effectcraft_engine::Session) -> Vec<Binding> {
             if m.shift
                 && let Some(alias) = shifted_alias(k)
             {
-                v.push((m, alias, b.command.clone(), b.params.clone()));
+                v.push((m, alias, b.command.clone(), shortcut_params(&b.command, &b.params)));
             }
-            v.push((m, k, b.command.clone(), b.params.clone()));
+            v.push((m, k, b.command.clone(), shortcut_params(&b.command, &b.params)));
         }
     }
     v.sort_by_key(|(m, ..)| std::cmp::Reverse(m.command as u8 + m.shift as u8 + m.alt as u8 + m.ctrl as u8));
@@ -435,7 +443,7 @@ fn handle_shortcuts_impl(app: &mut EffectcraftApp, ctx: &egui::Context, tab_only
     let binds = bindings(&app.session);
     for (key, mods, pressed, physical_key) in events {
         // (Per event: a shortcut can change the tool, the selection or the focused panel.)
-        let (focused, contexts) = (app.ui.focused.shortcut_scope(), active_contexts(app));
+        let (focused, contexts) = (app.ui.focused.shortcut_scope(&app.ui.plugin_panels), active_contexts(app));
         // Plain Spacebar runs its shortcut (Play Current Preview) on the release: held, it is
         // the Hand tool (After Effects), and a drag with it must not start or stop playback.
         if key == egui::Key::Space && (!pressed || !mods.any()) {

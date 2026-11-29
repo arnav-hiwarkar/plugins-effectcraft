@@ -222,7 +222,7 @@ fn the_catalogue_lists_the_effects_and_commands_the_app_can_run() {
 
 #[test]
 fn the_schema_covers_the_motion_family_and_names_a_layers_transform_and_effect_parameters() {
-    let schema = docs::schema();
+    let schema = docs::SchemaCache::default().schema();
     assert_eq!(schema.covers(&motion::family()), Ok(()));
     let kind = |name: &str| schema.kind(name).unwrap_or_else(|| panic!("no kind {name}"));
     assert!(kind(motion::LAYER).prop("transform").is_some_and(|transform| transform.writable));
@@ -236,7 +236,8 @@ fn the_schema_names_skew_and_separated_position_and_follows_the_effect_registry(
     use effectcraft_keyframe::Value;
     use effectcraft_project::ParamUi;
 
-    let first = docs::schema();
+    let cache = docs::SchemaCache::default();
+    let first = cache.schema();
     let Some(PropType::Struct(transform)) = first.kind(motion::LAYER).unwrap().prop("transform").map(|transform| transform.ty.clone()) else {
         panic!("a layer's transform is a struct")
     };
@@ -244,7 +245,7 @@ fn the_schema_names_skew_and_separated_position_and_follows_the_effect_registry(
         assert!(transform.iter().any(|field| field.name == name && field.animatable), "{name}");
     }
     assert!(first.kind(motion::EFFECT).unwrap().prop("doc_reach").is_none());
-    assert!(std::sync::Arc::ptr_eq(&first, &docs::schema()), "the schema is built once while the effects stay the same");
+    assert!(std::sync::Arc::ptr_eq(&first, &cache.schema()), "the schema is built once while the effects stay the same");
 
     dynamic::register(DynamicEffect {
         owner: "test.docs".into(),
@@ -272,9 +273,9 @@ fn the_schema_names_skew_and_separated_position_and_follows_the_effect_registry(
         aux: Vec::new(),
         identity: None,
     });
-    assert!(docs::schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_some_and(|reach| reach.animatable), "an effect installed later is in");
+    assert!(cache.schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_some_and(|reach| reach.animatable), "an effect installed later is in");
     dynamic::unregister("test.docs");
-    assert!(docs::schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_none(), "and out again when its plug-in leaves");
+    assert!(cache.schema().kind(motion::EFFECT).unwrap().prop("doc_reach").is_none(), "and out again when its plug-in leaves");
 }
 
 #[test]
@@ -310,6 +311,266 @@ fn shape_content_is_read_under_its_layer_and_its_group() {
     assert!(matches!(values(&mut doc, path, &["path"], None).as_slice(), [Some(DocValue::Path(_))]));
     let fills = nodes(&mut doc, DocRead::Find { kind: Some(motion::SHAPE_FILL.into()), under: Some(NodeRef(shape)), where_: None });
     assert_eq!(of_kind(&fills, motion::SHAPE_FILL), [fill]);
+}
+
+mod catalogue {
+    use std::sync::Arc;
+
+    use craft_plugin::doc_core::{CatalogueItem, CatalogueKind, DocInfo, DocRead};
+    use effectcraft_effects::dynamic::{self, DynamicEffect, DynamicParam};
+    use effectcraft_keyframe::Value;
+    use effectcraft_project::ParamUi;
+
+    use craft_plugin::doc_core::motion;
+
+    use super::{Doc, doc, read};
+    use crate::docs;
+    use crate::plugin_hooks::{PluginHook, PluginPreset, PluginSide, PluginVeto};
+    use crate::plugin_presets::{PresetValues, UserPresets};
+    use crate::{PluginItem, Session};
+
+    const PROBE: &str = "test.cat";
+    const GLOW: &str = "test.cat.glow";
+
+    fn listed(doc: &mut Doc, kinds: &[CatalogueKind]) -> Vec<CatalogueItem> {
+        match read(doc, DocRead::Catalogue { kinds: kinds.iter().copied().collect() }) {
+            DocInfo::Catalogue(items) => items,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn named<'a>(items: &'a [CatalogueItem], id: &str) -> Vec<&'a CatalogueItem> {
+        items.iter().filter(|item| item.id == id).collect()
+    }
+
+    fn register_glow() {
+        dynamic::register(DynamicEffect {
+            owner: PROBE.into(),
+            owner_name: "Catalogue Probe".into(),
+            version: "1.0.0".into(),
+            id: GLOW.into(),
+            name: "Glow".into(),
+            category: "Test".into(),
+            params: vec![DynamicParam { id: "amount".into(), name: "Amount".into(), default: Value::Scalar(1.0), ui: ParamUi::default() }],
+            render: Box::new(|ctx, buf| ctx.unchanged(buf)),
+            shader: None,
+            gpu: None,
+            time_dependent: false,
+            reads_other_frames: false,
+            reads_comp_scene: false,
+            reads_masks: false,
+            reads_param_history: false,
+            presets: vec![("Calm".into(), vec![("amount".into(), Value::Scalar(2.0))])],
+            revision: 1,
+            files: None,
+            margin: None,
+            state_version: 0,
+            migrate: None,
+            param_state: None,
+            aux: Vec::new(),
+            identity: None,
+        });
+    }
+
+    struct Packs;
+
+    impl PluginSide for Packs {
+        fn command(&self, _: &mut Session, id: &str, _: &serde_json::Value) -> crate::Result<serde_json::Value> {
+            Err(crate::EngineError::UnknownCommand(id.to_string()))
+        }
+
+        fn hook(&self, _: &Session, _: PluginHook, _: &str, _: &[String]) -> Vec<PluginVeto> {
+            Vec::new()
+        }
+
+        fn installed(&self, _: &str) -> Option<effectcraft_project::PluginUse> {
+            None
+        }
+
+        fn presets(&self) -> Vec<PluginPreset> {
+            vec![PluginPreset { plugin: "test.pack".into(), effect: "ec.blur.gaussian".into(), name: "Soft".into() }]
+        }
+
+        fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync> {
+            self
+        }
+    }
+
+    struct Saved;
+
+    impl UserPresets for Saved {
+        fn list(&self, effect: &str) -> Vec<(String, PresetValues)> {
+            if effect == GLOW { vec![("Mine".into(), Vec::new())] } else { Vec::new() }
+        }
+
+        fn save(&self, _: &str, _: &str, _: &PresetValues) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn delete(&self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn catalogue_lists_built_in_and_plugin_effects_once() {
+        let mut doc = doc();
+        register_glow();
+        let effects = listed(&mut doc, &[CatalogueKind::Effect]);
+        let (built_in, brought) = (named(&effects, "ec.blur.gaussian"), named(&effects, GLOW));
+        assert!(built_in.len() == 1 && built_in[0].owner.is_none(), "{built_in:?}");
+        assert!(brought.len() == 1 && brought[0].owner.as_deref() == Some(PROBE) && brought[0].name == "Glow", "{brought:?}");
+        let mut ids: Vec<&str> = effects.iter().map(|item| item.id.as_str()).collect();
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "no effect is listed twice");
+        dynamic::unregister(PROBE);
+        assert!(named(&listed(&mut doc, &[CatalogueKind::Effect]), GLOW).is_empty(), "an effect leaves with its plugin");
+    }
+
+    #[test]
+    fn the_catalogue_names_plugin_commands_and_presets_with_their_owner() {
+        let mut doc = doc();
+        register_glow();
+        doc.s.plugins = Some(Arc::new(Packs));
+        doc.s.user_presets = Some(Arc::new(Saved));
+        let item = |id: &str, title: &str, panel: bool| PluginItem {
+            plugin: PROBE.into(),
+            plugin_name: "Catalogue Probe".into(),
+            id: id.into(),
+            title: title.into(),
+            panel,
+            ..Default::default()
+        };
+        doc.s.set_plugin_items(vec![item("export", "Export Frames", false), item("notes", "Notes", true)]);
+
+        let commands = listed(&mut doc, &[CatalogueKind::Command]);
+        let export = named(&commands, "test.cat.export");
+        assert!(export.len() == 1 && export[0].owner.as_deref() == Some(PROBE) && export[0].name == "Export Frames", "{export:?}");
+        assert!(named(&commands, "test.cat.notes").is_empty(), "a panel is not a command");
+        let own = named(&commands, "layer.newNull");
+        assert!(own.len() == 1 && own[0].owner.is_none());
+
+        let presets = listed(&mut doc, &[CatalogueKind::Preset]);
+        assert!(presets.iter().all(|item| item.kind == CatalogueKind::Preset));
+        let owner_of = |id: &str| match named(&presets, id).as_slice() {
+            [one] => one.owner.clone(),
+            found => panic!("{id} is listed {} times", found.len()),
+        };
+        assert_eq!(owner_of("test.cat.glow/Calm"), Some(PROBE.to_string()), "a preset an effect comes with is its plugin's");
+        assert_eq!(owner_of("ec.blur.gaussian/Soft"), Some("test.pack".to_string()), "a preset a plugin brings for another's effect is that plugin's");
+        assert_eq!(owner_of("test.cat.glow/Mine"), None, "a preset the user saved is nobody's");
+        assert!(named(&presets, "test.cat.glow/Calm")[0].category == GLOW);
+        assert!(
+            presets.iter().any(|item| item.owner.is_none() && !item.id.contains('/') && !item.category.is_empty()),
+            "the app's own animation presets are listed"
+        );
+        dynamic::unregister(PROBE);
+    }
+
+    #[test]
+    fn a_catalogue_preset_of_one_effect_is_applied_with_its_effect_in_one_undo_step() {
+        use craft_plugin::doc_core::{DocEdit, DocMade, DocOp, DocValue, NodeRef};
+
+        let mut doc = doc();
+        register_glow();
+        let (solid, null) = (doc.solid, doc.null);
+        let presets = listed(&mut doc, &[CatalogueKind::Preset]);
+        let calm = named(&presets, "test.cat.glow/Calm")[0].clone();
+        let (effect, preset) = calm.id.split_once('/').unwrap();
+        let apply_prop = calm.apply_prop.clone().expect("the entry names the property that applies it");
+        let text = |text: &str| DocValue::Text(text.into());
+        let with_preset = |layer: NodeRef, preset: &str| DocOp::Create {
+            kind: motion::EFFECT.into(),
+            parent: layer.into(),
+            index: None,
+            props: vec![("effect".into(), text(effect)), (apply_prop.as_str().into(), text(preset))],
+        };
+        let mut no_data = |_: &mut Session, _: Option<effectcraft_project::LayerId>, _: &str, _: Option<&[u8]>| Err("no plugin data in this test".to_string());
+        let mut apply = |doc: &mut Doc, label: &str, ops: Vec<DocOp>| docs::edit(&mut doc.s, &DocEdit { label: label.into(), ops }, &mut no_data);
+        let amount = |doc: &mut Doc, effect: NodeRef| match read(doc, DocRead::Get { node: effect, props: vec!["amount".into()], at: None }) {
+            DocInfo::Values(values) => values,
+            other => panic!("{other:?}"),
+        };
+        let steps = doc.s.history.undo.len();
+
+        let made = apply(&mut doc, "Apply Calm", vec![with_preset(solid, preset), with_preset(null, preset)]).unwrap();
+        let [DocMade::Node(on_solid), DocMade::Node(on_null)] = made[..] else { panic!("{made:?}") };
+        for effect in [on_solid, on_null] {
+            assert_eq!(amount(&mut doc, effect), vec![Some(DocValue::Number(2.0))], "the effect starts with the preset's values");
+        }
+        assert_eq!(doc.s.history.undo.len(), steps + 1, "both effects and their preset are one undo step");
+        assert_eq!(doc.s.history.undo.last().map(|(label, _)| label.as_str()), Some("Apply Calm"));
+
+        let plain = DocOp::Create { kind: motion::EFFECT.into(), parent: null.into(), index: None, props: vec![("effect".into(), text(effect))] };
+        let again = DocOp::Set { node: craft_plugin::doc_core::Ref::Made { made: 0 }, prop: apply_prop.as_str().into(), value: text(preset) };
+        let made = apply(&mut doc, "Calm Later", vec![plain, again]).unwrap();
+        let DocMade::Node(later) = made[0] else { panic!("{made:?}") };
+        assert_eq!(amount(&mut doc, later), vec![Some(DocValue::Number(2.0))], "an effect already there takes a preset too");
+
+        let before = (doc.s.project.clone(), doc.s.history.undo.len());
+        let refused = apply(&mut doc, "Apply Nothing", vec![with_preset(solid, "No Such Preset")]).unwrap_err();
+        assert!(refused.contains("No Such Preset"), "{refused}");
+        assert!(Arc::ptr_eq(&doc.s.project, &before.0) && doc.s.history.undo.len() == before.1, "an unknown preset leaves no effect behind");
+
+        doc.s.execute("edit.undo", serde_json::json!({})).unwrap();
+        doc.s.execute("edit.undo", serde_json::json!({})).unwrap();
+        assert_eq!(docs::kind_of(&doc.s.project, on_solid), None, "one undo takes the effects of that edit off both layers");
+        dynamic::unregister(PROBE);
+    }
+
+    #[test]
+    fn a_catalogue_preset_of_one_effect_names_the_schema_property_that_applies_it() {
+        let mut doc = doc();
+        register_glow();
+        let presets = listed(&mut doc, &[CatalogueKind::Preset]);
+        let schema = docs::SchemaCache::default().schema();
+        let effect = schema.kind(motion::EFFECT).unwrap();
+        let calm = named(&presets, "test.cat.glow/Calm")[0];
+        assert_eq!(calm.apply_prop.as_deref(), Some(docs::APPLY_PRESET), "the entry carries the engine's own name for it");
+        let named_props: Vec<&str> = presets.iter().filter_map(|item| item.apply_prop.as_deref()).collect();
+        assert!(!named_props.is_empty());
+        for prop in named_props {
+            assert!(effect.prop(prop).is_some_and(|prop| prop.writable && !prop.animatable), "`{prop}` is a writable property of an effect in the schema");
+        }
+        for item in &presets {
+            assert_eq!(item.apply_prop.is_some(), item.id.contains('/'), "only a preset of one effect is applied by a property: {item:?}");
+        }
+        let others = listed(&mut doc, &[CatalogueKind::Effect, CatalogueKind::Command]);
+        assert!(others.iter().all(|item| item.apply_prop.is_none()), "an effect or a command names none");
+        dynamic::unregister(PROBE);
+    }
+
+    #[test]
+    fn a_text_preset_in_the_catalogue_says_it_is_one_and_its_command_takes_the_rest_of_its_id() {
+        let mut doc = doc();
+        let presets = listed(&mut doc, &[CatalogueKind::Preset]);
+        let text: Vec<&CatalogueItem> = presets.iter().filter(|item| item.category == "Text").collect();
+        assert_eq!(text.len(), crate::commands::text_preset_list().len(), "every text animator preset is listed");
+        assert!(text.iter().all(|item| item.id.starts_with(docs::TEXT_PRESET)), "{text:?}");
+        assert!(presets.iter().all(|item| item.id.starts_with(docs::TEXT_PRESET) == (item.category == "Text")), "no other preset is marked as one");
+        let typewriter = named(&presets, "text:typewriter")[0];
+        let preset = typewriter.id.strip_prefix(docs::TEXT_PRESET).unwrap();
+
+        let refused = doc.s.execute("anim.applyBuiltinPreset", serde_json::json!({"preset": preset})).unwrap_err().to_string();
+        assert!(refused.contains("no animation preset"), "a text preset is not an animation preset: {refused}");
+        let title = doc.s.execute("layer.newText", serde_json::json!({"text": "Title"})).unwrap()["layer"].as_u64().unwrap();
+        doc.s.execute("layer.select", serde_json::json!({"layers": [title]})).unwrap();
+        let animators =
+            |doc: &Doc| doc.s.active_comp().unwrap().layer(effectcraft_project::LayerId(title)).unwrap().props.group("text/animators").unwrap().children.len();
+        let before = animators(&doc);
+        doc.s.execute("layer.applyTextPreset", serde_json::json!({"preset": preset})).unwrap();
+        assert!(animators(&doc) > before, "the selected text layer has the preset's animators");
+    }
+
+    #[test]
+    fn transitions_are_an_empty_list() {
+        let mut doc = doc();
+        assert_eq!(listed(&mut doc, &[CatalogueKind::Transition]), []);
+        let with_effects = listed(&mut doc, &[CatalogueKind::Transition, CatalogueKind::Effect]);
+        assert!(!with_effects.is_empty() && with_effects.iter().all(|item| item.kind == CatalogueKind::Effect));
+    }
 }
 
 mod edits {
@@ -464,7 +725,7 @@ mod edits {
             (motion::COMP, "background") => DocValue::Color([0.25, 0.5, 0.75, 1.0]),
             other => panic!("no sample for {other:?}"),
         };
-        let schema = docs::schema();
+        let schema = docs::SchemaCache::default().schema();
         let mut checked = 0;
         for (node, kind) in [(solid, motion::LAYER), (mask, motion::MASK), (expression, motion::EXPRESSION), (comp, motion::COMP)] {
             let props = schema.kind(kind).unwrap().props.clone();
