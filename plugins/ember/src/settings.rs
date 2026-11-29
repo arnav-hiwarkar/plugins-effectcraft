@@ -1,11 +1,12 @@
 use craft_plugin::Cx;
 
-use crate::spec::{Blending, Controls, Emission, EmitterType, Viewpoint};
+use crate::spec::{Blending, ColourFrom, Controls, Emission, EmitterType, Viewpoint};
 
 pub type Vec3 = [f32; 3];
 
 const QUANTUM: f32 = 1.0 / 256.0;
 const DEFAULT_FRAME_RATE: f64 = 30.0;
+const RAMP_STEPS: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Emitter {
@@ -13,6 +14,24 @@ pub enum Emitter {
     Box,
     Sphere,
     Masks(Vec<Vec<[f32; 2]>>),
+    Alpha { cells: Vec<[f32; 2]>, size: f32 },
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Footprint {
+    #[default]
+    None,
+    Masks(Vec<Vec<[f64; 2]>>),
+    Alpha {
+        cells: Vec<[f64; 2]>,
+        size: f64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Floor {
+    pub height: f32,
+    pub bounce: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +58,7 @@ pub struct Sim {
     pub life: f32,
     pub life_random: f32,
     pub frame_rate: f32,
+    pub floor: Option<Floor>,
 }
 
 craft_plugin::options! {
@@ -55,7 +75,23 @@ craft_plugin::options! {
         Shrink = ("shrink", "Shrink"),
         Grow = ("grow", "Grow"),
         Swell = ("swell", "Swell"),
+        Drawn = ("drawn", "Drawn Curve"),
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SizeOverLife {
+    Constant,
+    Shrink,
+    Grow,
+    Swell,
+    Drawn(Vec<[f32; 1]>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Colours {
+    Three([Vec3; 3]),
+    Ramp(Vec<[f32; 4]>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,9 +99,9 @@ pub struct Look {
     pub shape: Shape,
     pub size: f32,
     pub size_random: f32,
-    pub size_curve: SizeCurve,
+    pub size_over_life: SizeOverLife,
     pub streak: f32,
-    pub colours: [Vec3; 3],
+    pub colours: Colours,
     pub opacity: f32,
     pub fade_in: f32,
     pub fade_out: f32,
@@ -110,8 +146,36 @@ pub fn direction(azimuth_deg: f32, elevation_deg: f32) -> Vec3 {
     [a.sin() * e.cos(), -a.cos() * e.cos(), -e.sin()]
 }
 
+fn size_over_life(curve: SizeCurve, drawn: &craft_plugin::Curve) -> SizeOverLife {
+    match curve {
+        SizeCurve::Constant => SizeOverLife::Constant,
+        SizeCurve::Shrink => SizeOverLife::Shrink,
+        SizeCurve::Grow => SizeOverLife::Grow,
+        SizeCurve::Swell => SizeOverLife::Swell,
+        SizeCurve::Drawn => SizeOverLife::Drawn((0..RAMP_STEPS).map(|i| [finite(drawn.at(i as f64 / (RAMP_STEPS - 1) as f64)).max(0.0)]).collect()),
+    }
+}
+
+fn colours(cx: &Cx, c: &Controls) -> Colours {
+    let gain = finite(c.intensity).max(0.0);
+    match c.colour_from {
+        ColourFrom::ThreeColours => {
+            Colours::Three([c.colour_birth, c.colour_middle, c.colour_death].map(|rgba| colour(cx.space.of_srgb(rgba)).map(|v| v * gain)))
+        }
+        ColourFrom::Ramp => Colours::Ramp(
+            (0..RAMP_STEPS)
+                .map(|i| {
+                    let rgba = cx.space.of_srgb(c.colour_ramp.sample(i as f64 / (RAMP_STEPS - 1) as f64));
+                    let [r, g, b] = colour(rgba).map(|v| v * gain);
+                    [r, g, b, if rgba[3].is_finite() { rgba[3].clamp(0.0, 1.0) } else { 0.0 }]
+                })
+                .collect(),
+        ),
+    }
+}
+
 impl Settings {
-    pub fn read(cx: &Cx, masks: Vec<Vec<[f64; 2]>>) -> Settings {
+    pub fn read(cx: &Cx, footprint: Footprint) -> Settings {
         let c = Controls::read(cx);
         let now = cx.time.unwrap_or_default();
         let frame_rate = if now.frame_rate.is_finite() && now.frame_rate > 0.0 { now.frame_rate } else { DEFAULT_FRAME_RATE };
@@ -120,7 +184,16 @@ impl Settings {
             EmitterType::Point => Emitter::Point,
             EmitterType::Box => Emitter::Box,
             EmitterType::Sphere => Emitter::Sphere,
-            EmitterType::LayerMasks => Emitter::Masks(masks.into_iter().map(|points| points.into_iter().map(|p| to_layer(cx, p)).collect()).collect()),
+            EmitterType::LayerMasks => match footprint {
+                Footprint::Masks(masks) => Emitter::Masks(masks.into_iter().map(|points| points.into_iter().map(|p| to_layer(cx, p)).collect()).collect()),
+                _ => Emitter::Masks(Vec::new()),
+            },
+            EmitterType::LayerAlpha => match footprint {
+                Footprint::Alpha { cells, size } => {
+                    Emitter::Alpha { cells: cells.into_iter().map(|p| to_layer(cx, p)).collect(), size: quantise(finite(size / cx.scale.max(1e-6))) }
+                }
+                _ => Emitter::Alpha { cells: Vec::new(), size: 0.0 },
+            },
         };
         let pre_run = finite(c.pre_run).clamp(0.0, 10.0);
         let sim = Sim {
@@ -146,14 +219,15 @@ impl Settings {
             life: finite(c.life).max(0.01),
             life_random: ratio(c.life_random).clamp(0.0, 1.0),
             frame_rate: frame_rate as f32,
+            floor: c.floor.then(|| Floor { height: to_layer(cx, c.floor_at)[1], bounce: ratio(c.bounce).clamp(0.0, 1.0) }),
         };
         let look = Look {
             shape: c.shape,
             size: finite(c.size).max(0.0),
             size_random: ratio(c.size_random).clamp(0.0, 1.0),
-            size_curve: c.size_over_life,
+            size_over_life: size_over_life(c.size_over_life, &c.size_curve),
             streak: ratio(c.streak).max(0.0),
-            colours: [c.colour_birth, c.colour_middle, c.colour_death].map(|rgba| colour(cx.space.of_srgb(rgba)).map(|v| v * finite(c.intensity).max(0.0))),
+            colours: colours(cx, &c),
             opacity: ratio(c.opacity).clamp(0.0, 1.0),
             fade_in: ratio(c.fade_in).clamp(0.0, 1.0),
             fade_out: ratio(c.fade_out).clamp(0.0, 1.0),
@@ -225,6 +299,13 @@ impl Sim {
                 });
                 h
             }
+            Emitter::Alpha { cells, size } => {
+                h.u32(4).f32(*size).u32(cells.len() as u32);
+                cells.iter().for_each(|p| {
+                    h.f32s(p);
+                });
+                h
+            }
         };
     }
 
@@ -236,6 +317,9 @@ impl Sim {
         h.u32(self.max_particles).u32(self.pre_run_frames).f32(self.gravity).f32s(&self.wind).f32(self.drag);
         h.f32(self.turbulence).f32(self.turbulence_scale).f32(self.turbulence_evolution);
         h.f32(self.life).f32(self.life_random).f32(self.frame_rate);
+        if let Some(floor) = self.floor {
+            h.f32(floor.height).f32(floor.bounce);
+        }
         h.finish()
     }
 }

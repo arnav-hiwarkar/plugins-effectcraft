@@ -1,5 +1,5 @@
 use crate::random::Stream;
-use crate::settings::{Look, Shape, SizeCurve, Vec3};
+use crate::settings::{Colours, Look, Shape, SizeOverLife, Vec3};
 use crate::sim::Particle;
 
 pub const BIN_ROWS: usize = 16;
@@ -65,8 +65,24 @@ fn lerp3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
 }
 
-pub fn colour_at(look: &Look, t: f32) -> Vec3 {
-    if t < 0.5 { lerp3(look.colours[0], look.colours[1], t * 2.0) } else { lerp3(look.colours[1], look.colours[2], t * 2.0 - 1.0) }
+fn ramp_at<const N: usize>(ramp: &[[f32; N]], t: f32) -> [f32; N] {
+    let at = t.clamp(0.0, 1.0) * ramp.len().saturating_sub(1) as f32;
+    let i = at.floor() as usize;
+    match (ramp.get(i), ramp.get(i + 1)) {
+        (Some(a), Some(b)) => std::array::from_fn(|k| a[k] + (b[k] - a[k]) * (at - i as f32)),
+        (Some(a), None) => *a,
+        _ => [1.0; N],
+    }
+}
+
+pub fn colour_at(look: &Look, t: f32) -> [f32; 4] {
+    match &look.colours {
+        Colours::Three(c) => {
+            let [r, g, b] = if t < 0.5 { lerp3(c[0], c[1], t * 2.0) } else { lerp3(c[1], c[2], t * 2.0 - 1.0) };
+            [r, g, b, 1.0]
+        }
+        Colours::Ramp(ramp) => ramp_at(ramp, t),
+    }
 }
 
 pub fn opacity_at(look: &Look, t: f32) -> f32 {
@@ -75,19 +91,20 @@ pub fn opacity_at(look: &Look, t: f32) -> f32 {
     look.opacity * fade_in.min(fade_out).max(0.0)
 }
 
-pub fn size_at(curve: SizeCurve, t: f32) -> f32 {
+pub fn size_at(curve: &SizeOverLife, t: f32) -> f32 {
     match curve {
-        SizeCurve::Constant => 1.0,
-        SizeCurve::Shrink => 1.0 - t,
-        SizeCurve::Grow => t,
-        SizeCurve::Swell => 1.0 - (2.0 * t - 1.0).powi(2),
+        SizeOverLife::Constant => 1.0,
+        SizeOverLife::Shrink => 1.0 - t,
+        SizeOverLife::Grow => t,
+        SizeOverLife::Swell => 1.0 - (2.0 * t - 1.0).powi(2),
+        SizeOverLife::Drawn(ramp) => ramp_at(ramp, t)[0],
     }
 }
 
 fn sprite(look: &Look, view: &View, p: &Particle) -> Option<(f32, Sprite)> {
     let t = (p.age / p.life).clamp(0.0, 1.0);
     let mut rng = Stream::new(p.seed);
-    let size = look.size * (1.0 + look.size_random * rng.signed()) * size_at(look.size_curve, t);
+    let size = look.size * (1.0 + look.size_random * rng.signed()) * size_at(&look.size_over_life, t);
     let alpha = opacity_at(look, t);
     if size <= 0.0 || alpha <= 0.0 {
         return None;
@@ -108,8 +125,9 @@ fn sprite(look: &Look, view: &View, p: &Particle) -> Option<(f32, Sprite)> {
         gain *= (radius / MIN_RADIUS).powi(2);
         radius = MIN_RADIUS;
     }
-    let colour = colour_at(look, t);
-    let premultiplied = [colour[0] * gain, colour[1] * gain, colour[2] * gain, gain];
+    let [r, g, b, a] = colour_at(look, t);
+    let gain = gain * a;
+    let premultiplied = [r * gain, g * gain, b * gain, gain];
     if look.shape == Shape::Spark {
         radius *= SPARK_LENGTH;
     }

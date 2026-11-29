@@ -1,4 +1,5 @@
 use craft_plugin::prelude::*;
+use craft_plugin::{Curve, Gradient, Read};
 
 use crate::settings::{Shape, SizeCurve};
 
@@ -8,6 +9,7 @@ options! {
         Box = ("box", "Box"),
         Sphere = ("sphere", "Sphere"),
         LayerMasks = ("layer-masks", "Layer Masks"),
+        LayerAlpha = ("layer-alpha", "Layer Alpha"),
     }
 }
 
@@ -15,6 +17,13 @@ options! {
     pub enum Emission {
         Continuous = ("continuous", "Continuous"),
         Burst = ("burst", "Burst"),
+    }
+}
+
+options! {
+    pub enum ColourFrom {
+        ThreeColours = ("three-colours", "Three Colours"),
+        Ramp = ("ramp", "Ramp"),
     }
 }
 
@@ -63,6 +72,9 @@ params! {
             pub turbulence_evolution: f64 = slider("Turbulence Evolution", 0.5, 0.0..=50.0).soft(0.0..=5.0),
             pub spin: f64 = slider("Spin (deg/sec)", 0.0, -3600.0..=3600.0).soft(-720.0..=720.0),
             pub spin_random: f64 = percent("Spin Random", 50.0),
+            pub floor: bool = checkbox("Floor", false),
+            pub floor_at: [f64; 2] = point("Floor Point", [0.5, 0.9]),
+            pub bounce: f64 = percent("Bounce", 40.0),
         }
         "Particle" {
             pub life: f64 = slider("Life (sec)", 2.0, 0.01..=60.0).log(),
@@ -71,10 +83,13 @@ params! {
             pub size: f64 = slider("Size", 6.0, 0.0..=1000.0).soft(0.5..=200.0).log(),
             pub size_random: f64 = percent("Size Random", 40.0),
             pub size_over_life: SizeCurve = choice("Size Over Life", SizeCurve::Shrink),
+            pub size_curve: Curve = curve("Size Curve", &[[0.0, 1.0], [1.0, 0.0]]),
             pub streak: f64 = percent("Streak Length", 100.0),
             pub colour_birth: [f32; 4] = color("Colour at Birth", [1.0, 0.95, 0.7, 1.0]),
             pub colour_middle: [f32; 4] = color("Colour at Middle", [1.0, 0.45, 0.08, 1.0]),
             pub colour_death: [f32; 4] = color("Colour at Death", [0.35, 0.03, 0.0, 1.0]),
+            pub colour_from: ColourFrom = choice("Colour From", ColourFrom::ThreeColours),
+            pub colour_ramp: Gradient = gradient("Colour Over Life", &[(0.0, [1.0, 0.95, 0.7, 1.0]), (0.5, [1.0, 0.45, 0.08, 1.0]), (1.0, [0.35, 0.03, 0.0, 1.0])]),
             pub intensity: f64 = slider("Intensity", 1.0, 0.0..=100.0).soft(0.0..=10.0),
             pub opacity: f64 = percent("Opacity", 100.0),
             pub fade_in: f64 = percent("Fade In", 5.0),
@@ -91,5 +106,11 @@ params! {
 }
 
 pub fn effect() -> EffectSpec {
-    EffectSpec::new("ember", "Ember", "Simulation").params(Controls::params()).time_dependent().reads_param_history().reads_scene().reads_masks()
+    EffectSpec::new("ember", "Ember", "Simulation")
+        .params(Controls::params())
+        .time_dependent()
+        .reads_param_history()
+        .reads_scene()
+        .reads_masks()
+        .reads([Read::OtherFrames])
 }

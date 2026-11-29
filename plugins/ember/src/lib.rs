@@ -9,11 +9,14 @@ mod spec;
 use craft_plugin::prelude::*;
 
 use draw::{DrawList, View};
-use settings::{Hash, Settings, Sim};
+use settings::{Footprint, Hash, Settings, Sim};
 use sim::{SUBSTEPS, Simulator, State};
 
 pub const CHECKPOINT_EVERY: u32 = 10;
 pub const LAYOUT_WORK: u64 = 12_000_000;
+const MASK_PIECES: usize = 16;
+const MAX_CELLS: f64 = 16_384.0;
+const OPAQUE: f32 = 0.5;
 
 struct Ember;
 
@@ -46,7 +49,7 @@ struct Live<'a> {
 impl Source for Live<'_> {
     fn sim_at(&self, frame: u32) -> Option<Sim> {
         let time = (f64::from(frame) - f64::from(self.pre_run_frames)) / self.frame_rate;
-        self.cx.at(time).map(|cx| Settings::read(&cx, Vec::new()).sim)
+        self.cx.at(time).map(|cx| Settings::read(&cx, Footprint::None).sim)
     }
 
     fn history(&self) -> Option<u64> {
@@ -132,12 +135,46 @@ pub fn simulate(memo: &dyn Memo, settings: &Settings, source: &dyn Source, work_
     Some(state)
 }
 
-fn masks(cx: &Cx) -> Vec<Vec<[f64; 2]>> {
-    if spec::Controls::read(cx).kind == spec::EmitterType::LayerMasks {
-        cx.masks().into_iter().map(|m| closed(m.points, m.closed)).collect()
-    } else {
-        Vec::new()
+fn footprint(cx: &Cx) -> Footprint {
+    match spec::Controls::read(cx).kind {
+        spec::EmitterType::LayerMasks => Footprint::Masks(cx.masks().iter().map(outline).collect()),
+        spec::EmitterType::LayerAlpha => opaque_cells(cx),
+        _ => Footprint::None,
     }
+}
+
+fn cubic(p: [[f64; 2]; 4], t: f64) -> [f64; 2] {
+    let u = 1.0 - t;
+    let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+    [0, 1].map(|axis| w[0] * p[0][axis] + w[1] * p[1][axis] + w[2] * p[2][axis] + w[3] * p[3][axis])
+}
+
+fn outline(mask: &MaskPath) -> Vec<[f64; 2]> {
+    let Some(bezier) = mask.bezier() else { return closed(mask.points.clone(), mask.closed) };
+    let n = bezier.vertices.len();
+    let edges = if bezier.closed { n } else { n.saturating_sub(1) };
+    let corner = |i: usize| Some((*bezier.vertices.get(i)?, *bezier.ins.get(i)?, *bezier.outs.get(i)?));
+    let mut points: Vec<[f64; 2]> = (0..edges)
+        .filter_map(|i| Some((corner(i)?, corner((i + 1) % n)?)))
+        .flat_map(|((from, _, out), (to, into, _))| {
+            let controls = [from, [from[0] + out[0], from[1] + out[1]], [to[0] + into[0], to[1] + into[1]], to];
+            (0..MASK_PIECES).map(move |k| cubic(controls, k as f64 / MASK_PIECES as f64))
+        })
+        .collect();
+    points.extend(if bezier.closed { bezier.vertices.first() } else { bezier.vertices.last() });
+    points
+}
+
+fn opaque_cells(cx: &Cx) -> Footprint {
+    let Some(image) = cx.source_at(cx.time.map_or(0.0, |now| now.time)) else { return Footprint::None };
+    let stride = ((image.width * image.height) as f64 / MAX_CELLS).sqrt().ceil().max(1.0) as usize;
+    let cells = (0..image.height)
+        .step_by(stride)
+        .flat_map(|y| (0..image.width).step_by(stride).map(move |x| (x, y)))
+        .filter(|&(x, y)| image.at(x as isize, y as isize)[3] > OPAQUE)
+        .map(|(x, y)| [x as f64, y as f64])
+        .collect();
+    Footprint::Alpha { cells, size: stride as f64 }
 }
 
 fn closed(mut points: Vec<[f64; 2]>, is_closed: bool) -> Vec<[f64; 2]> {
@@ -186,7 +223,7 @@ pub fn prepare(memo: &dyn Memo, settings: &Settings, source: &dyn Source, view: 
 }
 
 fn read(cx: &Cx) -> (Settings, View) {
-    let settings = Settings::read(cx, masks(cx));
+    let settings = Settings::read(cx, footprint(cx));
     let view = view(cx, &settings);
     (settings, view)
 }
@@ -303,7 +340,7 @@ mod tests {
             size: [320, 180],
             ..Default::default()
         };
-        Settings::read(&Cx::new(cx), Vec::new())
+        Settings::read(&Cx::new(cx), Footprint::None)
     }
 
     #[test]
@@ -417,5 +454,96 @@ mod tests {
         for effect in plugin.plugin().contributions().effects.iter().map(|spec| spec.id.clone()) {
             assert_eq!(plugin.render(&effect).size(40, 257).run().err(), None, "{effect}");
         }
+    }
+
+    use craft_plugin::Scene;
+    use craft_plugin_host::testing::{Pattern, Picture, Render, TestPlugin};
+
+    fn lit(picture: &Picture) -> Vec<[u32; 2]> {
+        (0..picture.height).flat_map(|y| (0..picture.width).map(move |x| [x, y])).filter(|&[x, y]| picture.at(x, y).iter().any(|&c| c > 1.0 / 255.0)).collect()
+    }
+
+    #[test]
+    fn particles_from_a_mask_emitter_start_on_the_mask_path() {
+        let plugin = TestPlugin::of(crate::plugin);
+        let (from, to) = ([40.0, 140.0], [280.0, 140.0]);
+        let (out, into) = ([60.0, -110.0], [-60.0, -110.0]);
+        let mask =
+            MaskPath { vertices: vec![from, to], outs: vec![out, [0.0; 2]], ins: vec![[0.0; 2], into], ..MaskPath::polyline("Arch", &[from, to], false) };
+        let controls = [from, [from[0] + out[0], from[1] + out[1]], [to[0] + into[0], to[1] + into[1]], to];
+        let curve: Vec<[f64; 2]> = (0..=4000).map(|k| cubic(controls, f64::from(k) / 4000.0)).collect();
+        let picture = plugin
+            .render("ember")
+            .on(Pattern::Empty)
+            .mask_path(mask)
+            .set("Emitter/type", "layer-masks")
+            .set("Emitter/rate", 6000.0)
+            .set("Emitter/speed", 0.0)
+            .set("Physics/gravity", 0.0)
+            .set("Particle/size", 1.5)
+            .set("Particle/size_random", 0.0)
+            .set("Render/view", "flat")
+            .set("Render/motion_blur", false)
+            .run()
+            .unwrap();
+        let lit = lit(&picture);
+        assert!(lit.len() > 100, "only {} pixels are lit", lit.len());
+        for [x, y] in lit {
+            let centre = [f64::from(x) + 0.5, f64::from(y) + 0.5];
+            let away = curve.iter().map(|p| (p[0] - centre[0]).hypot(p[1] - centre[1])).fold(f64::MAX, f64::min);
+            assert!(away <= 2.0, "the lit pixel {x},{y} is {away} px from the mask path");
+        }
+    }
+
+    fn windy(render: Render<'_>) -> Render<'_> {
+        render.set("Physics/turbulence", 300.0).set("Physics/wind_x", 80.0).set("Physics/floor", true)
+    }
+
+    #[test]
+    fn a_jump_to_frame_48_renders_what_stepping_there_renders() {
+        let cold = TestPlugin::of(crate::plugin);
+        let jumped = windy(cold.render("ember")).time(48.0 / 30.0).run().unwrap();
+        let warm = TestPlugin::of(crate::plugin);
+        let stepped: Vec<Picture> = (0..=48).map(|f| windy(warm.render("ember")).time(f64::from(f) / 30.0).run().unwrap()).collect();
+        assert!(lit(&jumped).len() > 200, "the frame carries particles");
+        assert_eq!(stepped.last(), Some(&jumped));
+        assert_ne!(stepped[47], stepped[48]);
+    }
+
+    fn camera(lift: f64) -> Scene {
+        let mut scene = Scene::centred([320.0, 180.0]);
+        if let Some(projection) = &mut scene.projection {
+            projection[1][3] -= lift;
+        }
+        Scene { camera_layer: true, ..scene }
+    }
+
+    fn lowest_lit_row(scene: Scene, floor: bool) -> u32 {
+        let plugin = TestPlugin::of(crate::plugin);
+        let picture = plugin
+            .render("ember")
+            .on(Pattern::Empty)
+            .scene(scene)
+            .time(2.0)
+            .set("Emitter/position", craft_plugin::Value::List(vec![160.0, 40.0, 0.0]))
+            .set("Emitter/speed", 0.0)
+            .set("Physics/floor", floor)
+            .set("Physics/floor_at", craft_plugin::Value::List(vec![160.0, 150.0]))
+            .set("Render/motion_blur", false)
+            .run()
+            .unwrap();
+        lit(&picture).iter().map(|p| p[1]).max().unwrap_or(0)
+    }
+
+    #[test]
+    fn a_camera_move_moves_the_floor_bounce() {
+        let floor_row = |scene: &Scene| scene.project([160.0, 150.0, 0.0]).map_or(f64::NAN, |p| p[1]);
+        let (still, moved) = (camera(0.0), camera(30.0));
+        assert!((floor_row(&still) - floor_row(&moved) - 30.0).abs() < 1e-6);
+        for scene in [still.clone(), moved] {
+            let (row, expected) = (f64::from(lowest_lit_row(scene.clone(), true)), floor_row(&scene));
+            assert!(row >= expected - 2.0 && row <= expected + 6.0, "particles stop at row {row}, the floor is seen at row {expected}");
+        }
+        assert!(f64::from(lowest_lit_row(still.clone(), false)) > floor_row(&still) + 20.0, "without the floor particles fall past it");
     }
 }

@@ -119,6 +119,10 @@ impl<'a> Simulator<'a> {
                 let p = self.mask_point(&mut rng)?;
                 [p[0], p[1], centre[2]]
             }
+            Emitter::Alpha { ref cells, size } => {
+                let cell = cells.get((rng.next() * cells.len() as f32) as usize % cells.len().max(1))?;
+                [cell[0] + rng.next() * size, cell[1] + rng.next() * size, centre[2]]
+            }
         };
         let (u, v) = basis(sim.direction);
         let cone = sim.spread * std::f32::consts::PI;
@@ -171,6 +175,12 @@ impl<'a> Simulator<'a> {
             };
             for ((position, velocity), flow) in p.position.iter_mut().zip(p.velocity).zip(flow) {
                 *position += (velocity + flow) * dt;
+            }
+            if let Some(floor) = sim.floor
+                && p.position[1] > floor.height
+            {
+                p.position[1] = floor.height - (p.position[1] - floor.height) * floor.bounce;
+                p.velocity[1] = -p.velocity[1].abs() * floor.bounce;
             }
             p.position.iter().all(|v| v.is_finite())
         });
@@ -257,6 +267,7 @@ mod tests {
             life: 2.0,
             life_random: 0.0,
             frame_rate: 30.0,
+            floor: None,
         }
     }
 
