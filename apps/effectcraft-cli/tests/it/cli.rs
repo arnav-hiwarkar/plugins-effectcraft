@@ -1298,7 +1298,7 @@ fn probe_bundle(id: &str, permissions: &[&str]) -> PathBuf {
     let bundle = tmp(id);
     std::fs::create_dir_all(&bundle).unwrap();
     std::fs::copy(probe, bundle.join("probe.wasm")).unwrap();
-    let manifest = json!({"id": id, "name": "Probe", "version": "1.0.0", "entry": {"wasm": "probe.wasm"}, "permissions": permissions});
+    let manifest = json!({"id": id, "name": "Probe", "version": "1.0.0", "api": 3, "entry": {"wasm": "probe.wasm"}, "permissions": permissions});
     std::fs::write(bundle.join("plugin.json"), manifest.to_string()).unwrap();
     bundle
 }
