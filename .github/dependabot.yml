@@ -3,6 +3,7 @@ updates:
   # Maintain Rust / Cargo dependencies
   - package-ecosystem: "cargo"
     directory: "/"
+    open-pull-requests-limit: 0
     schedule:
       interval: "daily"
       time: "06:00"
@@ -18,6 +19,7 @@ updates:
   # Maintain GitHub Actions workflows
   - package-ecosystem: "github-actions"
     directory: "/"
+    open-pull-requests-limit: 0
     schedule:
       interval: "daily"
       time: "06:00"
