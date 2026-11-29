@@ -1,3 +1,4 @@
+use craft_plugin::doc_core::NodeRef;
 use craft_plugin::{FrameRequest, Image, Place, Result, Task, host};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -6,8 +7,8 @@ pub const KEY: &str = "track";
 
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 pub struct Request {
-    pub comp: u64,
-    pub layer: u64,
+    pub comp: NodeRef,
+    pub layer: NodeRef,
     pub min: [f64; 2],
     pub max: [f64; 2],
     pub search: f64,
@@ -99,8 +100,8 @@ pub fn track(task: &Task) -> Result<Value> {
     }
     let read = |frame: usize| {
         let time = (request.first + frame as i64) as f64 / request.fps;
-        let (comp, layer) = (Some(request.comp.to_string()), Some(request.layer.to_string()));
-        host::frame(FrameRequest { comp, layer, time, scale: 1.0, ids: true, source: true }).map(|image| Grey::of(&image))
+        let layer = Some(request.layer.0.to_string());
+        host::frame(FrameRequest { scope: Some(request.comp), layer, time, scale: 1.0, ids: true, source: true }).map(|image| Grey::of(&image))
     };
     let start = request.min.map(|v| v.round() as i32);
     let size = [0, 1].map(|i| request.max[i].round() as i32 - start[i]);
@@ -119,6 +120,6 @@ pub fn track(task: &Task) -> Result<Value> {
         points.push([0, 1].map(|i| centre[i] + found[i] - f64::from(start[i])));
     }
     let track = Track { version: 1, start: request.first as f64 / request.fps, fps: request.fps, points };
-    host::set_data(Place::Layer(request.layer), KEY, &serde_json::to_vec(&track)?)?;
+    host::set_data(Place::Layer(request.layer.0), KEY, &serde_json::to_vec(&track)?)?;
     Ok(serde_json::to_value(track)?)
 }

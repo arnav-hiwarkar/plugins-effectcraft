@@ -169,20 +169,20 @@ const STORED_FRAMES: [Stored; 19] = [
     ("curves", "s-curve-red-lift", |p| p.render("curves").set("curves", CURVES)),
     ("ember", "fountain", |p| p.render("ember").time(1.0).set("Physics/turbulence", 300.0)),
     ("ember", "sparks", |p| {
-        let render = p.render("ember").time(0.8).set("Emitter/type", 1.0).set("Emitter/emission", 1.0);
-        render.set("Emitter/rate", 4000.0).set("Particle/shape", 2.0)
+        let render = p.render("ember").time(0.8).set("Emitter/type", "box").set("Emitter/emission", "burst");
+        render.set("Emitter/rate", 4000.0).set("Particle/shape", "spark")
     }),
     ("forge-3d", "layer-only", |p| p.render("forge")),
     ("generate", "ramp-linear", |p| p.render("ramp").size(160, 90)),
-    ("generate", "ramp-radial", |p| p.render("ramp").size(160, 90).set("shape", 1.0)),
+    ("generate", "ramp-radial", |p| p.render("ramp").size(160, 90).set("shape", "radial")),
     ("generate", "field", |p| p.render("field").size(160, 90).set("scale", 24.0)),
     ("generate", "dots", |p| p.render("dots").size(160, 90).set("columns", 3.0).set("rows", 2.0).set("spacing", 40.0).set("radius", 12.0)),
-    ("halo", "sun", |p| p.render("flare").set("look", 1.0)),
-    ("halo", "anamorphic", |p| p.render("flare").set("look", 2.0).set("light", [200.0, 60.0]).set("Streak/size", 150.0)),
-    ("plasma-beam", "default", |p| p.render("beam").set("preset", 0.0)),
-    ("plasma-beam", "electric-distorted", |p| p.render("beam").time(1.25).set("preset", 2.0).set("Distortion/amount", 250.0)),
+    ("halo", "sun", |p| p.render("flare").set("look", "sun")),
+    ("halo", "anamorphic", |p| p.render("flare").set("look", "anamorphic-blue").set("light", [200.0, 60.0]).set("Streak/size", 150.0)),
+    ("plasma-beam", "default", |p| p.render("beam").set("preset", "default")),
+    ("plasma-beam", "electric-distorted", |p| p.render("beam").time(1.25).set("preset", "electric").set("Distortion/amount", 250.0)),
     ("retro", "crt-default", |p| p.render("crt").set("Screen/curvature", 0.1).set("Signal/noise", 0.0)),
-    ("retro", "crt-slot-wide-glow", |p| p.render("crt").set("Mask/mask", 1.0).set("Phosphor Glow/glow_radius", 45.0).set("Signal/noise", 0.0)),
+    ("retro", "crt-slot-wide-glow", |p| p.render("crt").set("Mask/mask", "slot-mask").set("Phosphor Glow/glow_radius", 45.0).set("Signal/noise", 0.0)),
     ("retro", "neon", |p| p.render("neon").set("Bloom/intensity", 3.0)),
 ];
 
@@ -455,7 +455,8 @@ fn beat() -> (App, Built) {
 }
 
 fn analyse(app: &mut App, write: bool) -> Value {
-    let args = json!({"layer": "Beat", "low": 60, "high": 250, "fps": 30, "duration": PULSE_SECONDS, "write": write});
+    let comp = run(app, "comp.info", json!({}))["id"].clone();
+    let args = json!({"comp": comp, "layer": "Beat", "low": 60, "high": 250, "fps": 30, "duration": PULSE_SECONDS, "write": write});
     run(app, "plugin.startTask", json!({"plugin": PULSE, "task": "analyse", "args": args}))
 }
 

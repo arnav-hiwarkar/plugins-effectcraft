@@ -59,12 +59,13 @@ impl Effect for Later {
             return Err("asked to fail".into());
         }
         let later = cx.at(0.75).ok_or("no parameters at 0.75 s")?;
+        let time = cx.time.ok_or("no time")?;
         let seen = json!({
-            "comp_time_at_0_75": later.comp_time,
+            "comp_time_at_0_75": later.time.ok_or("no time at 0.75 s")?.comp_time,
             "seed": cx.seed,
             "pixel_aspect": cx.pixel_aspect.0,
-            "span": cx.span,
-            "comp_duration": cx.comp_duration,
+            "span": time.span,
+            "comp_duration": time.comp_duration,
         });
         host::write_file(Root::Data, "later.json", seen.to_string().as_bytes())
     }
