@@ -12,7 +12,7 @@ use effectcraft_gpu::Gpu;
 const SIZE: [u32; 2] = [1920, 1080];
 const EFFECT: &str = "org.craftkit.halo.flare";
 const TOLERANCE: f32 = 2e-3;
-const LOOKS: [&str; 6] = ["Sun", "Anamorphic Blue", "Warm Studio", "Sci-Fi Ring", "Vintage Zoom", "Night Street"];
+const LOOKS: [&str; 6] = ["sun", "anamorphic-blue", "warm-studio", "sci-fi-ring", "vintage-zoom", "night-street"];
 
 fn gpu() -> Option<&'static Gpu> {
     static GPU: OnceLock<Result<Gpu, String>> = OnceLock::new();
@@ -70,12 +70,12 @@ fn gradient() -> Buf {
     Buf { img, offset: [0.0, 0.0], scale: 1.0 }
 }
 
-fn params(spec: &EffectSpec, values: &[(&str, f64)]) -> Params {
+fn params(spec: &EffectSpec, choices: &[(&str, &str)]) -> Params {
     let size = [f64::from(SIZE[0]), f64::from(SIZE[1])];
     let mut params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), effects::default_value(p, size))).collect() };
-    for (id, value) in values {
+    for (id, option) in choices {
         assert!(params.values.contains_key(*id), "Halo Flares has a parameter {id}");
-        params.values.insert(id.to_string(), Value::Scalar(*value));
+        params.values.insert(id.to_string(), Value::Str(option.to_string()));
     }
     params
 }
@@ -97,9 +97,9 @@ fn every_look_renders_on_the_gpu_as_its_cpu_render_does_at_1080p() {
     let spec = spec();
     let Some(gpu) = gpu() else { return };
     assert!(spec.gpu && gpu.supports_effect(spec.id), "Halo Flares is offered to the GPU");
-    for (n, name) in LOOKS.iter().enumerate() {
-        for (time, blend) in [(0.0, 0.0), (1.7, 1.0)] {
-            let params = params(spec, &[("look", n as f64 + 1.0), ("Composite/blend", blend)]);
+    for name in LOOKS {
+        for (time, blend) in [(0.0, "add"), (1.7, "screen")] {
+            let params = params(spec, &[("look", name), ("Composite/blend", blend)]);
             let start = Instant::now();
             let cpu = effects::apply(spec, &ctx(&params, time), gradient());
             let cpu_ms = start.elapsed().as_secs_f64() * 1000.0;

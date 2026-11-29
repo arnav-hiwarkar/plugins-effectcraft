@@ -43,12 +43,12 @@ pub fn picture(size: [u32; 2]) -> Buf {
     Buf { img, offset: [0.0, 0.0], scale: 1.0 }
 }
 
-pub fn params(spec: &EffectSpec, size: [u32; 2], values: &[(&str, f64)]) -> Params {
+pub fn params(spec: &EffectSpec, size: [u32; 2], values: &[(&str, Value)]) -> Params {
     let layer = size.map(f64::from);
     let mut params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), effects::default_value(p, layer))).collect() };
     for (id, value) in values {
         assert!(params.values.contains_key(*id), "retro has a parameter {id}");
-        params.values.insert(id.to_string(), Value::Scalar(*value));
+        params.values.insert(id.to_string(), value.clone());
     }
     params
 }

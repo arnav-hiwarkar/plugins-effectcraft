@@ -1,4 +1,5 @@
 use effectcraft_engine::effects;
+use effectcraft_engine::keyframe::Value;
 use effectcraft_engine::render::{Accelerator, FxStep};
 use retro_check::engine::{ctx, gpu, params, picture, spec, worst};
 use retro_check::{CRT, NEON};
@@ -6,7 +7,17 @@ use retro_check::{CRT, NEON};
 const SIZE: [u32; 2] = [640, 512];
 const TOLERANCE: f32 = 2e-3;
 
-fn compare(id: &str, cases: &[(&str, Vec<(&str, f64)>, f64)]) {
+fn number(value: f64) -> Value {
+    Value::Scalar(value)
+}
+
+fn choice(id: &str) -> Value {
+    Value::Str(id.into())
+}
+
+type Case<'a> = (&'a str, Vec<(&'a str, Value)>, f64);
+
+fn compare(id: &str, cases: &[Case]) {
     let spec = spec(id);
     let Some(gpu) = gpu() else { return };
     assert!(spec.gpu && gpu.supports_effect(spec.id), "{id} is offered to the GPU");
@@ -27,15 +38,15 @@ fn compare(id: &str, cases: &[(&str, Vec<(&str, f64)>, f64)]) {
 
 #[test]
 fn crt_display_renders_the_same_on_the_gpu_and_the_cpu() {
-    let banded = vec![("Screen/curvature", 0.02), ("Phosphor Glow/glow_radius", 4.0)];
+    let banded = vec![("Screen/curvature", number(0.02)), ("Phosphor Glow/glow_radius", number(4.0))];
     compare(
         CRT,
         &[
             ("default", vec![], 0.0),
             ("banded", banded.clone(), 0.0),
-            ("slot mask in motion", [banded.clone(), vec![("Mask/mask", 1.0), ("Signal/noise", 20.0)]].concat(), 1.3),
-            ("dots", vec![("Mask/mask", 2.0), ("Mask/pitch", 5.0), ("Signal/convergence", -3.5)], 0.4),
-            ("strong curve", vec![("Screen/curvature", 0.25), ("Screen/corner", 0.2), ("Phosphor Glow/glow_radius", 40.0)], 0.0),
+            ("slot mask in motion", [banded.clone(), vec![("Mask/mask", choice("slot-mask")), ("Signal/noise", number(20.0))]].concat(), 1.3),
+            ("dots", vec![("Mask/mask", choice("dots")), ("Mask/pitch", number(5.0)), ("Signal/convergence", number(-3.5))], 0.4),
+            ("strong curve", vec![("Screen/curvature", number(0.25)), ("Screen/corner", number(0.2)), ("Phosphor Glow/glow_radius", number(40.0))], 0.0),
         ],
     );
 }
@@ -46,9 +57,9 @@ fn neon_outline_renders_the_same_on_the_gpu_and_the_cpu() {
         NEON,
         &[
             ("default", vec![], 0.0),
-            ("banded lines only", vec![("Bloom/radius", 6.0), ("lines_only", 1.0)], 0.0),
-            ("alpha, thick, flicker", vec![("Edges/source", 1.0), ("Edges/thickness", 5.0), ("Bloom/flicker", 50.0)], 2.0),
-            ("wide bloom", vec![("Bloom/radius", 70.0), ("Bloom/falloff", 90.0)], 0.0),
+            ("banded lines only", vec![("Bloom/radius", number(6.0)), ("lines_only", number(1.0))], 0.0),
+            ("alpha, thick, flicker", vec![("Edges/source", choice("alpha")), ("Edges/thickness", number(5.0)), ("Bloom/flicker", number(50.0))], 2.0),
+            ("wide bloom", vec![("Bloom/radius", number(70.0)), ("Bloom/falloff", number(90.0))], 0.0),
         ],
     );
 }
