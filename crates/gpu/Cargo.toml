@@ -18,6 +18,7 @@ effectcraft-raster = { workspace = true }
 effectcraft-effects = { workspace = true }
 effectcraft-render = { workspace = true }
 effectcraft-keyframe = { workspace = true }
+craft-plugin-wgpu = { workspace = true }
 wgpu = { workspace = true, features = ["naga-ir"] }
 naga = { version = "30.0.1", features = ["wgsl-in"] }
 bytemuck = { workspace = true }

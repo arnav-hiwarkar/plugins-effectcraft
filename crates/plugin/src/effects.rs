@@ -4,16 +4,12 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
 use craft_plugin::{PixelAspect, Primaries, Shutter, TimeCx, Transfer, WorkingSpace};
-use craft_plugin_host::kernels::{self, Lowered, StepImage};
 use craft_plugin_host::{
-    AuxPlanes, Blend, Call, CallHost, Camera, Channel, Cull, Draw, EffectSpec, Focus, Gradient as WireGradient, Headless, LayerPlacement, Layout, Light,
-    LightKind, MaskPath, Memo, Offer, Param, ParamKind, ParamValues, ParamsAt, Pixels, Place, PlanData, PlanImage, RasterCx, RasterRegistry, Read, Rect, Scene,
-    Value as Wire,
+    AuxPlanes, Call, CallHost, Camera, Channel, EffectSpec, Focus, Gradient as WireGradient, Headless, LayerPlacement, Layout, Light, LightKind, MaskPath,
+    Memo, Offer, Param, ParamKind, ParamValues, ParamsAt, Pixels, Place, RasterCx, RasterRegistry, Read, Rect, Scene, Value as Wire,
 };
 use effectcraft_engine::color::ColorSpace;
-use effectcraft_engine::effects::dynamic::{
-    self, DynamicEffect, DynamicParam, GpuBlend, GpuBytes, GpuCull, GpuDraw, GpuPass, GpuPicture, GpuProgram, GpuSlot, Grid, Planning,
-};
+use effectcraft_engine::effects::dynamic::{self, DynamicEffect, DynamicParam, GpuProgram, Grid, Planning};
 use effectcraft_engine::effects::{Buf, EffectCtx, Image, LayerPixels, MaskShape, Params, SceneLightKind, util};
 use effectcraft_engine::keyframe::{Gradient, Value};
 use effectcraft_engine::project::{ChoiceOption, ParamUi};
@@ -23,7 +19,6 @@ use effectcraft_engine::raster::channels3d::{self, AuxLookup};
 use crate::manage::{Loaded, Plugins, effect_owner};
 
 const PROBE_SIDE: u32 = 256;
-const MAX_STAMPED_FILES: usize = 256;
 const STAMP_LIFETIME: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub(crate) fn effect_id(plugin: &str, effect: &str) -> String {
@@ -132,7 +127,7 @@ fn revision_stamp(loaded: Arc<Loaded>) -> dynamic::StampDyn {
             match *recent {
                 Some((at, stamp)) if at.elapsed() < STAMP_LIFETIME => stamp,
                 _ => {
-                    let stamp = stamp_folders(&folders);
+                    let stamp = crate::stamp::folders(&folders);
                     *recent = Some((std::time::Instant::now(), stamp));
                     stamp
                 }
@@ -142,25 +137,6 @@ fn revision_stamp(loaded: Arc<Loaded>) -> dynamic::StampDyn {
         (files, loaded.plugin.cache_generation()).hash(&mut hasher);
         hasher.finish()
     })
-}
-
-fn stamp_folders(folders: &[std::path::PathBuf]) -> u64 {
-    let mut stamps = Vec::new();
-    let mut pending = folders.to_vec();
-    while let Some(dir) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten().take(MAX_STAMPED_FILES.saturating_sub(stamps.len())) {
-            let Ok(meta) = entry.metadata() else { continue };
-            if meta.is_dir() {
-                pending.push(entry.path());
-            }
-            stamps.push((entry.path(), meta.len(), meta.modified().ok()));
-        }
-    }
-    stamps.sort();
-    let mut hasher = std::hash::DefaultHasher::new();
-    stamps.hash(&mut hasher);
-    hasher.finish()
 }
 
 fn declare(param: &Param) -> DynamicParam {
@@ -791,20 +767,22 @@ fn wire_scene(scene: effectcraft_engine::effects::CompScene) -> Scene {
     Scene { projection: scene.camera, camera_layer: scene.camera_layer, camera, lights: scene.lights.iter().map(light).collect() }
 }
 
-fn layout(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid, aux: &SourceAux) -> Layout {
+type Planned = Result<Layout, craft_plugin_host::PluginError>;
+
+fn layout(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid, aux: &SourceAux) -> Planned {
     staged_layout(loaded, spec, ctx, grid, aux, None)
 }
 
-fn staged_layout(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid, aux: &SourceAux, memo: Option<&Memo>) -> Layout {
+fn staged_layout(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid, aux: &SourceAux, memo: Option<&Memo>) -> Planned {
     let call = Call::Raster(RasterCall::Layout { effect: spec.id.clone(), cx: render_cx(loaded, spec, ctx, grid) });
     let mut host = RenderHost { ctx, grid, spec, aux };
     let layout = match memo {
         Some(memo) => loaded.plugin.call_staged(&call, CallHost::Raster(&mut host), memo),
         None => loaded.plugin.call(&call, None, CallHost::Raster(&mut host)),
     };
-    let mut layout: Layout = layout.unwrap_or_default();
+    let mut layout: Layout = layout?;
     layout.padding = craft_plugin_host::applied_padding(layout.padding, [grid.width, grid.height]);
-    layout
+    Ok(layout)
 }
 
 pub(crate) fn passes_through(spec: &EffectSpec, ctx: &EffectCtx) -> bool {
@@ -818,7 +796,7 @@ fn margin(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, scale: f64) -> Op
         return None;
     }
     let [width, height] = ctx.layer_size.map(|side| (side * scale).ceil().clamp(1.0, f64::from(u32::MAX)) as u32);
-    let layout = layout(loaded, spec, ctx, Grid { width, height, offset: [0.0; 2], scale }, &SourceAux::new());
+    let layout = layout(loaded, spec, ctx, Grid { width, height, offset: [0.0; 2], scale }, &SourceAux::new()).ok()?;
     if layout.reach != Some(0) || layout.maps_input || layout.gpu.is_some_and(|plan| !plan.layers.is_empty()) {
         return None;
     }
@@ -837,7 +815,11 @@ fn shown_area(ctx: &EffectCtx, grid: Grid) -> Option<Rect> {
 
 fn render(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, mut buf: Buf) -> Buf {
     let aux = SourceAux::new();
-    let layout = layout(loaded, spec, ctx, grid_of(&buf), &aux);
+    let (layout, unplanned) = match layout(loaded, spec, ctx, grid_of(&buf), &aux) {
+        Ok(layout) => (layout, None),
+        Err(craft_plugin_host::PluginError::Cancelled) => return buf,
+        Err(why) => (Layout::default(), Some(why.to_string())),
+    };
     if !reads_aux(spec).is_empty() {
         source_aux(&aux, ctx);
     }
@@ -869,7 +851,7 @@ fn render(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, mut buf: Buf) -> 
     }
     let finished_in_bands = passes.is_none() && rendered.is_ok();
     let stopped = dynamic::get(&effect_id(&loaded.bundle.manifest.id, &spec.id)).and_then(|r| r.gpu_stopped.get().map(|why| format!("on the GPU: {why}")));
-    let error = rendered.err().map(|e| e.to_string()).or_else(|| stopped.clone());
+    let error = unplanned.or_else(|| rendered.err().map(|e| e.to_string())).or_else(|| stopped.clone());
     if loaded.report(&spec.id, error.clone())
         && error == stopped
         && let Some(stop) = stopped
@@ -889,109 +871,18 @@ fn gpu_program(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid, 
 }
 
 fn planned(loaded: &Loaded, spec: &EffectSpec, ctx: &EffectCtx, grid: Grid, memo: &Memo) -> Option<GpuProgram> {
-    let layout = staged_layout(loaded, spec, ctx, grid, &SourceAux::new(), Some(memo));
-    let plan = layout.gpu.filter(|plan| plan_runs_on_gpu(spec, plan))?;
-    let [left, top, right, bottom] = layout.padding;
-    let frame = [grid.width.saturating_add(left).saturating_add(right), grid.height.saturating_add(top).saturating_add(bottom)];
-    let refused = plan.validate(frame).and_then(|()| {
-        if plan.sources.is_empty() || spec.reads.contains(&Read::OtherFrames) {
-            Ok(())
-        } else {
-            Err("the plan reads source frames at other times; declare `.reads_other_frames()` on the effect".to_string())
-        }
-    });
-    if let Err(why) = refused {
-        loaded.report(&spec.id, Some(format!("the GPU plan was refused: {why}")));
-        return None;
-    }
-    let slot = |image: PlanImage| match image {
-        PlanImage::Source => GpuSlot::Source,
-        PlanImage::Output => GpuSlot::Output,
-        PlanImage::Scratch(index) => GpuSlot::Scratch(index as usize),
-        PlanImage::Texture(index) => GpuSlot::Texture(index as usize),
-        PlanImage::Layer(index) => GpuSlot::Layer(index as usize),
-        PlanImage::SourceAt(index) => GpuSlot::SourceAt(index as usize),
+    let refused = |why: String| {
+        loaded.report(&spec.id, Some(why));
+        None
     };
-    let draw = |draw: Draw| GpuDraw {
-        vertices: draw.vertices as usize,
-        layout: draw.layout,
-        indices: draw.indices.map(|index| index as usize),
-        instances: draw.instances.map(|index| index as usize),
-        instance_layout: draw.instance_layout,
-        count: draw.count,
-        depth: draw.depth,
-        blend: match draw.blend {
-            Blend::Replace => GpuBlend::Replace,
-            Blend::Over => GpuBlend::Over,
-            Blend::Add => GpuBlend::Add,
-        },
-        cull: match draw.cull {
-            Cull::None => GpuCull::None,
-            Cull::Back => GpuCull::Back,
-            Cull::Front => GpuCull::Front,
-        },
-        clear: draw.clear,
+    let mut layout = match staged_layout(loaded, spec, ctx, grid, &SourceAux::new(), Some(memo)) {
+        Ok(layout) => layout,
+        Err(craft_plugin_host::PluginError::Cancelled) => return None,
+        Err(why) => return refused(why.to_string()),
     };
-    let (lowered, temps) = kernels::lower(&plan, frame);
-    let mut images = plan.images.clone();
-    let first_temp = images.len();
-    images.extend(temps);
-    let place = |image: StepImage| match image {
-        StepImage::Plan(image) => slot(image),
-        StepImage::Temp(index) => GpuSlot::Scratch(first_temp + index),
-    };
-    let passes = lowered
-        .into_iter()
-        .map(|step| match step {
-            Lowered::Plugin(pass) => GpuPass {
-                kernel: pass.kernel.clone(),
-                src: slot(pass.src),
-                aux: pass.aux.map(slot),
-                out: slot(pass.out),
-                f: pass.f.clone(),
-                u: pass.u.clone(),
-                data: Vec::new(),
-                draw: pass.draw.clone().map(draw),
-                host: None,
-            },
-            Lowered::Host(step) => GpuPass {
-                kernel: step.entry.to_string(),
-                src: place(step.src),
-                aux: step.aux.map(place),
-                out: place(step.out),
-                f: step.f,
-                u: step.u,
-                data: step.data,
-                draw: None,
-                host: Some(step.wgsl),
-            },
-        })
-        .collect();
-    let cached = |key: &str| {
-        let bytes = loaded.plugin.cached_in(memo, key);
-        if bytes.is_none() {
-            loaded.report(&spec.id, Some(format!("the GPU plan names {key:?}, which is not in the plugin's cache")));
-        }
-        bytes
-    };
-    let buffers = plan
-        .buffers
-        .into_iter()
-        .enumerate()
-        .map(|(index, data)| {
-            Some(match data {
-                PlanData::Cache(key) => GpuBytes { bytes: cached(&key)?, name: key },
-                PlanData::Floats(values) => GpuBytes { name: format!("#{index}"), bytes: values.iter().flat_map(|v| v.to_le_bytes()).collect() },
-                PlanData::Indices(values) => GpuBytes { name: format!("#{index}"), bytes: values.iter().flat_map(|v| v.to_le_bytes()).collect() },
-            })
-        })
-        .collect::<Option<_>>()?;
-    let textures = plan
-        .textures
-        .into_iter()
-        .map(|texture| Some(GpuPicture { bytes: cached(&texture.key)?, name: texture.key, size: texture.size }))
-        .collect::<Option<_>>()?;
-    Some(GpuProgram { padding: layout.padding, images, buffers, textures, layers: plan.layers, sources: plan.sources, passes })
+    layout.gpu = layout.gpu.filter(|plan| plan_runs_on_gpu(spec, plan));
+    GpuProgram::from_layout(layout, [grid.width, grid.height], spec.reads.contains(&Read::OtherFrames), |key| loaded.plugin.cached_in(memo, key))
+        .unwrap_or_else(refused)
 }
 
 #[cfg(test)]
