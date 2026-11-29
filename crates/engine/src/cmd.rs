@@ -11,6 +11,7 @@ mod animation;
 pub(crate) mod app_more;
 mod autotrace;
 mod batch;
+pub(crate) use batch::atomic;
 mod blender;
 mod camera_cmds;
 mod comp;

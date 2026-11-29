@@ -13,6 +13,7 @@
 mod analysis;
 mod background;
 pub mod cmd;
+pub mod docs;
 mod footage;
 pub mod history;
 mod home;

@@ -78,6 +78,7 @@ fn register(loaded: &Arc<Loaded>) {
             time_dependent: spec.time_dependent,
             reads_other_frames: spec.reads.contains(&Read::OtherFrames),
             reads_comp_scene: spec.reads.contains(&Read::Scene),
+            reads_masks: spec.reads.contains(&Read::Masks),
             reads_param_history: spec.reads.contains(&Read::ParamHistory),
             presets: spec.presets.iter().map(|preset| (preset.name.clone(), preset_values(spec, &preset.values))).collect(),
             revision: loaded.revision,

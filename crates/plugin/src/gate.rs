@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
 use craft_plugin::Form;
-use craft_plugin::doc_core::{NodeRef, Schema, motion};
+use craft_plugin::doc_core::{NodeRef, Schema};
 use craft_plugin_adapter::{AccessTable, Class, UndoGroup};
 use craft_plugin_host::{
     Access, Answer, AudioRequest, CoreCallHost, CoreHost, DocHost, FrameRequest, Permission, PickFile, Pixels, Place, Samples, TimeReadsHost, data,
@@ -75,6 +75,7 @@ fn only_layer(project: &Project, comp: ItemId, layer: LayerId, video: bool) -> R
 pub(crate) struct SessionHost<'a> {
     session: &'a mut Session,
     plugin: &'a Loaded,
+    schema: std::sync::Arc<Schema>,
 }
 
 fn steps(batch: &Value) -> Result<Vec<(&str, &Value)>, String> {
@@ -133,7 +134,7 @@ fn refers_to_a_step(value: Option<&Value>) -> bool {
 
 impl<'a> SessionHost<'a> {
     pub fn new(session: &'a mut Session, plugin: &'a Loaded) -> Self {
-        SessionHost { session, plugin }
+        SessionHost { session, plugin, schema: effectcraft_engine::docs::schema() }
     }
 
     fn confinement(&self) -> Result<Confinement, String> {
@@ -334,28 +335,31 @@ impl CoreHost for SessionHost<'_> {
 
     fn set_data(&mut self, plugin: &str, place: Place, key: &str, value: Option<Vec<u8>>) -> Result<(), String> {
         let label = format!("{} Data", self.plugin.bundle.manifest.name);
-        let held = |found: &effectcraft_engine::project::plugin_data::PluginData| found.get(plugin).map_or(0, data::size);
-        self.session
-            .edit(&label, None, |project, _| {
-                let total =
-                    held(&project.plugin_data) + project.comps().flat_map(|(_, comp)| &comp.layers).map(|layer| held(&layer.plugin_data)).sum::<usize>();
-                let found = match place {
-                    Place::Layer(id) => {
-                        let comp = project.comps().find(|(_, comp)| comp.layer(LayerId(id)).is_some()).map(|(comp, _)| *comp).ok_or(no_layer(id))?;
-                        &mut project.comp_mut(comp).and_then(|comp| comp.layer_mut(LayerId(id))).ok_or(no_layer(id))?.plugin_data
-                    }
-                    _ => &mut project.plugin_data,
-                };
-                let mut keys = found.remove(plugin).unwrap_or_default();
-                let elsewhere = total - data::size(&keys);
-                let written = data::write(&mut keys, elsewhere, key, value.map(Into::into));
-                if !keys.is_empty() {
-                    found.insert(plugin.to_string(), keys);
-                }
-                written.map_err(EngineError::Other)
-            })
-            .map_err(|e| e.to_string())
+        write_data(self.session, &label, plugin, place, key, value)
     }
+}
+
+fn write_data(session: &mut Session, label: &str, plugin: &str, place: Place, key: &str, value: Option<Vec<u8>>) -> Result<(), String> {
+    let held = |found: &effectcraft_engine::project::plugin_data::PluginData| found.get(plugin).map_or(0, data::size);
+    session
+        .edit(label, None, |project, _| {
+            let total = held(&project.plugin_data) + project.comps().flat_map(|(_, comp)| &comp.layers).map(|layer| held(&layer.plugin_data)).sum::<usize>();
+            let found = match place {
+                Place::Layer(id) => {
+                    let comp = project.comps().find(|(_, comp)| comp.layer(LayerId(id)).is_some()).map(|(comp, _)| *comp).ok_or(no_layer(id))?;
+                    &mut project.comp_mut(comp).and_then(|comp| comp.layer_mut(LayerId(id))).ok_or(no_layer(id))?.plugin_data
+                }
+                _ => &mut project.plugin_data,
+            };
+            let mut keys = found.remove(plugin).unwrap_or_default();
+            let elsewhere = total - data::size(&keys);
+            let written = data::write(&mut keys, elsewhere, key, value.map(Into::into));
+            if !keys.is_empty() {
+                found.insert(plugin.to_string(), keys);
+            }
+            written.map_err(EngineError::Other)
+        })
+        .map_err(|e| e.to_string())
 }
 
 impl SessionHost<'_> {
@@ -391,33 +395,30 @@ impl TimeReadsHost for SessionHost<'_> {
     }
 }
 
-/// The document profile, answered minimally until EffectCraft's schema table (S-DOCe): the motion schema, a comp or
-/// layer node by its number, and no reads or edits yet.
+/// The document profile, answered from the engine's node table (`effectcraft_engine::docs`): a node's number is
+/// the project's own id for it.
 impl DocHost for SessionHost<'_> {
     fn schema(&self) -> &Schema {
-        doc_schema()
+        &self.schema
     }
 
     fn kind_of(&self, node: NodeRef) -> Option<String> {
-        let project = &self.session.project;
-        if project.comps().any(|(comp, _)| comp.0 == node.0) {
-            return Some(motion::COMP.into());
-        }
-        project.comps().any(|(_, comp)| comp.layer(LayerId(node.0)).is_some()).then(|| motion::LAYER.into())
+        effectcraft_engine::docs::kind_of(&self.session.project, node).map(str::to_string)
     }
 
-    fn read(&mut self, _reads: &[craft_plugin::doc_core::DocRead]) -> Result<Vec<craft_plugin::doc_core::DocInfo>, String> {
-        Err("EffectCraft answers document reads once its schema table lands".into())
+    fn read(&mut self, reads: &[craft_plugin::doc_core::DocRead]) -> Result<Vec<craft_plugin::doc_core::DocInfo>, String> {
+        reads.iter().map(|read| effectcraft_engine::docs::read(self.session, None, read)).collect()
     }
 
-    fn edit(&mut self, _edit: &craft_plugin::doc_core::DocEdit) -> Result<Vec<craft_plugin::doc_core::DocMade>, String> {
-        Err("EffectCraft answers document edits once its schema table lands".into())
+    fn edit(&mut self, edit: &craft_plugin::doc_core::DocEdit) -> Result<Vec<craft_plugin::doc_core::DocMade>, String> {
+        let label = format!("{} Data", self.plugin.bundle.manifest.name);
+        let mut data = |session: &mut Session, layer: Option<LayerId>, key: &str, value: Option<&[u8]>| {
+            let (plugin, key) = key.split_once('/').ok_or("a data key names its plugin")?;
+            let place = layer.map_or(Place::Project, |layer| Place::Layer(layer.0));
+            write_data(session, &label, plugin, place, key, value.map(<[u8]>::to_vec))
+        };
+        effectcraft_engine::docs::edit(self.session, edit, &mut data)
     }
-}
-
-pub(crate) fn doc_schema() -> &'static Schema {
-    static SCHEMA: OnceLock<Schema> = OnceLock::new();
-    SCHEMA.get_or_init(|| motion::schema("effectcraft"))
 }
 
 impl CoreCallHost for SessionHost<'_> {

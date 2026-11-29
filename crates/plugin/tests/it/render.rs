@@ -765,3 +765,22 @@ fn plugin_mask_coverage_equals_the_layer_mask_cut() {
     assert!(bitten > 50, "the first mask alone still covers what the second cuts away: {bitten} pixels");
     assert!(first.iter().zip(&cut).all(|(first, cut)| *first + 0.01 >= *cut), "and covers at least the combined cut everywhere");
 }
+
+#[test]
+fn a_plugin_that_reads_masks_is_not_masked_twice() {
+    let mut app = app("test.render-self-mask", &[]);
+    let mut run = |id: &str, params: serde_json::Value| app.session.execute(id, params).unwrap_or_else(|error| panic!("{id}: {error}"));
+    run("layer.newSolid", json!({"name": "White", "color": "#ffffff", "width": 64, "height": 36}));
+    run("layer.addMask", json!({"shape": "rect", "rect": [0, 0, 64, 36]}));
+    run("prop.set", json!({"path": "masks/#1/opacity", "value": 50.0}));
+    let centre = |app: &App| {
+        let image = frame(app, None);
+        image.data[(image.height / 2 * image.width + image.width / 2) as usize][3]
+    };
+    let cut = centre(&app);
+    assert!((cut - 0.5).abs() < 0.02, "the layer's own mask cuts it to half: {cut}");
+
+    app.session.execute("effect.apply", json!({"effect": "test.render-self-mask.self-mask"})).unwrap();
+    let once = centre(&app);
+    assert!((once - 0.5).abs() < 0.02, "an effect that applies the masks itself is not masked first as well: {once}, not {}", cut * cut);
+}
