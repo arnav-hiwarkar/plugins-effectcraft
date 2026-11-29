@@ -59,26 +59,21 @@ fn before_bundle() -> &'static Path {
     path
 }
 
-fn loaded() {
-    static LOADED: OnceLock<()> = OnceLock::new();
-    LOADED.get_or_init(|| {
-        let config = crate::process_dir::ProcessDir::new().path().to_path_buf();
-        let mut session = effectcraft_host::session();
-        let plugins = effectcraft_plugin::install(&mut session, Some(&config));
-        plugins.load_for_session(bundle()).expect("Lumen Glow loads");
-        plugins.load_for_session(before_bundle()).expect("Lumen Glow as built before host kernels loads");
-        Box::leak(Box::new(session));
-    });
+struct Loaded {
+    _session: effectcraft_engine::Session,
+    spec: &'static EffectSpec,
+    before: &'static EffectSpec,
 }
 
-fn spec() -> &'static EffectSpec {
-    loaded();
-    effects::find(EFFECT).expect("Lumen Glow registered its effect")
-}
-
-fn before_spec() -> &'static EffectSpec {
-    loaded();
-    effects::find(&format!("{BEFORE}.glow")).expect("the old Lumen Glow registered its effect")
+fn loaded() -> Loaded {
+    let config = crate::process_dir::ProcessDir::new().path().to_path_buf();
+    let mut session = effectcraft_host::session();
+    let plugins = effectcraft_plugin::install(&mut session, Some(&config));
+    plugins.load_for_session(bundle()).expect("Lumen Glow loads");
+    plugins.load_for_session(before_bundle()).expect("Lumen Glow as built before host kernels loads");
+    let spec = effects::find(EFFECT).expect("Lumen Glow registered its effect");
+    let before = effects::find(&format!("{BEFORE}.glow")).expect("the old Lumen Glow registered its effect");
+    Loaded { _session: session, spec, before }
 }
 
 fn picture() -> Buf {
@@ -159,7 +154,8 @@ fn cases() -> [(&'static str, Vec<(&'static str, f64)>); 10] {
 #[test]
 fn lumen_glow_on_host_kernels_matches_the_build_before_them_and_that_build_still_renders() {
     let _shared = crate::shared();
-    let (spec, before) = (spec(), before_spec());
+    let lumen = loaded();
+    let (spec, before) = (lumen.spec, lumen.before);
     for (name, values) in cases() {
         let params = params(spec, &values);
         let new = effects::apply(spec, &ctx(&params), picture());
@@ -177,7 +173,8 @@ fn lumen_glow_on_host_kernels_matches_the_build_before_them_and_that_build_still
 #[test]
 fn negative_colour_screens_and_encodes_as_the_build_before_host_kernels_did() {
     let _shared = crate::shared();
-    let (spec, before) = (spec(), before_spec());
+    let lumen = loaded();
+    let (spec, before) = (lumen.spec, lumen.before);
     let flat = |pixel: [f32; 4]| Buf { img: Image { width: 32, height: 32, data: vec![pixel; 32 * 32] }, offset: [0.0, 0.0], scale: 1.0 };
     let plain = [("Glow/radius", 1.0), ("Glow/threshold", 0.0), ("Output/gamma", 0.0)];
     let screen: Vec<(&str, f64)> = plain.iter().copied().chain([("Output/blend", 1.0)]).collect();
@@ -195,7 +192,8 @@ fn negative_colour_screens_and_encodes_as_the_build_before_host_kernels_did() {
 #[test]
 fn a_frame_as_wide_as_the_app_grows_one_glows_at_the_largest_radius_on_the_cpu_and_the_gpu() {
     let _shared = crate::shared();
-    let spec = spec();
+    let lumen = loaded();
+    let spec = lumen.spec;
     let mut img = Image::new(16384, 1);
     img.set(8000, 0, [4.0, 4.0, 4.0, 1.0]);
     let params = params_for(spec, [16384, 1], &[("Glow/radius", 3000.0)]);
@@ -213,7 +211,8 @@ fn a_frame_as_wide_as_the_app_grows_one_glows_at_the_largest_radius_on_the_cpu_a
 #[test]
 fn a_stored_radius_of_zero_asks_for_no_padding() {
     let _shared = crate::shared();
-    let spec = spec();
+    let lumen = loaded();
+    let spec = lumen.spec;
     let params = params(spec, &[("Glow/radius", 0.0)]);
     let out = effects::apply(spec, &ctx(&params), picture());
     assert_eq!((out.offset, out.img.width, out.img.height), ([0.0, 0.0], SIZE[0], SIZE[1]));
@@ -223,7 +222,8 @@ fn a_stored_radius_of_zero_asks_for_no_padding() {
 #[test]
 fn lumen_glow_renders_on_the_gpu_as_its_cpu_render_does() {
     let _shared = crate::shared();
-    let spec = spec();
+    let lumen = loaded();
+    let spec = lumen.spec;
     let Some(gpu) = gpu() else { return };
     assert!(spec.gpu && gpu.supports_effect(spec.id), "Lumen Glow is offered to the GPU");
     for (name, values) in cases() {
@@ -244,7 +244,8 @@ const POINT: u32 = 257;
 const CENTRE: usize = POINT as usize / 2;
 
 fn glow(values: &[(&str, f64)], img: Image, scale: f64, layer: u32) -> Image {
-    let spec = spec();
+    let lumen = loaded();
+    let spec = lumen.spec;
     let base = [("Output/view", 1.0), ("Output/dither", 0.0)];
     let values: Vec<(&str, f64)> = base.iter().chain(values).copied().collect();
     let params = params_for(spec, [layer; 2], &values);
