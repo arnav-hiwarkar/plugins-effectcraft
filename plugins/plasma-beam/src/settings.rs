@@ -1,13 +1,13 @@
 use craft_plugin::math::{exp2, ln};
 use std::f32::consts::LOG2_E;
 
-use craft_plugin::Cx;
+use craft_plugin::{Cx, WorkingSpace};
 
-use crate::look::{LOOKS, Look};
+use crate::look::{self, Look};
 use crate::noise::{self, Fractal};
 use crate::path::{Path, Point};
-use crate::shade::{self, Composite, Shading};
-use crate::spec::{CoreControls, DistortionControls, FlickerControls, GlowControls, PRESET, RenderControls};
+use crate::shade::{self, Shading};
+use crate::spec::{ColourFrom, CoreControls, CoreType, DistortionControls, FlickerControls, GlowControls, PRESET, RenderControls};
 
 const VISIBLE_ENERGY: f32 = 0.004;
 const MAX_REACH: f32 = 600.0;
@@ -75,12 +75,13 @@ impl Settings {
     pub fn read(cx: &Cx) -> Settings {
         let core = CoreControls::read(cx);
         let glow_controls = GlowControls::read(cx);
-        let look = &LOOKS[cx.index(PRESET).min(LOOKS.len() - 1)];
+        let look = look::named(cx.text(PRESET));
+        let layer_time = cx.time.map_or(0.0, |now| now.time) as f32;
         let scale = (cx.scale as f32).max(1e-3);
         let seed = noise::mix(cx.instance as u32, (cx.instance >> 32) as u32);
         let source = match core.kind {
-            0 => Source::TwoPoints([point(core.start), point(core.end)]),
-            _ => Source::Masks,
+            CoreType::TwoPoints => Source::TwoPoints([point(core.start), point(core.end)]),
+            CoreType::LayerMasks => Source::Masks,
         };
         let core_radius = 0.5 * number(core.size).max(0.0) * look.core_width * scale;
         let shape = Shape {
@@ -89,10 +90,10 @@ impl Settings {
             taper: [ratio(core.start_size), ratio(core.end_size)],
             trim: [ratio(core.start_offset).min(1.0), ratio(core.end_offset).min(1.0)],
         };
-        let motion = motion(look, &DistortionControls::read(cx), scale, cx.time as f32, seed);
+        let motion = motion(look, &DistortionControls::read(cx), scale, layer_time, seed);
         let glow = bands(look, &glow_controls, scale);
         let reach = glow.iter().map(visible_radius).fold(0.0, f32::max) + motion.core_amplitude.max(motion.glow_amplitude) + core_radius;
-        let flicker = flicker(look, &FlickerControls::read(cx), cx.time as f32, seed);
+        let flicker = flicker(look, &FlickerControls::read(cx), layer_time, seed);
         Settings {
             source,
             shape,
@@ -100,7 +101,7 @@ impl Settings {
             glow,
             reach: reach.min(MAX_REACH * scale),
             strands: look.strands.max(1),
-            shading: shading(look, &glow_controls, &RenderControls::read(cx), core.brightness, flicker),
+            shading: shading(look, &glow_controls, &RenderControls::read(cx), core.brightness, flicker, cx.space),
         }
     }
 
@@ -156,11 +157,11 @@ fn flicker(look: &Look, controls: &FlickerControls, time: f32, seed: u32) -> f32
     1.0 - amount * (0.5 + 0.5 * wave).clamp(0.0, 1.0)
 }
 
-fn shading(look: &Look, glow: &GlowControls, render: &RenderControls, core_brightness: f64, flicker: f32) -> Shading {
+fn shading(look: &Look, glow: &GlowControls, render: &RenderControls, core_brightness: f64, flicker: f32, space: WorkingSpace) -> Shading {
     let palette = look.palette;
     let base = match glow.colour_source {
-        0 => palette.colour,
-        _ => {
+        ColourFrom::Preset => palette.colour,
+        ColourFrom::Custom => {
             let c = glow.colour;
             [c[0], c[1], c[2]].map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 })
         }
@@ -169,11 +170,15 @@ fn shading(look: &Look, glow: &GlowControls, render: &RenderControls, core_brigh
     let outer = shade::rotate_hue(base, palette.outer_hue);
     let energy = flicker * LOG2_E;
     let core_gain = look.core_gain * ratio(core_brightness) * flicker;
+    let in_space = |[r, g, b]: shade::Rgb| {
+        let [r, g, b, _] = space.of_srgb([r, g, b, 1.0]);
+        [r, g, b]
+    };
     Shading {
-        inner: inner.map(|c| c * energy),
-        outer: outer.map(|c| c * energy),
-        core: shade::mix([1.0; 3], inner, palette.core_tint).map(|c| c * core_gain),
-        composite: Composite::from_index(render.composite),
+        inner: in_space(inner).map(|c| c * energy),
+        outer: in_space(outer).map(|c| c * energy),
+        core: in_space(shade::mix([1.0; 3], inner, palette.core_tint)).map(|c| c * core_gain),
+        composite: render.composite,
         alpha_boost: ratio(render.alpha_boost),
     }
 }

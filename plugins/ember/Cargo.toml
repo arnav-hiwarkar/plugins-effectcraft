@@ -8,11 +8,11 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-craft-plugin = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "c562077d41b3935ae0dee23e66b10068b1f3e5a3" }
+craft-plugin = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "d5f729f1f58ccb5fa1136c47853902b8a1d85289" }
 
 [dev-dependencies]
-craft-plugin-host = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "c562077d41b3935ae0dee23e66b10068b1f3e5a3", features = ["testing"] }
-craft-plugin-helper = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "c562077d41b3935ae0dee23e66b10068b1f3e5a3" }
+craft-plugin-host = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "d5f729f1f58ccb5fa1136c47853902b8a1d85289", features = ["testing"] }
+craft-plugin-helper = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "d5f729f1f58ccb5fa1136c47853902b8a1d85289" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [profile.release]

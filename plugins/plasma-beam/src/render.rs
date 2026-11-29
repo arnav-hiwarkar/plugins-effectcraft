@@ -62,9 +62,13 @@ pub fn render(settings: &Settings, paths: &[Path], size: [usize; 2], frame: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craft_plugin::{Cx, ParamKind, RenderCx, Value};
+    use craft_plugin::{Cx, ParamKind, RasterCx, TimeCx, Value, WorkingSpace};
 
-    fn settings(overrides: &[(&str, f64)]) -> Settings {
+    fn settings(overrides: &[(&str, &str)]) -> Settings {
+        settings_in(WorkingSpace::default(), overrides)
+    }
+
+    fn settings_in(space: WorkingSpace, overrides: &[(&str, &str)]) -> Settings {
         let size = [160.0, 90.0];
         let mut params: std::collections::BTreeMap<String, Value> = crate::spec::effect()
             .params
@@ -72,7 +76,7 @@ mod tests {
             .filter_map(|p| {
                 let value = match p.kind {
                     ParamKind::Slider { default, .. } | ParamKind::Percent { default, .. } => Value::Number(default),
-                    ParamKind::Popup { default, .. } => Value::Number(f64::from(default)),
+                    ParamKind::Choice { default, .. } => Value::Text(default),
                     ParamKind::Point { default } => Value::List(vec![default[0] * size[0], default[1] * size[1]]),
                     ParamKind::Color { default } => Value::List(default.to_vec()),
                     _ => return None,
@@ -80,8 +84,9 @@ mod tests {
                 Some((p.id, value))
             })
             .collect();
-        params.extend(overrides.iter().map(|(id, v)| (id.to_string(), Value::Number(*v))));
-        let cx = RenderCx { params, time: 1.25, scale: 1.0, size: [160, 90], instance: 7, ..Default::default() };
+        params.extend(overrides.iter().map(|(id, v)| (id.to_string(), Value::Text(v.to_string()))));
+        let cx =
+            RasterCx { params, time: Some(TimeCx { time: 1.25, ..Default::default() }), scale: 1.0, size: [160, 90], instance: 7, space, ..Default::default() };
         Settings::read(&Cx::new(cx))
     }
 
@@ -110,7 +115,7 @@ mod tests {
         let two_points = settings(&[]);
         let beam = [Path::new(vec![[16.0, 20.0], [150.0, 70.0]], false)];
         let mask = [Path::new(vec![[30.0, 10.0], [130.0, 25.0], [110.0, 80.0], [40.0, 60.0]], true)];
-        for (settings, paths) in [(&two_points, &beam[..]), (&settings(&[("preset", 2.0)]), &mask[..])] {
+        for (settings, paths) in [(&two_points, &beam[..]), (&settings(&[("preset", "electric")]), &mask[..])] {
             let whole = rendered(settings, paths);
             assert!(whole.iter().any(|p| *p != [0.25, 0.5, 0.75, 1.0]));
             assert_eq!(banded(settings, paths, &cuts), whole);
@@ -126,9 +131,9 @@ mod tests {
             Path::new(vec![[f32::NAN, 1.0], [10.0, 10.0]], false),
             Path::new(vec![[-5000.0, 45.0], [5000.0, 45.0]], false),
         ];
-        for preset in 0..crate::look::LOOKS.len() {
-            let pixels = rendered(&settings(&[("preset", preset as f64)]), &paths);
-            assert!(pixels.iter().flatten().all(|v| v.is_finite()), "preset {preset}");
+        for look in &crate::look::LOOKS {
+            let pixels = rendered(&settings(&[("preset", look.id)]), &paths);
+            assert!(pixels.iter().flatten().all(|v| v.is_finite()), "preset {}", look.id);
         }
     }
 
@@ -139,8 +144,15 @@ mod tests {
     }
 
     #[test]
+    fn the_glow_colour_is_converted_into_a_linear_working_space() {
+        let (encoded, linear) = (settings(&[]).shading.outer, settings_in(WorkingSpace::from(true), &[]).shading.outer);
+        assert!(linear[0] < encoded[0] && linear[1] < encoded[1], "the sRGB glow {encoded:?} is darker as linear light: {linear:?}");
+        assert!((linear[2] - encoded[2]).abs() < 1e-6, "full blue is the same in both");
+    }
+
+    #[test]
     fn on_black_replaces_the_source_everywhere() {
-        let pixels = rendered(&settings(&[("Render/composite", 3.0)]), &[]);
+        let pixels = rendered(&settings(&[("Render/composite", "on-black")]), &[]);
         assert!(pixels.iter().all(|p| *p == [0.0, 0.0, 0.0, 1.0]));
     }
 }

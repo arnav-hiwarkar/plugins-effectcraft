@@ -1,7 +1,6 @@
 use craft_plugin::prelude::*;
 
-pub const BLEND_MODES: [&str; 2] = ["Add", "Screen"];
-pub const VIEWS: [&str; 3] = ["Final", "Glow Only", "Glow Source"];
+use crate::settings::{Blend, View};
 
 const WARM: [f64; 4] = [1.0, 0.62, 0.28, 1.0];
 const EMBER: [f64; 4] = [1.0, 0.32, 0.06, 1.0];
@@ -32,8 +31,8 @@ pub fn spec() -> EffectSpec {
         .group(
             "Output",
             [
-                Param::popup("blend", "Blend", &BLEND_MODES, 0),
-                Param::popup("view", "View", &VIEWS, 0),
+                Param::choice_of("blend", "Blend", Blend::Add),
+                Param::choice_of("view", "View", View::Final),
                 Param::percent("source_opacity", "Source Opacity", 100.0),
                 Param::percent("glow_opacity", "Glow Opacity", 100.0),
                 Param::checkbox("gamma", "Gamma Correct", true),

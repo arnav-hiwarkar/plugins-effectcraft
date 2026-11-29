@@ -1,4 +1,7 @@
+use craft_plugin::Options;
 use craft_plugin_host::testing::{Picture, TestPlugin};
+
+use crate::Method;
 
 const SIZE: [u32; 2] = [128, 64];
 const SIDE: f32 = 24.0;
@@ -43,13 +46,14 @@ fn best_fit(picture: &Picture) -> (f32, f32) {
 #[test]
 fn the_motion_vector_midpoint_of_a_moving_square_lands_within_a_pixel_of_halfway_and_frame_blending_does_not() {
     let plugin = TestPlugin::of(crate::plugin);
-    let render = |method: f64| {
-        let picture = plugin.render("timewarp").input(scene(0.0)).source_at(frame_at).set("speed", 0.5).set("method", method).time(3.0 / 30.0).run().unwrap();
+    let render = |method: Method| {
+        let picture =
+            plugin.render("timewarp").input(scene(0.0)).source_at(frame_at).set("speed", 0.5).set("method", method.id()).time(3.0 / 30.0).run().unwrap();
         best_fit(&picture)
     };
-    let (left, error) = render(0.0);
+    let (left, error) = render(Method::MotionVectors);
     assert!((left - 44.0).abs() <= 1.0 && error < 0.05, "motion vectors put the square at {left} with mean error {error}");
-    let (_, blended) = render(1.0);
+    let (_, blended) = render(Method::FrameBlend);
     assert!(blended > 3.0 * error, "frame blending leaves two half squares: mean error {blended} against {error}");
 }
 
@@ -64,10 +68,10 @@ fn a_whole_source_frame_is_shown_unchanged() {
 fn both_neighbouring_frames_of_a_dci_4k_layer_fit_the_plan_budget() {
     let plugin = TestPlugin::of(crate::plugin);
     let dci = [4096, 2160];
-    for (method, time) in [(0.0, 3.0 / 30.0), (1.0, 3.0 / 30.0), (0.0, 4.0 / 30.0)] {
-        let layout = plugin.render("timewarp").size(dci[0], dci[1]).set("speed", 0.5).set("method", method).time(time).layout().unwrap();
+    for (method, time) in [(Method::MotionVectors, 3.0 / 30.0), (Method::FrameBlend, 3.0 / 30.0), (Method::MotionVectors, 4.0 / 30.0)] {
+        let layout = plugin.render("timewarp").size(dci[0], dci[1]).set("speed", 0.5).set("method", method.id()).time(time).layout().unwrap();
         let plan = layout.gpu.expect("a plan");
-        assert_eq!(plan.validate(dci), Ok(()), "method {method} at {time}");
+        assert_eq!(plan.validate(dci), Ok(()), "method {method:?} at {time}");
     }
 }
 

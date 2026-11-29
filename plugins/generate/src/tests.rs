@@ -1,3 +1,4 @@
+use craft_plugin::WorkingSpace;
 use craft_plugin_host::assert_frame;
 use craft_plugin_host::testing::TestPlugin;
 
@@ -10,7 +11,7 @@ fn the_linear_ramp_matches_its_stored_frame() {
 #[test]
 fn the_radial_ramp_matches_its_stored_frame() {
     let plugin = TestPlugin::of(crate::plugin);
-    assert_frame!(plugin.render("ramp").size(160, 90).set("shape", 1.0), "ramp-radial");
+    assert_frame!(plugin.render("ramp").size(160, 90).set("shape", "radial"), "ramp-radial");
 }
 
 #[test]
@@ -23,6 +24,17 @@ fn the_noise_field_matches_its_stored_frame() {
 fn the_dots_match_their_stored_frame() {
     let plugin = TestPlugin::of(crate::plugin);
     assert_frame!(plugin.render("dots").size(160, 90).set("columns", 3.0).set("rows", 2.0).set("spacing", 40.0).set("radius", 12.0), "dots");
+}
+
+#[test]
+fn a_tint_is_converted_into_a_linear_working_space() {
+    let plugin = TestPlugin::of(crate::plugin);
+    let dot = |space: WorkingSpace| {
+        plugin.render("dots").size(160, 90).set("columns", 1.0).set("rows", 1.0).set("radius", 10.0).working_space(space).run().unwrap().at(80, 45)
+    };
+    let (encoded, linear) = (dot(WorkingSpace::from(false)), dot(WorkingSpace::from(true)));
+    assert_eq!((encoded[0], linear[0]), (1.0, 1.0), "full red is the same in both");
+    assert!(linear[1] < encoded[1] && linear[2] < encoded[2], "the sRGB tint {encoded:?} is darker as linear light: {linear:?}");
 }
 
 #[test]

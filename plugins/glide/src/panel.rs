@@ -1,10 +1,9 @@
-use craft_plugin::{AppEvent, Canvas, Paint, Panel, Pointer, PointerPhase, Topic, Ui};
+use craft_plugin::{AppEvent, Canvas, Paint, Panel, Pointer, PointerPhase, Root, Topic, Ui, host};
 
 use crate::apply::{self, APPLY_LABEL};
-use crate::bridge::Host;
 use crate::curve::{Curve, Handle, Y_MAX, Y_MIN};
 use crate::presets::{self, BUILTIN, PRESETS_FILE, Preset};
-use crate::shared;
+use crate::shared::Shared;
 
 const EDITOR_PAD: f32 = 14.0;
 const EDITOR_MIN: f32 = 180.0;
@@ -138,8 +137,8 @@ fn same_curve(a: Curve, b: Curve) -> bool {
     [(a.x1, b.x1), (a.y1, b.y1), (a.x2, b.x2), (a.y2, b.y2)].iter().all(|(p, q)| (p - q).abs() < 1e-6)
 }
 
-pub struct GlidePanel<H> {
-    host: H,
+pub struct GlidePanel {
+    shared: Shared,
     pub curve: Curve,
     pub drag: HandleDrag,
     pub auto_apply: bool,
@@ -149,10 +148,10 @@ pub struct GlidePanel<H> {
     presets_loaded: bool,
 }
 
-impl<H: Host> GlidePanel<H> {
-    pub fn new(host: H) -> Self {
+impl GlidePanel {
+    pub fn new(shared: Shared) -> Self {
         GlidePanel {
-            host,
+            shared,
             curve: Curve::DEFAULT,
             drag: HandleDrag::default(),
             auto_apply: false,
@@ -167,7 +166,7 @@ impl<H: Host> GlidePanel<H> {
         if std::mem::replace(&mut self.presets_loaded, true) {
             return;
         }
-        if let Ok(bytes) = self.host.read_data(PRESETS_FILE) {
+        if let Ok(bytes) = host::read_file(Root::Data, PRESETS_FILE) {
             match presets::decode(&bytes) {
                 Ok(saved) => self.user_presets = saved,
                 Err(message) => self.status = message,
@@ -176,11 +175,12 @@ impl<H: Host> GlidePanel<H> {
     }
 
     fn apply(&mut self) {
-        self.status = apply::apply(&self.host, self.curve, APPLY_LABEL).unwrap_or_else(|message| message);
+        let applied = self.shared.selected().and_then(|keys| apply::apply(&keys, self.curve, APPLY_LABEL));
+        self.status = applied.unwrap_or_else(|message| message);
     }
 
     fn read_selection(&mut self) {
-        self.status = match apply::read(&self.host) {
+        self.status = match self.shared.selected().and_then(|keys| apply::read(&keys)) {
             Ok((curve, property)) => {
                 self.curve = curve;
                 format!("Read {} from {property}", curve.css())
@@ -206,7 +206,7 @@ impl<H: Host> GlidePanel<H> {
     }
 
     fn store_presets(&mut self, done: String) {
-        self.status = match presets::encode(&self.user_presets).and_then(|bytes| self.host.write_data(PRESETS_FILE, &bytes)) {
+        self.status = match presets::encode(&self.user_presets).and_then(|bytes| host::write_file(Root::Data, PRESETS_FILE, &bytes).map_err(|error| error.0)) {
             Ok(()) => done,
             Err(message) => format!("Presets could not be saved: {message}"),
         };
@@ -330,7 +330,7 @@ impl<H: Host> GlidePanel<H> {
     }
 }
 
-impl<H: Host + Send + 'static> Panel for GlidePanel<H> {
+impl Panel for GlidePanel {
     fn ui(&mut self, ui: &mut Ui) {
         self.load_presets_once();
         self.follow_selection(ui);
@@ -340,6 +340,8 @@ impl<H: Host + Send + 'static> Panel for GlidePanel<H> {
         ui.separator();
         self.builtin_grid(ui);
         self.user_section(ui);
-        shared::publish(self.curve);
+        if let Err(message) = self.shared.publish(self.curve) {
+            self.status = message;
+        }
     }
 }

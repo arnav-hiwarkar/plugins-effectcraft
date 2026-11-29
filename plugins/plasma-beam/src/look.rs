@@ -37,6 +37,7 @@ pub struct Palette {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
+    pub id: &'static str,
     pub name: &'static str,
     pub palette: Palette,
     pub core_gain: f32,
@@ -73,6 +74,7 @@ const CALM: Distortion = Distortion {
 
 pub const LOOKS: [Look; 8] = [
     Look {
+        id: "default",
         name: "Default",
         palette: Palette { colour: [0.15, 0.45, 1.0], inner_hue: 0.0, outer_hue: 0.0, inner_white: 0.35, core_tint: 0.05 },
         core_gain: 1.6,
@@ -83,6 +85,7 @@ pub const LOOKS: [Look; 8] = [
         flicker: Flicker { amount: 0.05, rate: 4.0 },
     },
     Look {
+        id: "neon",
         name: "Neon",
         palette: Palette { colour: [1.0, 0.12, 0.6], inner_hue: 0.0, outer_hue: -10.0, inner_white: 0.2, core_tint: 0.45 },
         core_gain: 1.3,
@@ -93,6 +96,7 @@ pub const LOOKS: [Look; 8] = [
         flicker: Flicker { amount: 0.12, rate: 9.0 },
     },
     Look {
+        id: "electric",
         name: "Electric",
         palette: Palette { colour: [0.25, 0.45, 1.0], inner_hue: 0.0, outer_hue: 8.0, inner_white: 0.25, core_tint: 0.0 },
         core_gain: 2.0,
@@ -115,6 +119,7 @@ pub const LOOKS: [Look; 8] = [
         flicker: Flicker { amount: 0.45, rate: 14.0 },
     },
     Look {
+        id: "fire",
         name: "Fire",
         palette: Palette { colour: [1.0, 0.35, 0.06], inner_hue: 22.0, outer_hue: -12.0, inner_white: 0.25, core_tint: 0.35 },
         core_gain: 1.5,
@@ -137,6 +142,7 @@ pub const LOOKS: [Look; 8] = [
         flicker: Flicker { amount: 0.18, rate: 7.0 },
     },
     Look {
+        id: "plasma",
         name: "Plasma",
         palette: Palette { colour: [0.75, 0.2, 1.0], inner_hue: 40.0, outer_hue: -30.0, inner_white: 0.3, core_tint: 0.15 },
         core_gain: 1.7,
@@ -159,6 +165,7 @@ pub const LOOKS: [Look; 8] = [
         flicker: Flicker { amount: 0.08, rate: 3.0 },
     },
     Look {
+        id: "portal",
         name: "Portal",
         palette: Palette { colour: [0.1, 0.8, 1.0], inner_hue: -15.0, outer_hue: 35.0, inner_white: 0.4, core_tint: 0.1 },
         core_gain: 1.8,
@@ -181,6 +188,7 @@ pub const LOOKS: [Look; 8] = [
         flicker: Flicker { amount: 0.1, rate: 5.0 },
     },
     Look {
+        id: "blade",
         name: "Blade",
         palette: Palette { colour: [0.2, 1.0, 0.25], inner_hue: 0.0, outer_hue: 0.0, inner_white: 0.5, core_tint: 0.0 },
         core_gain: 2.2,
@@ -191,6 +199,7 @@ pub const LOOKS: [Look; 8] = [
         flicker: Flicker { amount: 0.06, rate: 12.0 },
     },
     Look {
+        id: "laser",
         name: "Laser",
         palette: Palette { colour: [1.0, 0.08, 0.05], inner_hue: 0.0, outer_hue: 0.0, inner_white: 0.3, core_tint: 0.1 },
         core_gain: 1.8,
@@ -202,6 +211,10 @@ pub const LOOKS: [Look; 8] = [
     },
 ];
 
-pub fn names() -> [&'static str; LOOKS.len()] {
-    LOOKS.map(|look| look.name)
+pub fn options() -> [(&'static str, &'static str); LOOKS.len()] {
+    LOOKS.map(|look| (look.id, look.name))
+}
+
+pub fn named(id: &str) -> &'static Look {
+    LOOKS.iter().find(|look| look.id == id).unwrap_or(&LOOKS[0])
 }

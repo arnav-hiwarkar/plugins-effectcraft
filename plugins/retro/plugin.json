@@ -2,7 +2,7 @@
   "id": "org.craftkit.retro",
   "name": "Retro",
   "version": "0.1.0",
-  "api": 2,
+  "api": 3,
   "author": "Craft Kit",
   "license": "MIT OR Apache-2.0",
   "description": "CRT Display and Neon Outline effects with matching GPU and CPU renders.",

@@ -133,7 +133,11 @@ pub fn simulate(memo: &dyn Memo, settings: &Settings, source: &dyn Source, work_
 }
 
 fn masks(cx: &Cx) -> Vec<Vec<[f64; 2]>> {
-    if spec::Controls::read(cx).kind == 3 { cx.masks().into_iter().map(|m| closed(m.points, m.closed)).collect() } else { Vec::new() }
+    if spec::Controls::read(cx).kind == spec::EmitterType::LayerMasks {
+        cx.masks().into_iter().map(|m| closed(m.points, m.closed)).collect()
+    } else {
+        Vec::new()
+    }
 }
 
 fn closed(mut points: Vec<[f64; 2]>, is_closed: bool) -> Vec<[f64; 2]> {
@@ -274,7 +278,7 @@ mod tests {
     }
 
     fn settings(frame: u32) -> Settings {
-        let cx = craft_plugin::RenderCx {
+        let cx = craft_plugin::RasterCx {
             params: spec::effect()
                 .params
                 .into_iter()
@@ -285,7 +289,7 @@ mod tests {
                         match p.kind {
                             K::Slider { default, .. } | K::Percent { default, .. } | K::Angle { default } => V::Number(default),
                             K::Checkbox { default } => V::Bool(default),
-                            K::Popup { default, .. } => V::Number(f64::from(default)),
+                            K::Choice { default, .. } => V::Text(default),
                             K::Point3 { default } => V::List(vec![default[0] * 320.0, default[1] * 180.0, default[2]]),
                             K::Color { default } => V::List(default.to_vec()),
                             _ => return None,
@@ -294,8 +298,7 @@ mod tests {
                 })
                 .chain([("Physics/turbulence".to_string(), craft_plugin::Value::Number(300.0))])
                 .collect(),
-            time: f64::from(frame) / 30.0,
-            frame_rate: 30.0,
+            time: Some(craft_plugin::TimeCx { time: f64::from(frame) / 30.0, frame_rate: 30.0, ..Default::default() }),
             scale: 1.0,
             size: [320, 180],
             ..Default::default()
@@ -398,8 +401,13 @@ mod tests {
     #[test]
     fn a_burst_of_sparks_from_a_box_matches_its_stored_frame() {
         let plugin = craft_plugin_host::testing::TestPlugin::of(plugin);
-        let render =
-            plugin.render("ember").time(0.8).set("Emitter/type", 1.0).set("Emitter/emission", 1.0).set("Emitter/rate", 4000.0).set("Particle/shape", 2.0);
+        let render = plugin
+            .render("ember")
+            .time(0.8)
+            .set("Emitter/type", "box")
+            .set("Emitter/emission", "burst")
+            .set("Emitter/rate", 4000.0)
+            .set("Particle/shape", "spark");
         craft_plugin_host::assert_frame!(render, "sparks");
     }
 

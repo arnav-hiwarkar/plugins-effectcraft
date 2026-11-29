@@ -758,7 +758,7 @@ dependencies = [
 [[package]]
 name = "craft-ext-core"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=d5f729f1f58ccb5fa1136c47853902b8a1d85289#d5f729f1f58ccb5fa1136c47853902b8a1d85289"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -769,7 +769,7 @@ dependencies = [
 [[package]]
 name = "craft-ext-market"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=d5f729f1f58ccb5fa1136c47853902b8a1d85289#d5f729f1f58ccb5fa1136c47853902b8a1d85289"
 dependencies = [
  "craft-ext-core",
  "craft-ext-store",
@@ -781,7 +781,7 @@ dependencies = [
 [[package]]
 name = "craft-ext-store"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=d5f729f1f58ccb5fa1136c47853902b8a1d85289#d5f729f1f58ccb5fa1136c47853902b8a1d85289"
 dependencies = [
  "craft-ext-core",
  "craft-plugin",
@@ -915,7 +915,7 @@ dependencies = [
 [[package]]
 name = "craft-plugin"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=d5f729f1f58ccb5fa1136c47853902b8a1d85289#d5f729f1f58ccb5fa1136c47853902b8a1d85289"
 dependencies = [
  "semver",
  "serde",
@@ -925,7 +925,7 @@ dependencies = [
 [[package]]
 name = "craft-plugin-helper"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=d5f729f1f58ccb5fa1136c47853902b8a1d85289#d5f729f1f58ccb5fa1136c47853902b8a1d85289"
 dependencies = [
  "bytemuck",
  "craft-plugin",
@@ -942,7 +942,7 @@ dependencies = [
 [[package]]
 name = "craft-plugin-host"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=c562077d41b3935ae0dee23e66b10068b1f3e5a3#c562077d41b3935ae0dee23e66b10068b1f3e5a3"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=d5f729f1f58ccb5fa1136c47853902b8a1d85289#d5f729f1f58ccb5fa1136c47853902b8a1d85289"
 dependencies = [
  "bytemuck",
  "craft-ext-core",
@@ -961,6 +961,18 @@ dependencies = [
  "thiserror 2.0.21",
  "url",
  "wasmtime",
+]
+
+[[package]]
+name = "craft-plugin-wgpu"
+version = "0.1.0"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=d5f729f1f58ccb5fa1136c47853902b8a1d85289#d5f729f1f58ccb5fa1136c47853902b8a1d85289"
+dependencies = [
+ "craft-plugin-host",
+ "log",
+ "naga",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]
@@ -1563,6 +1575,7 @@ version = "0.25.1"
 dependencies = [
  "chrono",
  "craft-cms",
+ "craft-plugin-host",
  "effectcraft-color",
  "effectcraft-geom",
  "effectcraft-keyframe",
@@ -1667,6 +1680,7 @@ name = "effectcraft-gpu"
 version = "0.25.1"
 dependencies = [
  "bytemuck",
+ "craft-plugin-wgpu",
  "effectcraft-color",
  "effectcraft-effects",
  "effectcraft-geom",
@@ -2063,7 +2077,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4288,7 +4302,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5028,7 +5042,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5833,7 +5847,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

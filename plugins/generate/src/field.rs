@@ -19,8 +19,9 @@ impl Effect for Field {
 
     fn layout(&self, cx: &Cx) -> Layout {
         let settings = Settings::read(cx);
-        let [r, g, b, a] = settings.tint;
-        let origin = [(settings.drift * cx.time * cx.scale) as i64, 0];
+        let [r, g, b, a] = cx.space.of_srgb(settings.tint);
+        let layer_time = cx.time.map_or(0.0, |now| now.time);
+        let origin = [(settings.drift * layer_time * cx.scale) as i64, 0];
         let mut plan = Plan::new();
         let grey = plan.scratch(cx.size);
         let plan = plan

@@ -3,19 +3,16 @@ use craft_plugin::math::{fast, sin_cos};
 
 pub type Rgb = [f32; 3];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Composite {
-    Add,
-    Screen,
-    Transparent,
-    Black,
+craft_plugin::options! {
+    pub enum Composite {
+        Add = ("add", "Add"),
+        Screen = ("screen", "Screen"),
+        Transparent = ("on-transparent", "On Transparent"),
+        Black = ("on-black", "On Black"),
+    }
 }
 
 impl Composite {
-    pub fn from_index(index: usize) -> Composite {
-        [Composite::Add, Composite::Screen, Composite::Transparent, Composite::Black][index.min(3)]
-    }
-
     pub fn keeps_source(self) -> bool {
         matches!(self, Composite::Add | Composite::Screen)
     }

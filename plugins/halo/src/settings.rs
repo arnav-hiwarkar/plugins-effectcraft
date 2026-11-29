@@ -3,7 +3,7 @@ use craft_plugin::prelude::*;
 
 use crate::flare::*;
 use crate::looks::{self, Element};
-use crate::spec::{Behaviour, Composite, Dirt, Ghosts, Glow, Hoop, Overall, Own, Rays, Ring, Streak};
+use crate::spec::{Behaviour, Blend, Composite, Dirt, Ghosts, Glow, Hoop, Overall, Own, Rays, Ring, Streak};
 
 const OCCLUSION_TAPS: usize = 8;
 
@@ -66,10 +66,10 @@ pub fn pack(cx: &Cx, occlusion: f32) -> Pack {
     let edge =
         if behaviour.edge { edge_factor(light, origin, [origin[0] + extent[0], origin[1] + extent[1]], (behaviour.edge_width * cx.scale) as f32) } else { 1.0 };
     let shimmer = ratio(behaviour.shimmer);
-    let phase = (cx.time * behaviour.shimmer_speed) as f32;
+    let phase = (cx.time.map_or(0.0, |now| now.time) * behaviour.shimmer_speed) as f32;
     let flicker = 1.0 + 0.06 * shimmer * ((7.3 * phase).sin() * 0.6 + (13.1 * phase).sin() * 0.4);
     let gain = ratio(overall.brightness) * edge * occlusion * flicker;
-    let [tint_r, tint_g, tint_b, _] = overall.color;
+    let [tint_r, tint_g, tint_b, _] = cx.space.of_srgb(overall.color);
     let tint = [tint_r, tint_g, tint_b];
     let rotation = (overall.rotation as f32).to_radians();
 
@@ -82,12 +82,12 @@ pub fn pack(cx: &Cx, occlusion: f32) -> Pack {
     put(&mut f, ORIGIN, &origin);
 
     let glow = Glow::read(cx);
-    let (colour, radius) = element(glow.own(), look.glow, gain, tint, size);
+    let (colour, radius) = element(glow.own(cx), look.glow, gain, tint, size);
     put(&mut f, GLOW, &colour);
     put(&mut f, GLOW_RADIUS, &[radius, (look.glow.shape * ratio(glow.falloff)).max(0.05)]);
 
     let rays = Rays::read(cx);
-    let (colour, length) = element(rays.own(), look.rays, gain, tint, size);
+    let (colour, length) = element(rays.own(cx), look.rays, gain, tint, size);
     put(&mut f, RAYS, &colour);
     let sharpness = look.rays.shape * ratio(rays.sharpness);
     put(&mut f, RAYS_LENGTH, &[length, sharpness]);
@@ -95,18 +95,18 @@ pub fn pack(cx: &Cx, occlusion: f32) -> Pack {
     u[RAY_COUNT] = count(rays.count, look.ray_count);
 
     let streak = Streak::read(cx);
-    let (colour, length) = element(streak.own(), look.streak, gain, tint, size);
+    let (colour, length) = element(streak.own(cx), look.streak, gain, tint, size);
     put(&mut f, STREAK, &colour);
     put(&mut f, STREAK_LENGTH, &[length, (look.streak.shape * ratio(streak.thickness) * size).max(0.25)]);
 
     let ring = Ring::read(cx);
-    let (colour, radius) = element(ring.own(), look.ring, gain, tint, size);
+    let (colour, radius) = element(ring.own(cx), look.ring, gain, tint, size);
     put(&mut f, RING, &colour);
     let width = (look.ring.shape * ratio(ring.width) * size).max(0.25);
     put(&mut f, RING_RADIUS, &[radius, width, look.fringe * ratio(ring.fringe)]);
 
     let ghosts = Ghosts::read(cx);
-    let (colour, ghost) = element(ghosts.own(), look.ghosts, gain, tint, size);
+    let (colour, ghost) = element(ghosts.own(cx), look.ghosts, gain, tint, size);
     put(&mut f, GHOSTS, &colour);
     let iris = (ghosts.iris_rotation as f32).to_radians() + rotation;
     put(&mut f, GHOST_SIZE, &[ghost, iris, look.ghosts.shape * ratio(ghosts.spread)]);
@@ -114,17 +114,17 @@ pub fn pack(cx: &Cx, occlusion: f32) -> Pack {
     u[BLADES] = count(ghosts.blades, look.blades);
     u[SEED] = ghosts.seed.max(0.0) as u32;
 
-    let (colour, radius) = element(Dirt::read(cx).own(), look.dirt, gain, tint, size);
+    let (colour, radius) = element(Dirt::read(cx).own(cx), look.dirt, gain, tint, size);
     put(&mut f, DIRT, &colour);
     put(&mut f, DIRT_RADIUS, &[radius, (48.0 * scale).max(1.0)]);
 
     let hoop = Hoop::read(cx);
-    let (colour, radius) = element(hoop.own(), look.hoop, gain, tint, size);
+    let (colour, radius) = element(hoop.own(cx), look.hoop, gain, tint, size);
     put(&mut f, HOOP, &colour);
     put(&mut f, HOOP_RADIUS, &[radius, (look.hoop.shape * ratio(hoop.width) * size).max(0.25)]);
 
     let composite = Composite::read(cx);
-    u[BLEND] = composite.blend.min(1) as u32;
+    u[BLEND] = u32::from(composite.blend == Blend::Screen);
     u[FLARE_ONLY] = u32::from(composite.flare_only);
     Pack { f, u }
 }

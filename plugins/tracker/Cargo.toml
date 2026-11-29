@@ -8,12 +8,12 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-craft-plugin = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "c562077d41b3935ae0dee23e66b10068b1f3e5a3" }
+craft-plugin = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "d5f729f1f58ccb5fa1136c47853902b8a1d85289" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
-craft-plugin-host = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "c562077d41b3935ae0dee23e66b10068b1f3e5a3", features = ["testing"] }
+craft-plugin-host = { git = "https://github.com/arnav-hiwarkar/plugins-craft-extensions", rev = "d5f729f1f58ccb5fa1136c47853902b8a1d85289", features = ["testing"] }
 
 [profile.release]
 opt-level = 3
