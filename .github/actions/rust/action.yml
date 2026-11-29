@@ -7,23 +7,43 @@ inputs:
   cache-key:
     description: Extra key so parallel jobs keep separate caches
     default: ""
+  toolchain:
+    description: Rust toolchain to install and make the default
+    default: stable
+  shared-key:
+    description: Cache key shared by jobs on every branch, in place of the job id
+    default: ""
+  save-if:
+    description: Whether this job saves the build cache
+    default: "true"
+  cache-workspace-crates:
+    description: Whether the cache keeps the workspace crates' own build output
+    default: "false"
 runs:
   using: composite
   steps:
     - name: Install system packages
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
-          libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev \
-          mesa-vulkan-drivers libgl1-mesa-dev libasound2-dev
+      uses: awalsh128/cache-apt-pkgs-action@v1.6.3
+      with:
+        packages: >-
+          pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev
+          libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers
+          libgl1-mesa-dev libasound2-dev fonts-noto-cjk
+        version: "1"
+        execute_install_scripts: true
     - name: Install Rust targets and components
       shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
       run: |
-        rustup toolchain install stable --profile minimal --component clippy,rustfmt
-        rustup default stable
+        rustup toolchain install "$TOOLCHAIN" --profile minimal --component clippy,rustfmt
+        rustup default "$TOOLCHAIN"
         rustup target add wasm32-unknown-unknown
     - uses: Swatinem/rust-cache@v2
       with:
         workspaces: ${{ inputs.workspaces }}
         key: ${{ inputs.cache-key }}
+        shared-key: ${{ inputs.shared-key }}
+        save-if: ${{ inputs.save-if }}
+        cache-workspace-crates: ${{ inputs.cache-workspace-crates }}
+        cache-on-failure: true
