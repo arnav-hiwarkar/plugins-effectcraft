@@ -126,6 +126,8 @@ pub struct DynamicEffect {
     pub time_dependent: bool,
     pub reads_other_frames: bool,
     pub reads_comp_scene: bool,
+    /// The effect reads the layer's masks and applies them itself, so the layer's source is not masked first.
+    pub reads_masks: bool,
     pub reads_param_history: bool,
     pub presets: Vec<(String, Vec<(String, Value)>)>,
     pub revision: u64,

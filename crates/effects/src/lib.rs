@@ -1698,6 +1698,11 @@ pub fn reads_comp_scene(id: &str) -> bool {
     READS_COMP_SCENE.contains(&id) || dynamic::get(id).is_some_and(|r| r.effect.reads_comp_scene)
 }
 
+/// Whether the effect `id` applies the layer's masks itself (a plugin that declares it reads them).
+pub fn reads_masks(id: &str) -> bool {
+    dynamic::get(id).is_some_and(|r| r.effect.reads_masks)
+}
+
 pub fn reads_other_frames(id: &str) -> bool {
     dynamic::get(id).is_some_and(|r| r.effect.reads_other_frames)
 }
