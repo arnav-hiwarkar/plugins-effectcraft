@@ -184,3 +184,52 @@ fn a_frame_reader_above_an_effect_that_reads_another_layer_is_not_cached() {
     assert_eq!(cache::input_key(&ctx, &comp.layers[0], 1.0, false, false, 2), None);
     assert!(cache::input_key(&ctx, &comp.layers[0], 1.0, false, false, 1).is_some(), "the prefix before the reader keeps its key");
 }
+
+#[test]
+fn an_effect_outside_a_render_is_handed_its_own_params_the_layers_masks_and_a_host() {
+    let (p, cid) = scene();
+    let r = Renderer::new(&p, &NoFootage, RenderOpts::default());
+    let comp = p.comp(cid).unwrap();
+    let ctx = r.ctx(cid, comp, Tick::from_seconds_f64(0.5));
+    let layer = &comp.layers[0];
+    let (blur, masks, index, host) =
+        r.with_effect_ctx(&ctx, layer, 0, |fx| (fx.params.f("blurriness"), fx.env.masks.len(), fx.env.effect_index, fx.env.host.is_some())).unwrap();
+    assert!(blur > 2.0 && blur < 8.0, "the blurriness keyed from 2 to 8 is between them at 0.5 s: {blur}");
+    assert_eq!((masks, index, host), (1, 0, true));
+    assert_eq!(r.with_effect_ctx(&ctx, layer, 1, |fx| fx.env.effect_index), Some(1));
+    assert!(r.with_effect_ctx(&ctx, layer, 2, |_| ()).is_none(), "the layer has two effects");
+}
+
+#[test]
+fn a_layers_cache_key_is_known_without_a_cache_and_changes_with_its_effects() {
+    let renderer_key = |p: &Project, cid: ItemId| {
+        let r = Renderer::new(p, &NoFootage, RenderOpts::default());
+        let comp = p.comp(cid).unwrap();
+        r.layer_cache_key(&r.ctx(cid, comp, Tick::from_seconds_f64(0.5)), &comp.layers[0])
+    };
+    let (mut p, cid) = scene();
+    let base = renderer_key(&p, cid);
+    assert!(base.is_some());
+    assert_eq!(renderer_key(&p, cid), base, "the same layer keys the same");
+    layer(&mut p, cid).props.prop_mut("effects/#2/rgb").unwrap().value = Value::Str("0,0 0.5,0.7 1,1".into());
+    assert_ne!(renderer_key(&p, cid), base, "an effect edit changes it");
+}
+
+#[test]
+fn a_file_parameter_edited_on_disk_changes_the_layers_key() {
+    let file = std::env::temp_dir().join(format!("ec-file-param-{}.bin", std::process::id()));
+    std::fs::write(&file, [1u8, 2, 3]).unwrap();
+    let (mut p, cid) = scene();
+    let mut prop = layer(&mut p, cid).props.prop("effects/#1/blurriness").unwrap().clone();
+    prop.uid = 9_999;
+    prop.match_id = "table".into();
+    prop.value = Value::Str(file.to_string_lossy().into_owned());
+    prop.keys.clear();
+    prop.ui = effectcraft_project::ParamUi::File { filters: Vec::new() };
+    layer(&mut p, cid).props.group_mut("effects/#1").unwrap().children.push(prop.into());
+    let before = key(&p, cid);
+    std::fs::write(&file, [9u8, 9, 9, 9]).unwrap();
+    let after = key(&p, cid);
+    let _ = std::fs::remove_file(&file);
+    assert_ne!(before, after, "the bytes a file parameter names are part of the key");
+}

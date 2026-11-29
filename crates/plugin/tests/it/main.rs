@@ -1,6 +1,7 @@
 mod aux;
 #[path = "../support/build_plugin.rs"]
 mod build_plugin;
+mod conformance;
 mod controls;
 mod data;
 mod data_only;

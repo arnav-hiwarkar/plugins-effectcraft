@@ -507,7 +507,10 @@ impl RenderHost<'_, '_> {
     }
 
     fn host_aux(&mut self, channels: &[Channel], rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<AuxPlanes>, String> {
-        let Some(aux) = source_aux(self.aux, self.ctx) else { return Ok(None) };
+        let wanted: Vec<AuxLookup> = channels.iter().flat_map(aux_lookups).collect();
+        let held = source_aux(self.aux, self.ctx).filter(|aux| wanted.iter().all(|lookup| aux_plane(aux, lookup).is_some()));
+        let asked = || self.ctx.env.host.and_then(|host| host.aux_for(&channels3d::AuxNeed::Lookups(wanted.clone())));
+        let Some(aux) = held.or_else(asked).or_else(|| source_aux(self.aux, self.ctx)) else { return Ok(None) };
         let Grid { width: frame_width, height: frame_height, offset, scale } = self.grid;
         let [width, height] = size.unwrap_or([frame_width, frame_height]);
         let [first, count] = rows.unwrap_or([0, height]);
@@ -976,5 +979,180 @@ mod tests {
 
         let flat = read(None);
         assert_eq!((&flat[0].points, flat[0].vertices.len(), flat[0].inverted), (&on_grid, 0, true), "without the renderer the polyline is all there is");
+    }
+}
+
+#[derive(Clone)]
+pub struct HeldRender {
+    project: Arc<effectcraft_engine::project::Project>,
+    footage: Arc<dyn effectcraft_engine::render::FootageSource>,
+    comp: effectcraft_engine::project::ItemId,
+    layer: effectcraft_engine::project::LayerId,
+    index: usize,
+    time: effectcraft_engine::time::Tick,
+    spec: EffectSpec,
+}
+
+impl HeldRender {
+    pub fn of(session: &effectcraft_engine::Session, layer: effectcraft_engine::project::LayerId, index: usize, spec: EffectSpec) -> Option<HeldRender> {
+        let comp = session.active_comp_id()?;
+        let time = session.time_of(comp);
+        Some(HeldRender { project: session.project.clone(), footage: session.footage.clone(), comp, layer, index, time, spec })
+    }
+
+    fn with<T>(&self, run: impl FnOnce(&mut RenderHost) -> T) -> Option<T> {
+        let renderer = effectcraft_engine::render::Renderer::new(&self.project, self.footage.as_ref(), effectcraft_engine::render::RenderOpts::default());
+        let ctx = renderer.eval_ctx(self.comp, self.time)?;
+        let layer = ctx.comp.layer(self.layer)?;
+        renderer.with_effect_ctx(&ctx, layer, self.index, |effect| {
+            let [width, height] = effect.layer_size.map(|side| side.ceil().max(1.0) as u32);
+            let aux = SourceAux::new();
+            let mut host = RenderHost { ctx: effect, grid: Grid { width, height, offset: [0.0; 2], scale: 1.0 }, spec: &self.spec, aux: &aux };
+            run(&mut host)
+        })
+    }
+}
+
+const GONE: &str = "the effect is no longer on its layer";
+
+impl craft_plugin_host::CoreHost for HeldRender {
+    fn access(&self, command: &str, params: &serde_json::Value) -> craft_plugin_host::Access {
+        self.with(|host| host.access(command, params)).unwrap_or_else(|| craft_plugin_host::Access::Refused(GONE.into()))
+    }
+
+    fn command(&mut self, id: &str, params: serde_json::Value) -> craft_plugin_host::Answer<serde_json::Value> {
+        self.with(|host| host.command(id, params)).unwrap_or_else(|| craft_plugin_host::Answer::Refused(GONE.into()))
+    }
+
+    fn notify(&mut self, message: &str) {
+        self.with(|host| host.notify(message));
+    }
+
+    fn pick_file(&mut self, request: &craft_plugin::PickFile) -> craft_plugin_host::Answer<Option<std::path::PathBuf>> {
+        self.with(|host| host.pick_file(request)).unwrap_or_else(|| craft_plugin_host::Answer::Refused(GONE.into()))
+    }
+
+    fn form(&mut self, form: &craft_plugin::Form) -> craft_plugin_host::Answer<Option<BTreeMap<String, craft_plugin::Value>>> {
+        self.with(|host| host.form(form)).unwrap_or_else(|| craft_plugin_host::Answer::Refused(GONE.into()))
+    }
+
+    fn command_state(&mut self, command: &str, enabled: bool, checked: Option<bool>) -> Result<(), String> {
+        self.with(|host| host.command_state(command, enabled, checked)).unwrap_or_else(|| Err(GONE.into()))
+    }
+
+    fn panel(&mut self, panel: &str, instance: Option<&str>, open: bool) -> Result<(), String> {
+        self.with(|host| host.panel(panel, instance, open)).unwrap_or_else(|| Err(GONE.into()))
+    }
+
+    fn project_closed(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        self.with(|host| host.project_closed()).flatten()
+    }
+
+    fn cancel(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        self.with(|host| host.cancel()).flatten()
+    }
+
+    fn clipboard(&mut self) -> Result<String, String> {
+        self.with(|host| host.clipboard()).unwrap_or_else(|| Err(GONE.into()))
+    }
+
+    fn set_clipboard(&mut self, text: &str) -> Result<(), String> {
+        self.with(|host| host.set_clipboard(text)).unwrap_or_else(|| Err(GONE.into()))
+    }
+
+    fn data(&mut self, plugin: &str, place: Place, key: &str) -> Result<Option<Vec<u8>>, String> {
+        self.with(|host| host.data(plugin, place, key)).unwrap_or_else(|| Err(GONE.into()))
+    }
+
+    fn set_data(&mut self, plugin: &str, place: Place, key: &str, value: Option<Vec<u8>>) -> Result<(), String> {
+        self.with(|host| host.set_data(plugin, place, key, value)).unwrap_or_else(|| Err(GONE.into()))
+    }
+
+    fn revision(&self) -> u64 {
+        self.with(|host| host.revision()).unwrap_or_default()
+    }
+}
+
+impl craft_plugin_host::RasterHost for HeldRender {
+    fn effect(&self) -> &EffectSpec {
+        &self.spec
+    }
+
+    fn layer(&mut self, param: &str) -> Option<Pixels> {
+        self.with(|host| host.layer(param)).flatten()
+    }
+
+    fn file(&mut self, param: &str) -> Result<Vec<u8>, String> {
+        self.with(|host| host.file(param)).unwrap_or_else(|| Err(GONE.into()))
+    }
+
+    fn masks(&mut self) -> Vec<MaskPath> {
+        self.with(|host| host.masks()).unwrap_or_default()
+    }
+
+    fn mask_coverage(&mut self, mask: Option<u32>, rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<craft_plugin_host::Coverage>, String> {
+        self.with(|host| host.mask_coverage(mask, rows, size)).unwrap_or_else(|| Err(GONE.into()))
+    }
+
+    fn aux(&mut self, channels: &[Channel], rows: Option<[u32; 2]>, size: Option<[u32; 2]>) -> Result<Option<AuxPlanes>, String> {
+        self.with(|host| host.aux(channels, rows, size)).unwrap_or_else(|| Err(GONE.into()))
+    }
+
+    fn read_key(&mut self, read: &Read) -> u64 {
+        self.with(|host| host.read_key(read)).unwrap_or_default()
+    }
+
+    fn finish(&mut self, written: &mut [craft_plugin::Pixel]) {
+        self.with(|host| host.finish(written));
+    }
+
+    fn finish_writes(&self) -> bool {
+        self.with(|host| host.finish_writes()).unwrap_or_default()
+    }
+}
+
+impl craft_plugin_host::TimeReadsHost for HeldRender {
+    fn layer_at(&mut self, param: &str, comp_time: f64) -> Option<Pixels> {
+        self.with(|host| host.layer_at(param, comp_time)).flatten()
+    }
+
+    fn source(&mut self, layer_time: f64) -> Option<Pixels> {
+        self.with(|host| host.source(layer_time)).flatten()
+    }
+
+    fn params_at(&mut self, layer_time: f64) -> Option<ParamsAt> {
+        self.with(|host| host.params_at(layer_time)).flatten()
+    }
+
+    fn frame(&mut self, request: &craft_plugin::FrameRequest) -> Result<Pixels, String> {
+        self.with(|host| host.frame(request)).unwrap_or_else(|| Err(GONE.into()))
+    }
+
+    fn audio(&mut self, request: &craft_plugin::AudioRequest) -> Result<craft_plugin_host::Samples, String> {
+        self.with(|host| host.audio(request)).unwrap_or_else(|| Err(GONE.into()))
+    }
+}
+
+impl craft_plugin_host::SceneHost for HeldRender {
+    fn scene(&mut self) -> Option<Scene> {
+        self.with(|host| craft_plugin_host::SceneHost::scene(host)).flatten()
+    }
+
+    fn scene_at(&mut self, comp_time: f64) -> Option<Scene> {
+        self.with(|host| host.scene_at(comp_time)).flatten()
+    }
+
+    fn placement(&mut self, param: &str, comp_time: Option<f64>) -> Option<LayerPlacement> {
+        self.with(|host| host.placement(param, comp_time)).flatten()
+    }
+}
+
+impl craft_plugin_host::RasterCallHost for HeldRender {
+    fn time(&mut self) -> Option<&mut dyn craft_plugin_host::TimeReadsHost> {
+        Some(self)
+    }
+
+    fn scene(&mut self) -> Option<&mut dyn craft_plugin_host::SceneHost> {
+        Some(self)
     }
 }
