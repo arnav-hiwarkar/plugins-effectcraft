@@ -127,7 +127,7 @@ impl Panels {
         if slot.request != request {
             slot.request = request;
             let bound = slot.bound.clone();
-            self.post(Request { key: lane.clone(), bound, call, edit: None, gesture: None });
+            self.post(session, Request { key: lane.clone(), bound, call, edit: None, gesture: None });
         }
         self.wait(session, |panels| !panels.waiting(&lane));
         self.overlays.get(&key)?.shown.clone()
@@ -175,7 +175,7 @@ impl Panels {
                 };
                 let call = Call::Raster(RasterCall::Drag { effect: shown.effect.clone(), cx: shown.cx.clone(), key: key.clone(), to, value });
                 let lane = Key::Effect(shown.plugin.clone(), shown.cx.instance);
-                self.post(Request { key: lane, bound: shown.bound.clone(), call, edit: Some(edit), gesture: None });
+                self.queue(Request { key: lane, bound: shown.bound.clone(), call, edit: Some(edit), gesture: None });
                 Ok(Vec::new())
             }
         }
@@ -214,7 +214,7 @@ impl Panels {
         };
         let bound = bound(loaded, session, Arc::downgrade(&state.open));
         let call = Call::Core(CoreCall::Tool { tool: tool.to_string(), event });
-        self.post(Request { key, bound, call, edit: None, gesture });
+        self.post(session, Request { key, bound, call, edit: None, gesture });
         Ok(())
     }
 
