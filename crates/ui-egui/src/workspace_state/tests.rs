@@ -13,6 +13,17 @@ fn tabs(panels: &[PanelKind]) -> Node<PanelKind> {
     Node::tabs(panels.to_vec(), 0)
 }
 
+/// The workspace file `ui` would write: the snapshot, with each plug-in panel as its name.
+fn file_of(ui: &UiState) -> serde_json::Value {
+    let mut file = serde_json::to_value(Snapshot::capture(ui)).unwrap();
+    panel_fields(&mut file).for_each(|field| crate::dock::names_for_slots(field, &ui.plugin_panels));
+    file
+}
+
+fn ids(ui: &UiState, panels: impl IntoIterator<Item = PanelKind>) -> Vec<String> {
+    panels.into_iter().map(|panel| panel.id(&ui.plugin_panels)).collect()
+}
+
 fn rect(x: f32, y: f32, w: f32, h: f32) -> egui::Rect {
     egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
 }
@@ -363,10 +374,10 @@ fn plugin_panels_from_the_fork_restore_and_save_by_name() {
 
     let config = MemoryConfig::default();
     let mut ui = UiState::default();
-    let counter = PanelKind::plugin("test.probe", "counter");
-    let notes = PanelKind::plugin_instance("test.probe", "notes", "1");
-    let unknown = PanelKind::from_name("plugin.#legacy.42").unwrap();
-    let missing = PanelKind::plugin("test.missing", "history");
+    let counter = PanelKind::plugin(&mut ui.plugin_panels, "test.probe", "counter");
+    let notes = PanelKind::plugin_instance(&mut ui.plugin_panels, "test.probe", "notes", "1");
+    let unknown = PanelKind::from_name("plugin.#legacy.42", &mut ui.plugin_panels).unwrap();
+    let missing = PanelKind::plugin(&mut ui.plugin_panels, "test.missing", "history");
     ui.dock = Workspace::new(Layout::new(
         Some(tabs(&[PanelKind::Composition, counter, unknown, missing])),
         vec![Floating::single(1, vec![notes], 0, rect(10.0, 20.0, 360.0, 320.0))],
@@ -393,7 +404,7 @@ fn plugin_panels_from_the_fork_restore_and_save_by_name() {
     }
 
     const OLD_NOTES: u32 = 750_410_643;
-    let mut old = serde_json::to_value(Snapshot::capture(&ui)).unwrap();
+    let mut old = file_of(&ui);
     replace_ids(&mut old);
     let old = old.to_string();
     config.write(FILE, &old).unwrap();
@@ -408,12 +419,12 @@ fn plugin_panels_from_the_fork_restore_and_save_by_name() {
     let mut restored = UiState::default();
     let mut store = WorkspaceStore::load(Some(&config), &mut restored, &items);
     assert_eq!(store.error, None);
-    assert_eq!(restored.focused, notes);
+    assert_eq!(ids(&restored, [restored.focused]), ids(&ui, [notes]));
     assert_eq!(restored.plugin_instances, ui.plugin_instances);
     for workspace in [&restored.dock, &restored.saved_workspaces["Plugin desk"]] {
-        assert_eq!(workspace.panels(), [PanelKind::Composition, counter, missing, notes]);
+        assert_eq!(ids(&restored, workspace.panels()), ids(&ui, [PanelKind::Composition, counter, missing, notes]));
         assert_eq!(workspace.layout().floating[0].rect, rect(10.0, 20.0, 360.0, 320.0));
-        assert_eq!(workspace.hidden().iter().map(|(panel, _)| *panel).collect::<Vec<_>>(), [unknown]);
+        assert_eq!(ids(&restored, workspace.hidden().iter().map(|(panel, _)| *panel)), ids(&ui, [unknown]));
     }
     assert!(store.save(Some(&config), &restored).unwrap());
     assert_eq!(config.read(BACKUP).as_deref(), Some(old.as_str()));
@@ -423,9 +434,35 @@ fn plugin_panels_from_the_fork_restore_and_save_by_name() {
     assert!(saved.contains("\"plugin.test.missing.history\""));
     let mut reloaded = UiState::default();
     assert_eq!(WorkspaceStore::load(Some(&config), &mut reloaded, &items).error, None);
-    assert_eq!(Snapshot::capture(&reloaded), Snapshot::capture(&restored));
+    assert_eq!(file_of(&reloaded), file_of(&restored));
 
     let mut without_plugins = UiState::default();
     assert_eq!(WorkspaceStore::load(Some(&config), &mut without_plugins, &[]).error, None);
-    assert_eq!(Snapshot::capture(&without_plugins), Snapshot::capture(&restored));
+    assert_eq!(file_of(&without_plugins), file_of(&restored));
+}
+
+#[test]
+fn a_plugin_panel_reopens_from_a_saved_layout() {
+    let config = MemoryConfig::default();
+    let mut ui = UiState::default();
+    let mut store = WorkspaceStore::load(Some(&config), &mut ui, &[]);
+    let counter = PanelKind::plugin(&mut ui.plugin_panels, "test.probe", "counter");
+    ui.dock = Workspace::new(Layout::new(Some(tabs(&[PanelKind::Composition, counter])), Vec::new()));
+    ui.focused = counter;
+    ui.saved_workspaces.insert("Counting".into(), ui.dock.clone());
+    assert!(store.save(Some(&config), &ui).unwrap());
+    let saved = config.read(FILE).unwrap();
+    assert!(saved.contains("\"plugin.test.probe.counter\"") && !saved.contains("plugin-slot"), "the file names the panel: {saved}");
+
+    let mut next = UiState::default();
+    let graph = PanelKind::plugin(&mut next.plugin_panels, "test.other", "graph");
+    assert_eq!(WorkspaceStore::load(Some(&config), &mut next, &[]).error, None);
+    let reopened = PanelKind::plugin(&mut next.plugin_panels, "test.probe", "counter");
+    assert_ne!(reopened, graph, "another run numbers its panels in the order it meets them");
+    for workspace in [&next.dock, &next.saved_workspaces["Counting"]] {
+        assert_eq!(workspace.panels(), [PanelKind::Composition, reopened], "the layout holds the panel the plug-in opens by that name");
+    }
+    assert_eq!(next.focused, reopened);
+    assert_eq!(reopened.owner(&next.plugin_panels), Some("test.probe"));
+    assert_eq!(file_of(&next), file_of(&ui), "and it saves as it was saved");
 }

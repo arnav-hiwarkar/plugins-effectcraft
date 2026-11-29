@@ -54,7 +54,7 @@ fn main() {
     println!("no plugin panels, idle: best mean of {RUNS} runs {without:.3} ms");
     let panels = [("org.craftkit.glide", "glide"), ("org.craftkit.pulse", "pulse"), ("test.probe", "counter")];
     for (index, (plugin, panel)) in panels.iter().enumerate() {
-        let kind = PanelKind::plugin(plugin, panel);
+        let kind = PanelKind::plugin(&mut driver.app.ui.plugin_panels, plugin, panel);
         driver.app.show_panel(kind);
         let rect = egui::Rect::from_min_size(egui::pos2(40.0 + 420.0 * index as f32, 80.0), egui::vec2(400.0, 700.0));
         driver.app.apply_dock(Action::float(kind, rect)).expect("the panel floats");
@@ -63,7 +63,8 @@ fn main() {
         driver.step();
     }
     for (plugin, panel) in panels {
-        let shown = driver.app.ui.dock.is_visible(PanelKind::plugin(plugin, panel));
+        let kind = PanelKind::plugin(&mut driver.app.ui.plugin_panels, plugin, panel);
+        let shown = driver.app.ui.dock.is_visible(kind);
         assert!(shown, "{plugin} {panel} is not on screen");
     }
     let runs: Vec<(f64, f64)> = (0..RUNS).map(|_| driver.frames(FRAMES, |_, _| {})).collect();

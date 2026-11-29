@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::EffectcraftApp;
 use crate::automation::Registry;
-use crate::dock::{PanelId, PanelKind};
+use crate::dock::{PanelKind, SlotId, plugin_panel_name};
 use crate::i18n::{tr, tr_args};
 use crate::theme::Tokens;
 
@@ -214,8 +214,8 @@ pub struct PanelInstance {
 }
 
 impl PanelInstance {
-    fn kind(&self) -> PanelKind {
-        PanelKind::plugin_instance(&self.plugin, &self.panel, &self.instance)
+    fn name(&self) -> String {
+        plugin_panel_name(&self.plugin, &self.panel, Some(&self.instance))
     }
 
     fn named(&self, plugin: &str, panel: &str, instance: &str) -> bool {
@@ -232,14 +232,15 @@ impl PanelInstance {
 }
 
 fn instance_of(app: &EffectcraftApp, kind: PanelKind) -> Option<&PanelInstance> {
-    app.ui.plugin_instances.iter().find(|open| open.kind() == kind)
+    let name = kind.id(&app.ui.plugin_panels);
+    app.ui.plugin_instances.iter().find(|open| open.name() == name)
 }
 
 fn forget_closed_instances(app: &mut EffectcraftApp) {
     use crate::dock::WorkspaceExt;
-    let (dock, saved) = (&app.ui.dock, &app.ui.saved_workspaces);
+    let (dock, saved, slots) = (&app.ui.dock, &app.ui.saved_workspaces, &app.ui.plugin_panels);
     let kept = |kind: PanelKind| dock.is_open(kind) || saved.values().any(|workspace| workspace.is_open(kind));
-    let closed: Vec<PanelInstance> = app.ui.plugin_instances.extract_if(.., |open| !kept(open.kind())).collect();
+    let closed: Vec<PanelInstance> = app.ui.plugin_instances.extract_if(.., |open| !PanelKind::find(&open.name(), slots).is_some_and(kept)).collect();
     for open in &closed {
         app.plugin_ui.panels.close(&app.session, open.surface());
     }
@@ -247,7 +248,8 @@ fn forget_closed_instances(app: &mut EffectcraftApp) {
 
 pub(crate) fn instance_titles(app: &EffectcraftApp) -> Vec<(PanelKind, String)> {
     let title = |open: &PanelInstance| {
-        app.session.plugin_items.iter().find(|item| open.of(item)).map(|item| (open.kind(), format!("{} {}", item.title, open.instance)))
+        let kind = PanelKind::find(&open.name(), &app.ui.plugin_panels)?;
+        app.session.plugin_items.iter().find(|item| open.of(item)).map(|item| (kind, format!("{} {}", item.title, open.instance)))
     };
     app.ui.plugin_instances.iter().filter_map(title).collect()
 }
@@ -257,11 +259,12 @@ pub fn running_panel(app: &EffectcraftApp, kind: PanelKind) -> Option<&PluginIte
         return None;
     }
     let instance = instance_of(app, kind);
+    let name = kind.id(&app.ui.plugin_panels);
     app.session.plugin_items.iter().find(|item| {
         item.panel
             && match instance {
                 Some(open) => open.of(item),
-                None => !item.multiple && PanelKind::plugin(&item.plugin, &item.id) == kind,
+                None => !item.multiple && plugin_panel_name(&item.plugin, &item.id, None) == name,
             }
     })
 }
@@ -351,7 +354,7 @@ pub(crate) fn panel_menu(app: &mut EffectcraftApp, ui: &mut egui::Ui, kind: Pane
     picked
 }
 
-fn shown(app: &mut EffectcraftApp, body: &mut egui::Ui, scope: &str, surface: Surface, rect: Rect, scroll: Option<PanelId>) -> Vec<UiEvent> {
+fn shown(app: &mut EffectcraftApp, body: &mut egui::Ui, scope: &str, surface: Surface, rect: Rect, scroll: Option<SlotId>) -> Vec<UiEvent> {
     let tokens = app.tokens;
     let failed = |body: &mut egui::Ui, error: &str| body.label(RichText::new(tr_args("The plug-in panel failed: {}", &[&error])).color(tokens.danger));
     match app.plugin_ui.panels.show(&mut app.session, surface, [rect.width(), rect.height()]) {
@@ -446,7 +449,11 @@ pub(crate) fn open(
         (true, None) => (1..).map(|n: u32| n.to_string()).find(|key| !app.ui.plugin_instances.iter().any(|open| open.named(plugin, panel, key))),
         (false, _) => None,
     };
-    let kind = instance.as_ref().map_or_else(|| PanelKind::plugin(plugin, panel), |key| PanelKind::plugin_instance(plugin, panel, key));
+    let slots = &mut app.ui.plugin_panels;
+    let kind = match &instance {
+        Some(key) => PanelKind::plugin_instance(slots, plugin, panel, key),
+        None => PanelKind::plugin(slots, plugin, panel),
+    };
     let was_open = app.ui.dock.is_open(kind);
     if close {
         if instance.as_ref().is_some_and(|key| !app.ui.plugin_instances.iter().any(|open| open.named(plugin, panel, key))) {
@@ -455,7 +462,7 @@ pub(crate) fn open(
         if was_open {
             app.dock_command(ctx, Action::close(kind))?;
         }
-        return Ok(json!({"panel": kind.id(), "open": false}));
+        return Ok(json!({"panel": kind.id(&app.ui.plugin_panels), "open": false}));
     }
     if !was_open {
         let anchor = match spec.place {
@@ -477,7 +484,7 @@ pub(crate) fn open(
         app.ui.plugin_instances.push(PanelInstance { plugin: plugin.into(), panel: panel.into(), instance: key.clone() });
     }
     app.show_panel(kind);
-    Ok(json!({"panel": kind.id(), "open": true, "instance": instance}))
+    Ok(json!({"panel": kind.id(&app.ui.plugin_panels), "open": true, "instance": instance}))
 }
 
 pub(crate) fn paint_icon(app: &mut EffectcraftApp, painter: &egui::Painter, rect: Rect, kind: PanelKind, color: egui::Color32) -> bool {
@@ -495,10 +502,7 @@ fn typed(ui: &egui::Ui) -> String {
 }
 
 fn not_running(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, kind: PanelKind) {
-    let owner = match kind {
-        PanelKind::Plugin(id) => id.owner(),
-        _ => None,
-    };
+    let owner = kind.owner(&app.ui.plugin_panels).map(str::to_string);
     let installed = owner.and_then(|id| super::plugin_store::listed(app).into_iter().find(|plugin| plugin.id == id));
     let message = match installed {
         Some(plugin) => tr_args("{} is not running. Turn it on in Window ▸ Plug-ins ▸ Manage plugins.", &[&plugin.name]),
@@ -507,7 +511,7 @@ fn not_running(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, kind: Pa
     let mut body = ui.new_child(UiBuilder::new().max_rect(rect.shrink(12.0)));
     body.label(RichText::new(message).color(app.tokens.text_dim));
     let manage = body.button(tr("Manage plugins..."));
-    app.auto.add_response(&format!("{}.manage", kind.id()), &manage, "Manage plugins...");
+    app.auto.add_response(&format!("{}.manage", kind.id(&app.ui.plugin_panels)), &manage, "Manage plugins...");
     if manage.clicked() {
         let ctx = ui.ctx().clone();
         if let Err(error) = crate::menus::invoke(app, &ctx, "window.plugins", json!({})) {

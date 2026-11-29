@@ -161,7 +161,7 @@ fn invoke(h: &mut Harness<'_, EffectcraftApp>, id: &str, params: serde_json::Val
 }
 
 fn panel_rect(h: &Harness<'_, EffectcraftApp>, p: PanelKind) -> Option<Rect> {
-    let e = h.state().auto.find(&format!("panel.{}", p.id()))?;
+    let e = h.state().auto.find(&format!("panel.{}", p.id(&h.state().ui.plugin_panels)))?;
     Some(Rect::from_min_size(pos2(e.rect[0], e.rect[1]), egui::vec2(e.rect[2], e.rect[3])))
 }
 
@@ -360,7 +360,7 @@ fn collect() -> Report {
         if DEDICATED.contains(&p) {
             continue;
         }
-        let name = format!("{}:default", p.id());
+        let name = format!("{}:default", p.id(&h.state().ui.plugin_panels));
         let Some(rect) = panel_rect(&h, p) else {
             // A panel with a baseline entry must be looked at, or its allowance would pass unchecked.
             assert!(!BASELINE.iter().any(|(k, ..)| *k == name), "{name} has a BASELINE entry but was not drawn");
