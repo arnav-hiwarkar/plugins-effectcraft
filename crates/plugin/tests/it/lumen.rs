@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 
 use effectcraft_engine::effects::{self, Buf, EffectCtx, EffectSpec, Params};
 use effectcraft_engine::keyframe::Value;
+use effectcraft_engine::project::ParamUi;
 use effectcraft_engine::raster::Image;
 use effectcraft_engine::render::{Accelerator, FxStep};
 use effectcraft_gpu::Gpu;
@@ -117,8 +118,9 @@ fn params_for(spec: &EffectSpec, size: [u32; 2], values: &[(&str, f64)]) -> Para
     let size = [f64::from(size[0]), f64::from(size[1])];
     let mut params = Params { values: spec.params.iter().map(|p| (p.id.to_string(), effects::default_value(p, size))).collect() };
     for (id, value) in [("Output/dither", 0.0)].iter().chain(values) {
-        assert!(params.values.contains_key(*id), "Lumen Glow has a parameter {id}");
-        params.values.insert(id.to_string(), Value::Scalar(*value));
+        let param = spec.params.iter().find(|p| p.id == *id).unwrap_or_else(|| panic!("Lumen Glow has a parameter {id}"));
+        let value = if matches!(param.ui, ParamUi::Choice { .. }) { Value::Enum(*value as u32) } else { Value::Scalar(*value) };
+        params.values.insert(id.to_string(), value);
     }
     params
 }

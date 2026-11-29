@@ -4,7 +4,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use craft_plugin_host::{Bundle, Call, Host, Layout, Limits, MaskPath, Pixel, Pixels, Plugin, RenderCx, Scene, Value};
+use craft_plugin_host::testing::{Picture, TestPlugin};
+use craft_plugin_host::{Bundle, MaskPath, Pixel, Scene, Value};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -78,25 +79,11 @@ pub struct Scenario {
     pub scene: Option<Scene>,
 }
 
-struct Inputs<'a>(&'a Scenario);
-
-impl Host for Inputs<'_> {
-    fn masks(&mut self) -> Vec<MaskPath> {
-        self.0.masks.clone()
-    }
-
-    fn scene(&mut self) -> Option<Scene> {
-        Some(self.0.scene.clone().unwrap_or_default())
-    }
-
-    fn source(&mut self, _layer_time: f64) -> Option<Pixels> {
-        None
-    }
-}
+const BACKDROP: Pixel = [0.02, 0.02, 0.05, 1.0];
 
 pub struct Loaded<'a> {
     scenario: &'a Scenario,
-    plugin: Plugin,
+    plugin: TestPlugin,
 }
 
 impl Scenario {
@@ -106,6 +93,11 @@ impl Scenario {
 
     pub fn param(mut self, id: &str, value: f64) -> Scenario {
         self.params.insert(id.into(), Value::Number(value));
+        self
+    }
+
+    pub fn choice(mut self, id: &str, option: &str) -> Scenario {
+        self.params.insert(id.into(), Value::Text(option.into()));
         self
     }
 
@@ -121,51 +113,21 @@ impl Scenario {
 
     pub fn load(&self, bundle: &Path) -> Loaded<'_> {
         let bundle = Bundle::open(bundle).expect("bundle opens");
-        let data = std::env::temp_dir().join(format!("ember-data-{}", std::process::id()));
-        let plugin = Plugin::load(&bundle, bundle.manifest.permissions.clone(), data, Limits::default()).expect("Ember loads");
-        Loaded { scenario: self, plugin }
+        Loaded { scenario: self, plugin: TestPlugin::load(&bundle).expect("Ember loads") }
     }
 }
 
 impl Loaded<'_> {
-    fn cx(&self, frame: u32) -> RenderCx {
-        let [w, h] = self.scenario.size;
-        let spec = self.plugin.contributions().effects.iter().find(|e| e.id == "ember").expect("the ember effect");
-        let defaults = spec.params.iter().filter_map(|p| {
-            use craft_plugin_host::ParamKind as K;
-            let value = match &p.kind {
-                K::Slider { default, .. } | K::Percent { default, .. } | K::Angle { default } => Value::Number(*default),
-                K::Checkbox { default } => Value::Bool(*default),
-                K::Popup { default, .. } => Value::Number(f64::from(*default)),
-                K::Point3 { default } => Value::List(vec![default[0] * f64::from(w), default[1] * f64::from(h), default[2]]),
-                K::Color { default } => Value::List(default.to_vec()),
-                _ => return None,
-            };
-            Some((p.id.clone(), value))
-        });
-        RenderCx {
-            params: defaults.chain(self.scenario.params.clone()).collect(),
-            time: f64::from(frame) / 30.0,
-            comp_time: f64::from(frame) / 30.0,
-            frame_rate: 30.0,
-            scale: 1.0,
-            layer_size: [f64::from(w), f64::from(h)],
-            size: [w, h],
-            instance: 1,
-            ..Default::default()
-        }
-    }
-
-    pub fn timed(&self, frame: u32) -> (Vec<Pixel>, [f64; 2]) {
-        let cx = self.cx(frame);
+    pub fn timed(&self, frame: u32) -> (Vec<Pixel>, f64) {
+        let [width, height] = self.scenario.size;
+        let backdrop = Picture { width, height, pixels: vec![BACKDROP; (width * height) as usize] };
+        let scene = self.scenario.scene.clone().unwrap_or_default();
+        let placed = self.plugin.render("ember").size(width, height).input(backdrop).time(f64::from(frame) / 30.0).scene(scene);
+        let set = self.scenario.params.iter().fold(placed, |render, (id, value)| render.set(id, value.clone()));
+        let render = self.scenario.masks.iter().fold(set, |render, mask| render.mask_path(mask.clone()));
         let start = Instant::now();
-        let layout: Layout = self.plugin.call(&Call::Layout { effect: "ember".into(), cx: cx.clone() }, None, &mut Inputs(self.scenario)).expect("layout");
-        let layout_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let [w, h] = self.scenario.size;
-        let mut pixels = vec![[0.02, 0.02, 0.05, 1.0]; (w * h) as usize];
-        let start = Instant::now();
-        self.plugin.render("ember", &cx, &layout, None, &mut pixels, || Inputs(self.scenario)).expect("render");
-        (pixels, [layout_ms, start.elapsed().as_secs_f64() * 1000.0])
+        let picture = render.run().expect("render");
+        (picture.pixels, start.elapsed().as_secs_f64() * 1000.0)
     }
 
     pub fn frame(&self, frame: u32) -> Vec<Pixel> {

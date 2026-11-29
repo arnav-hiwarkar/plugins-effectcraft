@@ -28,82 +28,7 @@ pub struct Grid {
     pub scale: f64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct GpuProgram {
-    pub padding: [u32; 4],
-    pub images: Vec<[u32; 2]>,
-    pub buffers: Vec<GpuBytes>,
-    pub textures: Vec<GpuPicture>,
-    pub layers: Vec<String>,
-    pub sources: Vec<f64>,
-    pub passes: Vec<GpuPass>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct GpuBytes {
-    pub name: String,
-    pub bytes: Arc<[u8]>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct GpuPicture {
-    pub name: String,
-    pub size: [u32; 2],
-    pub bytes: Arc<[u8]>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct GpuPass {
-    pub kernel: String,
-    pub src: GpuSlot,
-    pub aux: Option<GpuSlot>,
-    pub out: GpuSlot,
-    pub f: Vec<f32>,
-    pub u: Vec<u32>,
-    pub data: Vec<f32>,
-    pub draw: Option<GpuDraw>,
-    pub host: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct GpuDraw {
-    pub vertices: usize,
-    pub layout: Vec<u32>,
-    pub indices: Option<usize>,
-    pub instances: Option<usize>,
-    pub instance_layout: Vec<u32>,
-    pub count: Option<u32>,
-    pub depth: bool,
-    pub blend: GpuBlend,
-    pub cull: GpuCull,
-    pub clear: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum GpuBlend {
-    #[default]
-    Replace,
-    Over,
-    Add,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum GpuCull {
-    #[default]
-    None,
-    Back,
-    Front,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GpuSlot {
-    Source,
-    Output,
-    Scratch(usize),
-    Texture(usize),
-    Layer(usize),
-    SourceAt(usize),
-}
+pub use craft_plugin_host::kernels::{GpuBytes, GpuDraw, GpuPass, GpuPicture, GpuProgram, GpuSlot};
 
 pub struct DynamicParam {
     pub id: String,
@@ -149,11 +74,34 @@ pub struct Registered {
     pub gpu_stopped: std::sync::OnceLock<String>,
     pub gpu_probe: std::sync::OnceLock<GpuProbeDyn>,
     gpu_probed: std::sync::OnceLock<()>,
+    gpu_declined: std::sync::Mutex<std::collections::HashMap<u64, crate::Params>>,
 }
+
+const MAX_GPU_DECLINES: usize = 4096;
 
 impl Registered {
     pub fn passes_through(&self, ctx: &EffectCtx) -> bool {
         self.effect.identity.as_ref().is_some_and(|identity| identity(ctx))
+    }
+
+    pub fn decline_gpu(&self, ctx: &EffectCtx) {
+        let Ok(mut declined) = self.gpu_declined.lock() else { return };
+        if declined.len() >= MAX_GPU_DECLINES && !declined.contains_key(&ctx.env.instance) {
+            declined.clear();
+        }
+        declined.insert(ctx.env.instance, ctx.params.clone());
+    }
+
+    pub fn gpu_declined(&self, ctx: &EffectCtx) -> bool {
+        let Ok(mut declined) = self.gpu_declined.lock() else { return false };
+        match declined.get(&ctx.env.instance) {
+            Some(params) if params.values == ctx.params.values => true,
+            Some(_) => {
+                declined.remove(&ctx.env.instance);
+                false
+            }
+            None => false,
+        }
     }
 
     pub fn probe_gpu(&self) {
@@ -227,6 +175,7 @@ pub fn register(effect: DynamicEffect) {
         gpu_stopped: std::sync::OnceLock::new(),
         gpu_probe: std::sync::OnceLock::new(),
         gpu_probed: std::sync::OnceLock::new(),
+        gpu_declined: Default::default(),
     }));
     GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }

@@ -83,7 +83,7 @@ impl GBuf {
 /// Run a chain of GPU effects (one upload, one readback), quantising after each when `levels`
 /// is set. `None` when anything cannot run here.
 pub(crate) fn run_chain(e: &mut Enc, chain: &[FxStep], buf: &Buf, levels: Option<f32>) -> Option<Buf> {
-    if !e.g.can_readback() || buf.img.is_empty() {
+    if !e.g.can_readback() || buf.img.is_empty() || declined(chain) {
         return None;
     }
     // Deferred readbacks (a browser worker): served by key once the bytes arrived.
@@ -247,6 +247,9 @@ impl<'e, 'g> GpuFx<'e, 'g> {
 
 impl effectcraft_render::FxTarget for GpuFx<'_, '_> {
     fn gpu(&mut self, steps: &[FxStep]) -> bool {
+        if declined(steps) {
+            return false;
+        }
         let Some(mut cur) = self.uploaded() else { return false };
         self.e.take_missing();
         for step in steps {
@@ -295,6 +298,10 @@ impl effectcraft_render::FxTarget for GpuFx<'_, '_> {
     fn align(&mut self, size: [f64; 2]) {
         self.fit(Fit::Align(size));
     }
+}
+
+fn declined(steps: &[FxStep]) -> bool {
+    steps.iter().any(|step| effectcraft_effects::dynamic::get(step.spec.id).is_some_and(|registered| registered.gpu_declined(&step.ctx)))
 }
 
 fn apply(e: &mut Enc, id: &str, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {

@@ -59,14 +59,30 @@ impl Effect for Later {
             return Err("asked to fail".into());
         }
         let later = cx.at(0.75).ok_or("no parameters at 0.75 s")?;
+        let time = cx.time.ok_or("no time")?;
         let seen = json!({
-            "comp_time_at_0_75": later.time.map(|time| time.comp_time),
+            "comp_time_at_0_75": later.time.ok_or("no time at 0.75 s")?.comp_time,
             "seed": cx.seed,
             "pixel_aspect": cx.pixel_aspect.0,
-            "span": cx.time.and_then(|time| time.span),
-            "comp_duration": cx.time.map(|time| time.comp_duration),
+            "span": time.span,
+            "comp_duration": time.comp_duration,
         });
         host::write_file(Root::Data, "later.json", seen.to_string().as_bytes())
+    }
+}
+
+struct Unplanned;
+
+impl Effect for Unplanned {
+    fn spec(&self) -> EffectSpec {
+        EffectSpec::new("unplanned", "Unplanned", "Probe").param(Param::checkbox("fail", "Fail", false))
+    }
+
+    fn layout(&self, cx: &Cx) -> Layout {
+        if cx.f("fail") > 0.5 {
+            panic!("no layout at these settings");
+        }
+        Layout::whole_frame()
     }
 }
 
@@ -74,6 +90,7 @@ fn plugin() -> Plugin {
     Plugin::new()
         .effect(Aim)
         .effect(Later)
+        .effect(Unplanned)
         .tool("stamp", "Stamp", Stamp)
         .panel("relay", "Relay", Relay::default())
         .command("greet", "Greet", || {

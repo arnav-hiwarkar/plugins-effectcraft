@@ -23,7 +23,17 @@ pub struct Look {
     pub hoop: Element,
 }
 
-pub const NAMES: [&str; 7] = ["Custom", "Sun", "Anamorphic Blue", "Warm Studio", "Sci-Fi Ring", "Vintage Zoom", "Night Street"];
+craft_plugin::options! {
+    pub enum Named {
+        Custom = ("custom", "Custom"),
+        Sun = ("sun", "Sun"),
+        AnamorphicBlue = ("anamorphic-blue", "Anamorphic Blue"),
+        WarmStudio = ("warm-studio", "Warm Studio"),
+        SciFiRing = ("sci-fi-ring", "Sci-Fi Ring"),
+        VintageZoom = ("vintage-zoom", "Vintage Zoom"),
+        NightStreet = ("night-street", "Night Street"),
+    }
+}
 
 const fn el(brightness: f32, size: f32, shape: f32, colour: Rgb) -> Element {
     Element { brightness, size, shape, colour }
@@ -127,14 +137,14 @@ const NIGHT_STREET: Look = Look {
     hoop: el(0.0, 200.0, 3.0, [1.0, 0.6, 0.4]),
 };
 
-pub fn look(index: usize) -> Look {
-    match index {
-        1 => SUN,
-        2 => ANAMORPHIC_BLUE,
-        3 => WARM_STUDIO,
-        4 => SCI_FI_RING,
-        5 => VINTAGE_ZOOM,
-        6 => NIGHT_STREET,
-        _ => CUSTOM,
+pub fn look(named: Named) -> Look {
+    match named {
+        Named::Custom => CUSTOM,
+        Named::Sun => SUN,
+        Named::AnamorphicBlue => ANAMORPHIC_BLUE,
+        Named::WarmStudio => WARM_STUDIO,
+        Named::SciFiRing => SCI_FI_RING,
+        Named::VintageZoom => VINTAGE_ZOOM,
+        Named::NightStreet => NIGHT_STREET,
     }
 }

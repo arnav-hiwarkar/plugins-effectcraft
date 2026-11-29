@@ -1,12 +1,14 @@
 use craft_plugin::prelude::*;
 use craft_plugin::{Modifiers, UiEvent, UiEventKind, UiInput, Widget};
 
-use crate::control::{self, ControlState};
+use crate::control::{self, ControlState, KEPT_CONTROLS};
 use crate::curve::{Curves, Lut, Luts, Spline, identity};
 use crate::presets::{PRESETS, THUMB, Thumbnails, thumbnail};
 use crate::{CurvesEffect, PARAM};
+use craft_plugin::doc::{LayerId, LayerKind};
+use craft_plugin::doc_core::{DocInfo, DocRead, DocValue, NodeRef, PropSpec, PropType, motion};
 use craft_plugin_host::assert_frame;
-use craft_plugin_host::testing::TestPlugin;
+use craft_plugin_host::testing::{FakeDoc, PanelTest, TestPlugin};
 
 const S_CURVE: &[[f64; 2]] = &[[0.0, 0.0], [0.3, 0.2], [0.7, 0.8], [1.0, 1.0]];
 
@@ -228,4 +230,98 @@ fn every_effect_renders_the_same_in_bands_as_whole_at_an_odd_height() {
     for effect in plugin.plugin().contributions().effects.iter().map(|spec| spec.id.clone()) {
         assert_eq!(plugin.render(&effect).size(40, 257).run().err(), None, "{effect}");
     }
+}
+
+#[test]
+fn the_effect_forgets_the_channel_of_the_instance_it_showed_longest_ago() {
+    let effect = CurvesEffect::default();
+    let (popup, _) = shown_channel(&effect, 1, vec![]);
+    for instance in [1, 2] {
+        shown_channel(&effect, instance, vec![UiEvent { id: popup, kind: UiEventKind::Number(2.0) }]);
+    }
+    shown_channel(&effect, 1, vec![]);
+    for instance in 3..=KEPT_CONTROLS as u64 + 1 {
+        shown_channel(&effect, instance, vec![]);
+    }
+    assert_eq!(shown_channel(&effect, 1, vec![]).1, 2);
+    assert_eq!(shown_channel(&effect, 2, vec![]).1, 0);
+}
+
+fn selected_layer(takes_curves: bool) -> (FakeDoc, LayerId) {
+    let mut doc = FakeDoc::new();
+    if takes_curves {
+        let effect = doc.schema.kinds.iter_mut().find(|kind| kind.name == motion::EFFECT).unwrap();
+        effect.props.push(PropSpec::new(PARAM, PropType::Text).writable());
+    }
+    let layer = doc.add_layer("Solid", LayerKind::Null);
+    doc.selection.layers = vec![layer];
+    (doc, layer)
+}
+
+fn images(widgets: &[Widget]) -> Vec<u64> {
+    widgets
+        .iter()
+        .flat_map(|widget| match widget {
+            Widget::Image { id, .. } => vec![*id],
+            Widget::Row { children } | Widget::Column { children } | Widget::Group { children, .. } => images(children),
+            Widget::Scroll { children, .. } | Widget::Grid { children, .. } => images(children),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+fn click_preset(panel: &mut PanelTest, name: &str) {
+    let at = PRESETS.iter().position(|preset| preset.name == name).unwrap();
+    let id = images(panel.widgets())[at];
+    panel.input(UiInput { events: vec![UiEvent { id, kind: UiEventKind::Click }], ..Default::default() }).unwrap();
+}
+
+fn curves_of(doc: &FakeDoc, layer: LayerId) -> Vec<DocValue> {
+    let children = doc.read(&[DocRead::Children { node: NodeRef(layer.0) }]).unwrap();
+    let [DocInfo::Nodes(children)] = children.as_slice() else { panic!("{children:?}") };
+    children
+        .iter()
+        .map(|effect| {
+            let read = DocRead::Get { node: effect.node, props: vec![PARAM.into()], at: None };
+            let answer = doc.read(&[read]).unwrap();
+            let [DocInfo::Values(values)] = answer.as_slice() else { panic!("{answer:?}") };
+            values[0].clone().unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn a_curves_preset_on_a_layer_without_curves_is_one_undo_step() {
+    let (doc, layer) = selected_layer(true);
+    let plugin = TestPlugin::of(crate::plugin);
+    plugin.set_doc(doc);
+    let mut panel = plugin.panel("presets").unwrap();
+    let text = |name: &str| DocValue::Text(PRESETS.iter().find(|preset| preset.name == name).unwrap().curves().to_text());
+    click_preset(&mut panel, "Lighten");
+    assert_eq!(plugin.doc().undo_steps(), ["Curves: Lighten"]);
+    assert_eq!(curves_of(&plugin.doc(), layer), [text("Lighten")]);
+    click_preset(&mut panel, "Darken");
+    assert_eq!(plugin.doc().undo_steps(), ["Curves: Lighten", "Curves: Darken"]);
+    assert_eq!(curves_of(&plugin.doc(), layer), [text("Darken")], "the layer keeps its one Curves effect");
+    assert!(plugin.commands().is_empty(), "{:?}", plugin.commands());
+}
+
+#[test]
+fn a_refused_curve_adds_no_effect() {
+    let (doc, _) = selected_layer(false);
+    let plugin = TestPlugin::of(crate::plugin);
+    plugin.set_doc(doc.clone());
+    let mut panel = plugin.panel("presets").unwrap();
+    click_preset(&mut panel, "Lighten");
+    assert!(panel.texts().iter().any(|text| text.contains("curves")), "{:?}", panel.texts());
+    assert_eq!(plugin.doc(), doc);
+}
+
+#[test]
+fn a_preset_without_a_selected_layer_asks_for_one() {
+    let plugin = TestPlugin::of(crate::plugin);
+    let mut panel = plugin.panel("presets").unwrap();
+    click_preset(&mut panel, "Lighten");
+    assert!(panel.texts().contains(&"select a layer first".to_string()), "{:?}", panel.texts());
+    assert!(plugin.doc().undo_steps().is_empty());
 }

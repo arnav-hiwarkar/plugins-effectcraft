@@ -4,7 +4,12 @@ use craft_plugin::prelude::*;
 use crate::grid::{Band, Grid, coarse_rows};
 use crate::math::{blur_radius, hash, luma, reduction};
 
-pub const SOURCES: [&str; 2] = ["Luma", "Alpha"];
+options! {
+    pub enum DetectOn {
+        Luma = ("luma", "Luma"),
+        Alpha = ("alpha", "Alpha"),
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Neon {
@@ -26,7 +31,7 @@ pub struct Neon {
 params! {
     struct Settings {
         "Edges" {
-            source: usize = popup("Detect On", &SOURCES, 0),
+            source: DetectOn = choice("Detect On", DetectOn::Luma),
             threshold: f32 = slider("Threshold", 0.12, 0.0..=1.0),
             softness: f32 = slider("Softness", 0.06, 0.0..=0.5),
             thickness: f32 = slider("Thickness", 2.0, 1.0..=12.0),
@@ -55,18 +60,18 @@ impl Neon {
         let settings = Settings::read(cx);
         Neon {
             size: cx.size,
-            alpha: settings.source == 1,
+            alpha: settings.source == DetectOn::Alpha,
             threshold: settings.threshold,
             softness: settings.softness.max(1e-3),
             step: ((settings.thickness * s).round() as i32).max(1),
-            core: settings.core,
-            glow: settings.glow,
+            core: cx.space.of_srgb(settings.core),
+            glow: cx.space.of_srgb(settings.glow),
             intensity: settings.intensity,
             sigma: (settings.radius * s).max(0.5),
             falloff: settings.falloff / 100.0,
             flicker: settings.flicker / 100.0,
             lines_only: settings.lines_only,
-            frame: (cx.time * cx.frame_rate.max(1.0)).round().max(0.0) as u32,
+            frame: cx.time.map_or(0, |now| (now.time * now.frame_rate.max(1.0)).round().max(0.0) as u32),
         }
     }
 

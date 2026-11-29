@@ -40,7 +40,8 @@ impl Effect for Stabilise {
             true => cx.layer_data(KEY)?.map(|bytes| serde_json::from_slice(&bytes)).transpose()?,
             false => None,
         };
-        let (Some(first), Some(now)) = (track.as_ref().and_then(|t| t.points.first()), track.as_ref().and_then(|t| t.at(cx.comp_time))) else {
+        let now = cx.time.and_then(|time| track.as_ref().and_then(|t| t.at(time.comp_time)));
+        let (Some(first), Some(now)) = (track.as_ref().and_then(|t| t.points.first()), now) else {
             frame.map(|pixel| pixel);
             return Ok(());
         };

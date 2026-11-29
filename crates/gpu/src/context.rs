@@ -1,7 +1,10 @@
 //! Device, pipelines, textures, uploads and readback.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+
+use craft_plugin_wgpu::{Counted, LoopCheck, LoopFlag, PluginGpu, Recorder};
 
 use effectcraft_effects::Buf;
 use effectcraft_raster::Image;
@@ -40,16 +43,6 @@ const EXT_ENTRIES: &[&str] = &["classic3d"];
 /// What every kernel module starts with: the shared helpers and bindings, and `kernels.wgsl`
 /// (the compositor's kernels, which declare `out` and helpers the effect files use).
 const BASE_WGSL: [&str; 2] = [include_str!("shaders/common.wgsl"), include_str!("shaders/kernels.wgsl")];
-
-const PLUGIN_PRELUDE: [&str; 2] = [include_str!("shaders/common.wgsl"), include_str!("shaders/plugin.wgsl")];
-
-const HOST_KERNELS: &str = include_str!("shaders/plugin_kernels.wgsl");
-
-const MAX_HOST_MODULES: usize = 64;
-
-const MAX_PLUGIN_KERNELS: usize = 256;
-
-const MAX_PLUGIN_REPORTS: usize = 16;
 
 /// The family whose module also gets the adapter's median implementation
 /// ([`crate::fx_noise::MedianKernel::source`]), chosen when the context is created.
@@ -122,75 +115,6 @@ fn build_pipeline(
 /// Effect kernels by entry point: their family (index in `FAMILIES`) and, once asked for, the
 /// built pipeline or why it didn't build.
 type EffectPipelines = HashMap<&'static str, (usize, std::sync::OnceLock<Result<wgpu::ComputePipeline, String>>)>;
-
-struct PluginShader {
-    revision: u64,
-    module: Result<wgpu::ShaderModule, String>,
-    pipelines: HashMap<String, Result<wgpu::ComputePipeline, String>>,
-    draws: HashMap<crate::plugin_draw::DrawKey, Result<wgpu::RenderPipeline, String>>,
-    reported: BTreeSet<String>,
-    guard: Option<Arc<crate::guard::ShaderGuard>>,
-}
-
-struct HostModule {
-    module: Result<wgpu::ShaderModule, String>,
-    pipelines: HashMap<String, Result<wgpu::ComputePipeline, String>>,
-    used: u64,
-}
-
-struct PluginShaders {
-    shaders: HashMap<String, PluginShader>,
-    host: HashMap<String, HostModule>,
-    host_clock: u64,
-    generation: u64,
-}
-
-impl Default for PluginShaders {
-    fn default() -> Self {
-        PluginShaders { shaders: HashMap::new(), host: HashMap::new(), host_clock: 0, generation: u64::MAX }
-    }
-}
-
-fn plugin_prelude_lines() -> usize {
-    PLUGIN_PRELUDE.iter().map(|part| part.lines().count()).sum()
-}
-
-pub(crate) fn plugin_source_lines(message: &str, prelude: usize) -> String {
-    let relabel = |number: &str| match number.parse::<usize>() {
-        Ok(line) if line > prelude => Some((line - prelude).to_string()),
-        Ok(line) => Some(format!("prelude {line}")),
-        Err(_) => None,
-    };
-    let mut out = String::with_capacity(message.len());
-    for (n, line) in message.split('\n').enumerate() {
-        if n > 0 {
-            out.push('\n');
-        }
-        let gutter = line.trim_start();
-        let digits = gutter.chars().take_while(char::is_ascii_digit).count();
-        if digits > 0 && gutter[digits..].trim_start().starts_with('│') {
-            let indent = &line[..line.len() - gutter.len()];
-            let label = relabel(&gutter[..digits]).unwrap_or_default();
-            let rest = &gutter[digits..];
-            let width = (indent.len() + digits).max(label.len());
-            out.push_str(&format!("{label:>width$}{rest}"));
-            continue;
-        }
-        let mut rest = line;
-        while let Some(at) = rest.find("wgsl:") {
-            let (before, after) = rest.split_at(at + 5);
-            out.push_str(before);
-            let digits = after.chars().take_while(char::is_ascii_digit).count();
-            match relabel(&after[..digits]) {
-                Some(label) => out.push_str(&label),
-                None => out.push_str(&after[..digits]),
-            }
-            rest = &after[digits..];
-        }
-        out.push_str(rest);
-    }
-    out
-}
 
 /// Pixel format of every working texture: premultiplied RGBA, 32-bit float (32 bpc headroom;
 /// 8/16 bpc are emulated by clamping and quantising, as on the CPU).
@@ -744,9 +668,8 @@ pub struct GpuContext {
     /// Effect kernels, built on first dispatch (`GpuContext::pipeline`); one that doesn't build
     /// leaves its effects to the CPU.
     effect_pipelines: EffectPipelines,
-    plugin_shaders: Mutex<PluginShaders>,
-    pub(crate) plugin_draw: crate::plugin_draw::Store,
-    loop_guard: crate::guard::Layouts,
+    plugin: std::sync::OnceLock<Result<PluginGpu, String>>,
+    plugin_generation: AtomicU64,
     display_bgl: wgpu::BindGroupLayout,
     display: wgpu::ComputePipeline,
     /// The display texture's next mip level from the one above (`display.wgsl` `mip`).
@@ -1079,9 +1002,8 @@ impl GpuContext {
             pipelines,
             unavailable,
             effect_pipelines,
-            plugin_shaders: Default::default(),
-            plugin_draw: Default::default(),
-            loop_guard: Default::default(),
+            plugin: Default::default(),
+            plugin_generation: AtomicU64::new(u64::MAX),
             display_bgl,
             display,
             display_mip,
@@ -1593,143 +1515,14 @@ impl GpuContext {
         built.as_ref().ok()
     }
 
-    fn plugin_shader<T>(
-        &self,
-        effect: &str,
-        revision: u64,
-        wgsl: &str,
-        with: impl FnOnce(&mut PluginShader, &wgpu::ShaderModule) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let mut plugins = self.plugin_shaders.lock().map_err(|_| "the plugin shader cache is poisoned".to_string())?;
+    pub(crate) fn plugin_gpu(&self) -> Result<&PluginGpu, String> {
+        let build = || PluginGpu::new(&self.device, &self.queue).inspect_err(|why| log::warn!("gpu {}: plugin effects render on the CPU: {why}", self.name));
+        let gpu = self.plugin.get_or_init(build).as_ref().map_err(String::clone)?;
         let generation = effectcraft_effects::dynamic::generation();
-        if plugins.generation != generation {
-            plugins.generation = generation;
-            let registered = |effect: &str, revision: u64| effectcraft_effects::dynamic::get(effect).is_some_and(|r| r.effect.revision == revision);
-            plugins.shaders.retain(|effect, shader| registered(effect, shader.revision));
-            self.plugin_draw.retain(|effect| plugins.shaders.contains_key(effect));
+        if self.plugin_generation.swap(generation, Ordering::AcqRel) != generation {
+            gpu.retain(|effect, revision| effectcraft_effects::dynamic::get(effect).is_some_and(|r| r.effect.revision == revision));
         }
-        let compile = || {
-            let source: String = PLUGIN_PRELUDE.iter().copied().chain([wgsl]).collect();
-            let build = |source| {
-                init_resource(&self.device, effect, || {
-                    self.counters.shader_module();
-                    self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(effect), source })
-                })
-            };
-            let plain = || build(wgpu::ShaderSource::Wgsl(source.as_str().into()));
-            let module = match crate::guard::cap_loops(&source) {
-                Ok(capped) => build(wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(capped))).map_err(|why| plain().err().unwrap_or(why)),
-                Err(_) => plain(),
-            }
-            .map_err(|why| plugin_source_lines(&why, plugin_prelude_lines()));
-            let guard = module.is_ok().then(|| Arc::new(crate::guard::ShaderGuard::new(&self.device, &self.loop_guard().0, crate::guard::digest(wgsl))));
-            PluginShader { revision, module, pipelines: HashMap::new(), draws: HashMap::new(), reported: BTreeSet::new(), guard }
-        };
-        let shader = plugins.shaders.entry(effect.to_string()).or_insert_with(compile);
-        if shader.revision != revision {
-            *shader = compile();
-        }
-        let module = shader.module.clone()?;
-        with(shader, &module)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn plugin_shader_cached(&self, effect: &str) -> bool {
-        self.plugin_shaders.lock().is_ok_and(|plugins| plugins.shaders.contains_key(effect))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn plugin_reports(&self, effect: &str) -> Vec<String> {
-        self.plugin_shaders.lock().ok().and_then(|plugins| Some(plugins.shaders.get(effect)?.reported.iter().cloned().collect())).unwrap_or_default()
-    }
-
-    pub(crate) fn plugin_pipelines(&self, effect: &str, revision: u64, wgsl: &str, kernels: &[&str]) -> Result<Vec<wgpu::ComputePipeline>, String> {
-        self.plugin_shader(effect, revision, wgsl, |shader, module| {
-            let mut built = Vec::with_capacity(kernels.len());
-            for kernel in kernels {
-                if !shader.pipelines.contains_key(*kernel) && shader.pipelines.len() >= MAX_PLUGIN_KERNELS {
-                    return Err(format!("more than {MAX_PLUGIN_KERNELS} kernel names"));
-                }
-                let layout = &self.loop_guard().1;
-                let pipeline = shader
-                    .pipelines
-                    .entry(kernel.to_string())
-                    .or_insert_with(|| build_pipeline(&self.device, &self.counters, module, layout, kernel))
-                    .clone()?;
-                built.push(pipeline);
-            }
-            Ok(built)
-        })
-    }
-
-    pub(crate) fn loop_guard(&self) -> &(wgpu::BindGroupLayout, wgpu::PipelineLayout) {
-        self.loop_guard.get(&self.device, &self.bgl)
-    }
-
-    pub(crate) fn plugin_guard(&self, effect: &str, revision: u64, wgsl: &str) -> Result<Arc<crate::guard::ShaderGuard>, String> {
-        self.plugin_shader(effect, revision, wgsl, |shader, _| shader.guard.clone().ok_or_else(|| "the shader has no loop guard".to_string()))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn host_module_kept(&self, wgsl: &str) -> bool {
-        self.plugin_shaders.lock().is_ok_and(|plugins| plugins.host.contains_key(wgsl))
-    }
-
-    pub(crate) fn host_pipeline(&self, wgsl: &str, entry: &str) -> Result<wgpu::ComputePipeline, String> {
-        let mut plugins = self.plugin_shaders.lock().map_err(|_| "the plugin shader cache is poisoned".to_string())?;
-        plugins.host_clock += 1;
-        let clock = plugins.host_clock;
-        if !plugins.host.contains_key(wgsl) {
-            if plugins.host.len() >= MAX_HOST_MODULES
-                && let Some(oldest) = plugins.host.iter().min_by_key(|(_, kept)| kept.used).map(|(key, _)| key.clone())
-            {
-                plugins.host.remove(&oldest);
-            }
-            let source: String = PLUGIN_PRELUDE.iter().copied().chain([HOST_KERNELS, wgsl]).collect();
-            let module = init_resource(&self.device, "host kernels", || {
-                self.counters.shader_module();
-                self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("host kernels"), source: wgpu::ShaderSource::Wgsl(source.into()) })
-            });
-            plugins.host.insert(wgsl.to_string(), HostModule { module, pipelines: HashMap::new(), used: clock });
-        }
-        let host = plugins.host.get_mut(wgsl).ok_or("the host kernel module was not kept")?;
-        host.used = clock;
-        let module = host.module.clone()?;
-        if let Some(built) = host.pipelines.get(entry) {
-            return built.clone();
-        }
-        let built = build_pipeline(&self.device, &self.counters, &module, &self.layout, entry);
-        host.pipelines.insert(entry.to_string(), built.clone());
-        built
-    }
-
-    pub(crate) fn plugin_draw_pipeline(
-        &self,
-        effect: &str,
-        revision: u64,
-        wgsl: &str,
-        key: &crate::plugin_draw::DrawKey,
-    ) -> Result<wgpu::RenderPipeline, String> {
-        self.plugin_shader(effect, revision, wgsl, |shader, module| {
-            if !shader.draws.contains_key(key) && shader.draws.len() >= MAX_PLUGIN_KERNELS {
-                return Err(format!("more than {MAX_PLUGIN_KERNELS} kinds of draw pass"));
-            }
-            let build = || {
-                init_resource(&self.device, &key.kernel, || {
-                    self.counters.render_pipeline();
-                    crate::plugin_draw::pipeline(self, module, key)
-                })
-            };
-            shader.draws.entry(key.clone()).or_insert_with(build).clone()
-        })
-    }
-
-    pub(crate) fn plugin_declined(&self, effect: &str, why: &str) {
-        let Ok(mut plugins) = self.plugin_shaders.lock() else { return };
-        let Some(shader) = plugins.shaders.get_mut(effect) else { return };
-        if shader.reported.len() < MAX_PLUGIN_REPORTS && shader.reported.insert(why.to_string()) {
-            log::warn!("gpu {}: plugin effect {effect} renders on the CPU: {why}", self.name);
-        }
+        Ok(gpu)
     }
 
     /// Family `family`'s module (`FAMILIES`), built the first time it is asked for.
@@ -1812,9 +1605,8 @@ impl GpuContext {
             pipelines,
             unavailable,
             effect_pipelines,
-            plugin_shaders: Default::default(),
-            plugin_draw: Default::default(),
-            loop_guard: Default::default(),
+            plugin: Default::default(),
+            plugin_generation: AtomicU64::new(u64::MAX),
             display_bgl: self.display_bgl.clone(),
             display: self.display.clone(),
             display_mip: self.display_mip.clone(),
@@ -2159,20 +1951,8 @@ pub(crate) struct Enc<'g> {
     owner: u64,
     /// `owner` is lent ([`Enc::lent`]) and outlives this `Enc`.
     lent: bool,
-    guards: Vec<crate::guard::FlagRead>,
-    submitted_guards: Vec<crate::guard::FlagRead>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Kernel<'a> {
-    Entry(&'a str),
-    Plugin { pipeline: &'a wgpu::ComputePipeline, label: &'a str, guard: Option<&'a wgpu::BindGroup> },
-}
-
-impl<'a> From<&'a str> for Kernel<'a> {
-    fn from(entry: &'a str) -> Self {
-        Kernel::Entry(entry)
-    }
+    guards: Vec<LoopFlag>,
+    submitted_guards: Vec<LoopFlag>,
 }
 
 /// Images bound to a compute kernel's source, optional auxiliary and output slots.
@@ -2180,6 +1960,37 @@ pub(crate) struct KernelImages<'a> {
     pub src: &'a GpuImage,
     pub aux: Option<&'a GpuImage>,
     pub out: &'a GpuImage,
+}
+
+impl Recorder for Enc<'_> {
+    type Image = GpuImage;
+
+    fn texture(image: &GpuImage) -> &wgpu::Texture {
+        &image.texture
+    }
+
+    fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
+        Enc::encoder(self)
+    }
+
+    fn image(&mut self, [w, h]: [u32; 2]) -> GpuImage {
+        Enc::image(self, w, h)
+    }
+
+    fn scratch(&mut self, [w, h]: [u32; 2]) -> GpuImage {
+        Enc::scratch(self, w, h)
+    }
+
+    fn fits(&self, [w, h]: [u32; 2]) -> bool {
+        self.g.fits(w, h)
+    }
+
+    fn counted(&mut self, event: Counted) {
+        self.g.counters.plugin(event);
+        if event == Counted::Dispatch {
+            self.pending += 1;
+        }
+    }
 }
 
 impl Drop for Enc<'_> {
@@ -2243,10 +2054,14 @@ impl<'g> Enc<'g> {
         self.encoder()
     }
 
-    pub(crate) fn read_loop_flag(&mut self, guard: &crate::guard::ShaderGuard) {
-        self.g.counters.loop_flag_read();
-        let read = guard.copy(&self.g.device, self.encoder());
-        self.guards.push(read);
+    pub(crate) fn holds_loop_flag(&mut self, flag: LoopFlag) {
+        self.guards.push(flag);
+    }
+
+    pub(crate) fn bound(&mut self) {
+        if self.pending >= 256 {
+            self.submit();
+        }
     }
 
     /// Whether a plugin loop submitted by this encoder ran past the cap, or its flag could not be
@@ -2254,15 +2069,15 @@ impl<'g> Enc<'g> {
     /// submission when a flag is still in flight and the context can wait.
     pub(crate) fn loop_capped(&mut self) -> bool {
         let reads = std::mem::take(&mut self.submitted_guards);
-        if let Some(submission) = self.last_submit.clone().filter(|_| reads.iter().any(crate::guard::FlagRead::pending) && self.g.can_wait()) {
+        if let Some(submission) = self.last_submit.clone().filter(|_| reads.iter().any(LoopFlag::pending) && self.g.can_wait()) {
             self.g.poll_wait(submission, crate::readback::TIMEOUT);
         }
-        reads.into_iter().map(crate::guard::FlagRead::clean).fold(false, |capped, clean| capped | !clean)
+        reads.into_iter().map(LoopFlag::clean).fold(false, |capped, clean| capped | !clean)
     }
 
     /// The loop flags this encoder submitted, read later without waiting.
-    pub(crate) fn loop_check(&mut self) -> crate::guard::LoopCheck {
-        crate::guard::LoopCheck::new(&self.g.device, std::mem::take(&mut self.submitted_guards))
+    pub(crate) fn loop_check(&mut self) -> LoopCheck {
+        LoopCheck::new(&self.g.device, std::mem::take(&mut self.submitted_guards))
     }
 
     /// The raw encoder: within this module only, after [`Enc::uses`] on every pooled image.
@@ -2315,14 +2130,14 @@ impl<'g> Enc<'g> {
     }
 
     /// Run kernel `entry` writing `out` (dispatched over `groups` workgroups).
-    pub fn dispatch<'k>(&mut self, kernel: impl Into<Kernel<'k>>, p: &Params, images: KernelImages<'_>, data: Option<&wgpu::Buffer>, groups: (u32, u32)) {
-        self.dispatch_ext(kernel, p, images, data, groups, None);
+    pub fn dispatch(&mut self, entry: &str, p: &Params, images: KernelImages<'_>, data: Option<&wgpu::Buffer>, groups: (u32, u32)) {
+        self.dispatch_ext(entry, p, images, data, groups, None);
     }
 
     /// [`Enc::dispatch`] for the kernels in `EXT_ENTRIES`, with their group 1 storage buffers.
-    pub fn dispatch_ext<'k>(
+    pub fn dispatch_ext(
         &mut self,
-        kernel: impl Into<Kernel<'k>>,
+        entry: &str,
         p: &Params,
         images: KernelImages<'_>,
         data: Option<&wgpu::Buffer>,
@@ -2331,15 +2146,9 @@ impl<'g> Enc<'g> {
     ) {
         let KernelImages { src, aux, out } = images;
         let g = self.g;
-        let (pipe, entry, guard) = match kernel.into() {
-            Kernel::Entry(entry) => match g.pipeline(entry) {
-                Some(pipe) => (pipe, entry, None),
-                None => {
-                    self.missing = true;
-                    return;
-                }
-            },
-            Kernel::Plugin { pipeline, label, guard } => (pipeline, label, guard),
+        let Some(pipe) = g.pipeline(entry) else {
+            self.missing = true;
+            return;
         };
         let ub = g.buffer_init(None, &p.bytes(), wgpu::BufferUsages::UNIFORM);
         let sv = src.texture.create_view(&Default::default());
@@ -2374,17 +2183,14 @@ impl<'g> Enc<'g> {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some(entry), timestamp_writes: None });
             pass.set_pipeline(pipe);
             pass.set_bind_group(0, &bg, &[]);
-            if let Some(b) = bg_ext.as_ref().or(guard) {
+            if let Some(b) = bg_ext.as_ref() {
                 pass.set_bind_group(1, b, &[]);
             }
             pass.dispatch_workgroups(groups.0.max(1), groups.1.max(1), 1);
         }
         g.counters.dispatch();
         self.pending += 1;
-        // Keep command buffers (and the transient textures they hold) bounded.
-        if self.pending >= 256 {
-            self.submit();
-        }
+        self.bound();
     }
 
     /// Per-pixel kernel over `out`'s size (16×16 workgroups).
@@ -2593,7 +2399,7 @@ impl<'g> Enc<'g> {
         let flags = std::mem::take(&mut self.submitted_guards);
         self.g.map_readback(&buf, row as usize, padded as usize, h as usize, move |r| {
             let r = r.map_err(|e| log::error!("gpu texture readback: {e}")).ok();
-            done(r.filter(|_| flags.into_iter().map(crate::guard::FlagRead::clean).fold(true, |clean, read| clean & read)));
+            done(r.filter(|_| flags.into_iter().map(LoopFlag::clean).fold(true, |clean, read| clean & read)));
         });
         #[cfg(not(target_arch = "wasm32"))]
         let _ = self.g.poll_readbacks(wgpu::PollType::Poll);

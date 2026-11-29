@@ -280,7 +280,7 @@ with `gh run view`.
   craft-libs, native against sandboxed. A large ratio on a light effect is the copy; on a heavy one, maths
   that calls functions per pixel (use `craft_plugin::math`) or a missing host kernel.
 - `effectcraft-cli bench --project P --n 30` (add `--roi` for a region, `--play 30` for consecutive frames
-  with the cache); `plugins/bench-projects.sh` builds three projects.
+  with the cache); `cargo xtask bench projects` builds three projects.
 - `sample <pid> 6` on the running bench or CLI shows the hot function.
 - Check the layout: a native effect with a reach that is not banded, a `maps_input` that turns off the
   region, `frame.rows()` where `rows_in_place` or `map` would do (it copies its band).

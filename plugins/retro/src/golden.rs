@@ -22,7 +22,7 @@ fn sampled_bytes(pixels: &[Pixel]) -> Vec<u8> {
     (0..ROWS).flat_map(|j| (0..COLUMNS).map(move |i| (4 + 9 * j) * SIZE[0] + 6 + 12 * i)).flat_map(|at| pixels[at].into_iter().take(3).map(byte)).collect()
 }
 
-fn crt_bytes(mask: f64) -> Vec<u8> {
+fn crt_bytes(mask: &str) -> Vec<u8> {
     let plugin = TestPlugin::of(crate::plugin);
     let input = Picture { width: SIZE[0] as u32, height: SIZE[1] as u32, pixels: source() };
     let render = plugin
@@ -101,12 +101,12 @@ fn assert_within(levels: u8, now: Vec<u8>, golden: &[u8; 144]) {
 
 #[test]
 fn the_slot_mask_crt_matches_the_output_of_its_own_glow_blur_within_one_level() {
-    assert_within(1, crt_bytes(1.0), &SLOT_BYTES);
+    assert_within(1, crt_bytes("slot-mask"), &SLOT_BYTES);
 }
 
 #[test]
 fn the_dot_mask_crt_matches_the_output_of_its_own_glow_blur_within_one_level() {
-    assert_within(1, crt_bytes(2.0), &DOT_BYTES);
+    assert_within(1, crt_bytes("dots"), &DOT_BYTES);
 }
 
 #[test]
