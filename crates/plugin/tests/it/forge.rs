@@ -38,6 +38,7 @@ fn spec() -> &'static EffectSpec {
         let mut session = effectcraft_host::session();
         let plugins = effectcraft_plugin::install(&mut session, Some(&config));
         plugins.load_for_session(bundle()).expect("Forge 3D loads");
+        Box::leak(Box::new(session));
     });
     effects::find(EFFECT).expect("Forge 3D registered its effect")
 }

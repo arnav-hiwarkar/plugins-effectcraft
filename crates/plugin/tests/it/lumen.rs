@@ -67,6 +67,7 @@ fn loaded() {
         let plugins = effectcraft_plugin::install(&mut session, Some(&config));
         plugins.load_for_session(bundle()).expect("Lumen Glow loads");
         plugins.load_for_session(before_bundle()).expect("Lumen Glow as built before host kernels loads");
+        Box::leak(Box::new(session));
     });
 }
 
