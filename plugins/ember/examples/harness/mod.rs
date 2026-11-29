@@ -1,10 +1,17 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use craft_plugin_host::{Bundle, Call, Host, Layout, Limits, MaskPath, Pixel, Pixels, Plugin, RenderCx, Scene, Value};
+use craft_plugin::prelude::serde_json;
+use craft_plugin::{RasterCall, TimeCx};
+use craft_plugin_host::{
+    Access, Answer, AudioRequest, AuxPlanes, Bundle, Call, CallHost, Channel, CoreHost, Coverage, EffectSpec, Form, FrameRequest, Headless, LayerPlacement,
+    Layout, Limits, MaskPath, ParamsAt, PickFile, Pixel, Pixels, Place, Plugin, RasterCallHost, RasterCx, RasterHost, Read, Samples, Scene, SceneHost,
+    TimeReadsHost, Value,
+};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -78,19 +85,146 @@ pub struct Scenario {
     pub scene: Option<Scene>,
 }
 
-struct Inputs<'a>(&'a Scenario);
+struct Inputs<'a> {
+    scenario: &'a Scenario,
+    effect: &'a EffectSpec,
+}
 
-impl Host for Inputs<'_> {
-    fn masks(&mut self) -> Vec<MaskPath> {
-        self.0.masks.clone()
+impl CoreHost for Inputs<'_> {
+    fn access(&self, command: &str, params: &serde_json::Value) -> Access {
+        Headless.access(command, params)
     }
 
-    fn scene(&mut self) -> Option<Scene> {
-        Some(self.0.scene.clone().unwrap_or_default())
+    fn command(&mut self, id: &str, params: serde_json::Value) -> Answer<serde_json::Value> {
+        Headless.command(id, params)
+    }
+
+    fn notify(&mut self, _message: &str) {}
+
+    fn pick_file(&mut self, request: &PickFile) -> Answer<Option<PathBuf>> {
+        Headless.pick_file(request)
+    }
+
+    fn form(&mut self, form: &Form) -> Answer<Option<BTreeMap<String, Value>>> {
+        Headless.form(form)
+    }
+
+    fn command_state(&mut self, command: &str, enabled: bool, checked: Option<bool>) -> Result<(), String> {
+        Headless.command_state(command, enabled, checked)
+    }
+
+    fn panel(&mut self, panel: &str, instance: Option<&str>, open: bool) -> Result<(), String> {
+        Headless.panel(panel, instance, open)
+    }
+
+    fn project_closed(&self) -> Option<Arc<AtomicBool>> {
+        None
+    }
+
+    fn cancel(&self) -> Option<Arc<AtomicBool>> {
+        None
+    }
+
+    fn clipboard(&mut self) -> Result<String, String> {
+        Headless.clipboard()
+    }
+
+    fn set_clipboard(&mut self, text: &str) -> Result<(), String> {
+        Headless.set_clipboard(text)
+    }
+
+    fn data(&mut self, plugin: &str, place: Place, key: &str) -> Result<Option<Vec<u8>>, String> {
+        Headless.data(plugin, place, key)
+    }
+
+    fn set_data(&mut self, plugin: &str, place: Place, key: &str, value: Option<Vec<u8>>) -> Result<(), String> {
+        Headless.set_data(plugin, place, key, value)
+    }
+
+    fn revision(&self) -> u64 {
+        0
+    }
+}
+
+impl RasterHost for Inputs<'_> {
+    fn effect(&self) -> &EffectSpec {
+        self.effect
+    }
+
+    fn layer(&mut self, _param: &str) -> Option<Pixels> {
+        None
+    }
+
+    fn file(&mut self, param: &str) -> Result<Vec<u8>, String> {
+        Err(format!("the scenario has no file for `{param}`"))
+    }
+
+    fn masks(&mut self) -> Vec<MaskPath> {
+        self.scenario.masks.clone()
+    }
+
+    fn mask_coverage(&mut self, _mask: Option<u32>, _rows: Option<[u32; 2]>, _size: Option<[u32; 2]>) -> Result<Option<Coverage>, String> {
+        Ok(None)
+    }
+
+    fn aux(&mut self, _channels: &[Channel], _rows: Option<[u32; 2]>, _size: Option<[u32; 2]>) -> Result<Option<AuxPlanes>, String> {
+        Ok(None)
+    }
+
+    fn read_key(&mut self, _read: &Read) -> u64 {
+        0
+    }
+
+    fn finish(&mut self, _written: &mut [Pixel]) {}
+
+    fn finish_writes(&self) -> bool {
+        false
+    }
+}
+
+impl TimeReadsHost for Inputs<'_> {
+    fn layer_at(&mut self, _param: &str, _comp_time: f64) -> Option<Pixels> {
+        None
     }
 
     fn source(&mut self, _layer_time: f64) -> Option<Pixels> {
         None
+    }
+
+    fn params_at(&mut self, _layer_time: f64) -> Option<ParamsAt> {
+        None
+    }
+
+    fn frame(&mut self, _request: &FrameRequest) -> Result<Pixels, String> {
+        Err("the scenario has no other frames".into())
+    }
+
+    fn audio(&mut self, _request: &AudioRequest) -> Result<Samples, String> {
+        Err("the scenario has no audio".into())
+    }
+}
+
+impl SceneHost for Inputs<'_> {
+    fn scene(&mut self) -> Option<Scene> {
+        Some(self.scenario.scene.clone().unwrap_or_default())
+    }
+
+    fn scene_at(&mut self, _comp_time: f64) -> Option<Scene> {
+        SceneHost::scene(self)
+    }
+
+    fn placement(&mut self, _param: &str, _comp_time: Option<f64>) -> Option<LayerPlacement> {
+        None
+    }
+}
+
+impl RasterCallHost for Inputs<'_> {
+    fn time(&mut self) -> Option<&mut dyn TimeReadsHost> {
+        Some(self)
+    }
+
+    fn scene(&mut self) -> Option<&mut dyn SceneHost> {
+        Some(self)
     }
 }
 
@@ -106,6 +240,11 @@ impl Scenario {
 
     pub fn param(mut self, id: &str, value: f64) -> Scenario {
         self.params.insert(id.into(), Value::Number(value));
+        self
+    }
+
+    pub fn choice(mut self, id: &str, option: &str) -> Scenario {
+        self.params.insert(id.into(), Value::Text(option.into()));
         self
     }
 
@@ -128,26 +267,32 @@ impl Scenario {
 }
 
 impl Loaded<'_> {
-    fn cx(&self, frame: u32) -> RenderCx {
+    fn effect(&self) -> &EffectSpec {
+        self.plugin.contributions().effects.iter().find(|e| e.id == "ember").expect("the ember effect")
+    }
+
+    fn inputs(&self) -> Inputs<'_> {
+        Inputs { scenario: self.scenario, effect: self.effect() }
+    }
+
+    fn cx(&self, frame: u32) -> RasterCx {
         let [w, h] = self.scenario.size;
-        let spec = self.plugin.contributions().effects.iter().find(|e| e.id == "ember").expect("the ember effect");
-        let defaults = spec.params.iter().filter_map(|p| {
+        let defaults = self.effect().params.iter().filter_map(|p| {
             use craft_plugin_host::ParamKind as K;
             let value = match &p.kind {
                 K::Slider { default, .. } | K::Percent { default, .. } | K::Angle { default } => Value::Number(*default),
                 K::Checkbox { default } => Value::Bool(*default),
-                K::Popup { default, .. } => Value::Number(f64::from(*default)),
+                K::Choice { default, .. } => Value::Text(default.clone()),
                 K::Point3 { default } => Value::List(vec![default[0] * f64::from(w), default[1] * f64::from(h), default[2]]),
                 K::Color { default } => Value::List(default.to_vec()),
                 _ => return None,
             };
             Some((p.id.clone(), value))
         });
-        RenderCx {
+        let seconds = f64::from(frame) / 30.0;
+        RasterCx {
             params: defaults.chain(self.scenario.params.clone()).collect(),
-            time: f64::from(frame) / 30.0,
-            comp_time: f64::from(frame) / 30.0,
-            frame_rate: 30.0,
+            time: Some(TimeCx { time: seconds, comp_time: seconds, frame_rate: 30.0, ..Default::default() }),
             scale: 1.0,
             layer_size: [f64::from(w), f64::from(h)],
             size: [w, h],
@@ -159,12 +304,13 @@ impl Loaded<'_> {
     pub fn timed(&self, frame: u32) -> (Vec<Pixel>, [f64; 2]) {
         let cx = self.cx(frame);
         let start = Instant::now();
-        let layout: Layout = self.plugin.call(&Call::Layout { effect: "ember".into(), cx: cx.clone() }, None, &mut Inputs(self.scenario)).expect("layout");
+        let call = Call::Raster(RasterCall::Layout { effect: "ember".into(), cx: cx.clone() });
+        let layout: Layout = self.plugin.call(&call, None, CallHost::Raster(&mut self.inputs())).expect("layout");
         let layout_ms = start.elapsed().as_secs_f64() * 1000.0;
         let [w, h] = self.scenario.size;
         let mut pixels = vec![[0.02, 0.02, 0.05, 1.0]; (w * h) as usize];
         let start = Instant::now();
-        self.plugin.render("ember", &cx, &layout, None, &mut pixels, || Inputs(self.scenario)).expect("render");
+        self.plugin.render("ember", &cx, &layout, None, &mut pixels, || self.inputs()).expect("render");
         (pixels, [layout_ms, start.elapsed().as_secs_f64() * 1000.0])
     }
 

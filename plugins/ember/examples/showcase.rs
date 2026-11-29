@@ -39,12 +39,12 @@ fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| ".".into());
     let size = [1280u32, 720];
     let burst = Scenario::new(size)
-        .param("Emitter/type", 2.0)
+        .choice("Emitter/type", "sphere")
         .list("Emitter/position", &[640.0, 360.0, 0.0])
         .param("Emitter/size_x", 40.0)
         .param("Emitter/size_y", 40.0)
         .param("Emitter/size_z", 40.0)
-        .param("Emitter/emission", 1.0)
+        .choice("Emitter/emission", "burst")
         .param("Emitter/rate", 20000.0)
         .param("Emitter/spread", 100.0)
         .param("Emitter/speed", 500.0)
@@ -53,7 +53,7 @@ fn main() {
         .param("Physics/drag", 1.2)
         .param("Particle/life", 1.5)
         .param("Particle/size", 7.0)
-        .param("Particle/shape", 1.0)
+        .choice("Particle/shape", "streak")
         .list("Particle/colour_birth", &[0.8, 0.9, 1.0, 1.0])
         .list("Particle/colour_middle", &[0.2, 0.5, 1.0, 1.0])
         .list("Particle/colour_death", &[0.4, 0.05, 0.6, 1.0])
