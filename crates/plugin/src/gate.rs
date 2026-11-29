@@ -1,14 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, OnceLock};
 
 use craft_plugin::Form;
 use craft_plugin::doc_core::{NodeRef, Schema};
+use craft_plugin_adapter::{AccessTable, Class, UndoGroup};
 use craft_plugin_host::{
     Access, Answer, AudioRequest, CoreCallHost, CoreHost, DocHost, FrameRequest, Permission, PickFile, Pixels, Place, Samples, TimeReadsHost, data,
 };
-use effectcraft_automation::confine::{self, Confinement, Lookup};
+use effectcraft_automation::confine::{Confinement, Lookup};
 use effectcraft_engine::project::{ItemId, LayerId, Project};
 use effectcraft_engine::render::{RenderOpts, Renderer, audio};
 use effectcraft_engine::time::Tick;
@@ -16,58 +17,6 @@ use effectcraft_engine::{EngineError, Event, Session, commands};
 use serde_json::{Value, json};
 
 use crate::manage::Loaded;
-
-const DOCUMENT_FAMILIES: &[&str] = &[
-    "anim",
-    "camera",
-    "command",
-    "comp",
-    "editor",
-    "effect",
-    "engine",
-    "essential",
-    "expr",
-    "item",
-    "keys",
-    "layer",
-    "light",
-    "markers",
-    "mask",
-    "material",
-    "motion",
-    "path",
-    "paths",
-    "project",
-    "prop",
-    "puppet",
-    "shape",
-    "text",
-    "time",
-    "timeline",
-];
-
-const FILE_FAMILIES: &[&str] = &["file"];
-
-const REFUSED: &[&str] = &[
-    "anim.browsePresets",
-    "anim.clearRecentPresets",
-    "comp.copyFrame",
-    "comp.deletePreset",
-    "comp.flowchart",
-    "comp.miniFlowchart",
-    "comp.openInEssentialGraphics",
-    "comp.savePreset",
-    "effect.deletePreset",
-    "effect.manage",
-    "effect.savePreset",
-    "layer.openLayer",
-    "layer.revealInFinder",
-    "layer.style.options",
-    "project.deleteWithoutConfirmation",
-    "prop.editGradient",
-];
-
-const READ_ONLY: &[&str] = &["text.fontFeatures", "text.fonts"];
 
 const WRITES_A_PROPERTY: &[&str] = &["prop.set", "prop.setExpression", "prop.pickWhip", "prop.addKey", "keys.set"];
 
@@ -82,12 +31,6 @@ const MAX_FRAME_BYTES: f64 = (1u64 << 30) as f64;
 const RGBA_F32_BYTES: f64 = 16.0;
 
 pub type FilePicker = Box<dyn Fn(&PickFile) -> Option<PathBuf> + Send + Sync>;
-
-static FILE_PICKER: OnceLock<FilePicker> = OnceLock::new();
-
-pub fn set_file_picker(picker: FilePicker) {
-    let _ = FILE_PICKER.set(picker);
-}
 
 fn find_comp(session: &Session, name: Option<&str>, ids: bool) -> Result<ItemId, String> {
     let Some(name) = name else { return session.active_comp_id().ok_or_else(|| "there is no active composition".to_string()) };
@@ -140,28 +83,27 @@ fn steps(batch: &Value) -> Result<Vec<(&str, &Value)>, String> {
         .collect()
 }
 
-fn family(id: &str) -> &str {
-    id.split('.').next().unwrap_or_default()
-}
-
-pub(crate) fn needed(id: &str, params: &Value, needs: &mut BTreeSet<Permission>) -> Result<(), String> {
+pub(crate) fn needed(access: &AccessTable, id: &str, params: &Value, needs: &mut BTreeSet<Permission>) -> Result<(), String> {
     if id == "engine.batch" {
-        return steps(params)?.into_iter().try_for_each(|(inner, inner_params)| needed(inner, inner_params, needs));
+        return steps(params)?.into_iter().try_for_each(|(inner, inner_params)| needed(access, inner, inner_params, needs));
     }
     let spec = commands::find(id).ok_or_else(|| format!("unknown command `{id}`"))?;
-    let document = DOCUMENT_FAMILIES.contains(&family(id));
-    let names_files = confine::names_files(id) && (document || FILE_FAMILIES.contains(&family(id)));
-    if REFUSED.contains(&id) || !(document || names_files) {
-        return Err(format!("`{id}` is not available to plugins"));
-    }
+    let class = access.class(id);
+    let document = match class {
+        Class::Query => Permission::DocumentRead,
+        Class::EditDocument => Permission::DocumentWrite,
+        Class::WriteFiles if spec.journal => Permission::DocumentWrite,
+        Class::WriteFiles => Permission::DocumentRead,
+        Class::RunsCode | Class::OpensApps | Class::Refused => return Err(format!("`{id}` is not available to plugins")),
+    };
     if params.get("wait").and_then(Value::as_bool) == Some(true) {
         return Err(format!("`{id}` cannot wait for a background job when a plugin runs it"));
     }
-    if names_files {
+    if class == Class::WriteFiles {
         needs.extend(FILE_PERMISSIONS);
     }
     needs.extend(outside_the_document(id, params));
-    needs.insert(if spec.journal && !READ_ONLY.contains(&id) { Permission::DocumentWrite } else { Permission::DocumentRead });
+    needs.insert(document);
     Ok(())
 }
 
@@ -186,7 +128,12 @@ fn refers_to_a_step(value: Option<&Value>) -> bool {
 
 impl<'a> SessionHost<'a> {
     pub fn new(session: &'a mut Session, plugin: &'a Loaded) -> Self {
-        SessionHost { session, plugin, schema: effectcraft_engine::docs::schema() }
+        let schema = session.schema.schema();
+        SessionHost { session, plugin, schema }
+    }
+
+    fn plugins(&self) -> Result<Arc<crate::manage::Plugins>, String> {
+        crate::manage::plugins(self.session).ok_or_else(|| "plugins are not available".to_string())
     }
 
     fn confinement(&self) -> Result<Confinement, String> {
@@ -299,6 +246,16 @@ impl<'a> SessionHost<'a> {
     }
 }
 
+impl UndoGroup for SessionHost<'_> {
+    type Error = String;
+
+    fn group<R>(&mut self, label: &str, edits: impl FnOnce(&mut Self) -> Result<R, String>) -> Result<R, String> {
+        let begun = self.session.begin_group();
+        let done = edits(self);
+        self.session.end_group(begun, label, done)
+    }
+}
+
 impl CoreHost for SessionHost<'_> {
     fn revision(&self) -> u64 {
         self.session.revision
@@ -306,7 +263,7 @@ impl CoreHost for SessionHost<'_> {
 
     fn access(&self, id: &str, params: &Value) -> Access {
         let mut needs = BTreeSet::new();
-        match needed(id, params, &mut needs) {
+        match self.plugins().and_then(|plugins| needed(plugins.access()?, id, params, &mut needs)) {
             Ok(()) => Access::Needs(needs.into_iter().collect()),
             Err(why) => Access::Refused(why),
         }
@@ -323,7 +280,7 @@ impl CoreHost for SessionHost<'_> {
         if !self.plugin.plugin.contributions().panels.iter().any(|spec| spec.id == panel) {
             return Err(format!("this plugin has no panel `{panel}`; declare it with Plugin::panel"));
         }
-        crate::manage::panel_request(plugin, panel, instance, !open)?;
+        crate::manage::panel_request(self.session, plugin, panel, instance, !open)?;
         if open && !self.session.window_attached {
             return Err(format!("there is no app window to show panel `{panel}` in"));
         }
@@ -334,14 +291,14 @@ impl CoreHost for SessionHost<'_> {
 
     fn command_state(&mut self, command: &str, enabled: bool, checked: Option<bool>) -> Result<(), String> {
         self.plugin.set_command_state(command, enabled, checked)?;
-        if let Some(plugins) = crate::manage::plugins() {
+        if let Some(plugins) = crate::manage::plugins(self.session) {
             self.session.set_plugin_items(plugins.items());
         }
         Ok(())
     }
 
     fn command(&mut self, id: &str, params: Value) -> Answer<Value> {
-        Answer::from(self.run_command(id, params))
+        Answer::from(self.plugins().and_then(|plugins| plugins.access()?.run(self, id, |host| host.run_command(id, params))))
     }
 
     fn form(&mut self, _form: &Form) -> Answer<Option<BTreeMap<String, craft_plugin::Value>>> {
@@ -357,15 +314,19 @@ impl CoreHost for SessionHost<'_> {
     }
 
     fn clipboard(&mut self) -> Result<String, String> {
-        crate::panels::clipboard()?.text()
+        self.plugins()?.clipboard()?.text()
     }
 
     fn set_clipboard(&mut self, text: &str) -> Result<(), String> {
-        crate::panels::clipboard()?.set_text(text)
+        self.plugins()?.clipboard()?.set_text(text)
     }
 
     fn pick_file(&mut self, request: &PickFile) -> Answer<Option<PathBuf>> {
-        match FILE_PICKER.get() {
+        let plugins = match self.plugins() {
+            Ok(plugins) => plugins,
+            Err(why) => return Answer::Refused(why),
+        };
+        match plugins.file_picker() {
             Some(picker) => Answer::Now(picker(request)),
             None => Answer::Refused("a file dialog cannot open in a headless run".into()),
         }
@@ -577,35 +538,11 @@ impl SessionHost<'_> {
 
 #[cfg(test)]
 mod census {
-    use std::collections::BTreeMap;
-
-    fn decision(id: &str) -> String {
-        let mut needs = std::collections::BTreeSet::new();
-        match super::needed(id, &serde_json::Value::Null, &mut needs) {
-            Ok(()) => needs.iter().map(|p| p.name()).collect::<Vec<_>>().join("+"),
-            Err(_) => "refused".into(),
-        }
-    }
-
     #[test]
-    fn every_command_in_an_allowed_family_has_a_recorded_decision() {
-        let allowed = |id: &str| super::DOCUMENT_FAMILIES.contains(&super::family(id)) || super::FILE_FAMILIES.contains(&super::family(id));
-        let found: BTreeMap<&str, String> =
-            effectcraft_engine::commands::command_specs().iter().filter(|spec| allowed(spec.id)).map(|spec| (spec.id, decision(spec.id))).collect();
-        let recorded: BTreeMap<&str, String> =
-            include_str!("gate/census.tsv").lines().filter_map(|line| line.split_once('\t')).map(|(id, decision)| (id, decision.to_string())).collect();
-        let differences: Vec<String> = found
-            .iter()
-            .filter(|(id, decision)| recorded.get(*id) != Some(*decision))
-            .map(|(id, decision)| format!("{id}\t{decision}"))
-            .chain(recorded.keys().filter(|id| !found.contains_key(*id)).map(|id| format!("{id}\tgone")))
-            .collect();
-        assert!(differences.is_empty(), "decide these commands and record them in census.tsv:\n{}", differences.join("\n"));
-    }
-
-    #[test]
-    fn every_read_only_exception_is_a_command_the_engine_journals() {
-        let stale: Vec<&str> = super::READ_ONLY.iter().copied().filter(|id| !effectcraft_engine::commands::find(id).is_some_and(|spec| spec.journal)).collect();
-        assert!(stale.is_empty(), "the engine no longer journals these, so remove them from READ_ONLY: {stale:?}");
+    fn every_engine_command_has_a_recorded_class() {
+        let access = crate::manage::Ec::new().access().cloned().expect("census.tsv reads as an access table");
+        let commands = effectcraft_engine::commands::command_specs();
+        let undecided = access.undecided(commands.iter().map(|spec| spec.id));
+        assert!(undecided.is_empty(), "decide these commands and record them in census.tsv:\n{}", undecided.join("\n"));
     }
 }

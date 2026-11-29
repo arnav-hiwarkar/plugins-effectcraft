@@ -22,7 +22,7 @@ pub(crate) fn active(app: &EffectcraftApp) -> Option<&PluginTool> {
 }
 
 pub(crate) fn pick(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str) -> Result<(), String> {
-    let known = effectcraft_plugin::viewer::tools();
+    let known = effectcraft_plugin::viewer::tools(&app.session);
     let found = id.split_once('/').and_then(|(plugin, tool)| known.iter().find(|(p, spec)| p == plugin && spec.id == tool));
     let Some((plugin, spec)) = found else {
         let names: Vec<String> = known.iter().map(|(plugin, spec)| format!("{plugin}/{}", spec.id)).collect();
@@ -39,7 +39,7 @@ fn pressed_id() -> egui::Id {
 
 pub(crate) fn toolbar(app: &mut EffectcraftApp, ui: &mut egui::Ui, mut x: f32, cy: f32) -> f32 {
     let t = app.tokens;
-    for (plugin, spec) in effectcraft_plugin::viewer::tools() {
+    for (plugin, spec) in effectcraft_plugin::viewer::tools(&app.session) {
         let rect = Rect::from_min_size(pos2(x, cy - 13.0), vec2(26.0, 26.0));
         let on = active(app).is_some_and(|pick| pick.plugin == plugin && pick.tool == spec.id);
         let resp = ui.interact(rect, egui::Id::unique(("plugin-tool", &plugin, &spec.id)), Sense::click());
@@ -107,7 +107,8 @@ pub(crate) fn viewer(app: &mut EffectcraftApp, ui: &mut egui::Ui, ectx: &EvalCtx
         put_away(app, ui.ctx());
         return false;
     };
-    let Some((_, spec)) = effectcraft_plugin::viewer::tools().into_iter().find(|(plugin, spec)| *plugin == pick.plugin && spec.id == pick.tool) else {
+    let Some((_, spec)) = effectcraft_plugin::viewer::tools(&app.session).into_iter().find(|(plugin, spec)| *plugin == pick.plugin && spec.id == pick.tool)
+    else {
         app.ui.plugin_tool = None;
         put_away(app, ui.ctx());
         return false;

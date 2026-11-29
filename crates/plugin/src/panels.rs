@@ -17,7 +17,7 @@ use effectcraft_engine::{History, Session};
 use serde_json::{Value, json};
 
 use crate::gate::SessionHost;
-use crate::manage::{Loaded, plugins, queue, running, running_plugins};
+use crate::manage::{Loaded, Plugins, plugins, running, running_plugins};
 use crate::viewer::{Shown as Drawn, capped};
 
 const WAIT: Duration = Duration::from_millis(4);
@@ -48,24 +48,16 @@ pub(crate) fn press_now(session: &mut Session, layer: u64, prop: u64, deadline: 
 }
 
 fn run_now(session: &mut Session, request: Request, deadline: Instant) -> Result<(), String> {
+    let plugins = plugins(session).ok_or("plugins are not available")?;
     let asked = request.bound.clone();
     let wake: Waker = Arc::new(|| {});
-    queue()?.run_blocking(session, &asked, deadline, move || run(&request, &wake, false).map(drop))?
+    let queue = plugins.queue().clone();
+    queue.run_blocking(session, &asked, deadline, move || run(&request, &wake, false, &plugins).map(drop))?
 }
 
 pub trait Clipboard: Send + Sync {
     fn text(&self) -> Result<String, String>;
     fn set_text(&self, text: &str) -> Result<(), String>;
-}
-
-static CLIPBOARD: OnceLock<Box<dyn Clipboard>> = OnceLock::new();
-
-pub fn set_clipboard(clipboard: Box<dyn Clipboard>) {
-    let _ = CLIPBOARD.set(clipboard);
-}
-
-pub(crate) fn clipboard() -> Result<&'static dyn Clipboard, String> {
-    CLIPBOARD.get().map(|clipboard| clipboard.as_ref()).ok_or_else(|| "this app has no clipboard".into())
 }
 
 pub(crate) type Bound = craft_plugin_host::forward::Bound<Loaded>;
@@ -104,7 +96,7 @@ fn pressable(session: &Session, &Pressed { comp, layer, prop }: &Pressed) -> Res
 fn press_request(session: &Session, layer: u64, prop: u64, surface: Weak<()>) -> Result<Request, String> {
     let pressed = Pressed { comp: session.active_comp_id().ok_or("no composition is open")?, layer, prop };
     let Press { effect, param, instance, name } = pressable(session, &pressed)?;
-    let (plugin, loaded, local) = crate::manage::effect_owner(&effect)?;
+    let (plugin, loaded, local) = crate::manage::effect_owner(session, &effect)?;
     let gesture = Gesture { kind: GestureKind::Press(pressed), ..Gesture::new(&name) };
     let bound = bound(loaded, session, surface);
     Ok(Request {
@@ -187,6 +179,9 @@ impl Gesture {
 struct Remote {
     bound: Bound,
     queue: Arc<AppQueue<Session>>,
+    tickets: craft_plugin_host::Tickets,
+    asked: Arc<crate::forms::Forms>,
+    schemas: effectcraft_engine::docs::SchemaCache,
     wake: Waker,
     gesture: Option<Gesture>,
     forms: bool,
@@ -244,10 +239,8 @@ impl CoreHost for Remote {
         if !self.forms {
             return Answer::Refused("a form opens only when the command runs in the app's window, from its menus, shortcuts or `ui.menu.invoke`".into());
         }
-        let Some(plugins) = plugins() else { return Answer::Refused("no plugins are running".into()) };
-        let tickets = plugins.tickets().clone();
-        let ticket = tickets.issue();
-        crate::forms::ask(self.bound.plugin(), self.bound.project().clone(), form, tickets, ticket);
+        let ticket = self.tickets.issue();
+        self.asked.ask(self.bound.plugin(), self.bound.project().clone(), form, ticket);
         (self.wake)();
         Answer::Later(ticket)
     }
@@ -392,7 +385,7 @@ impl craft_plugin_host::DocHost for Remote {
 
 impl CoreCallHost for Remote {
     fn doc(&mut self) -> Option<&mut dyn craft_plugin_host::DocHost> {
-        self.schema = effectcraft_engine::docs::schema();
+        self.schema = self.schemas.schema();
         Some(self)
     }
 
@@ -478,14 +471,17 @@ impl Queued for Posted {
 }
 
 #[derive(Clone, Default)]
-struct Wake(Arc<Mutex<Option<Waker>>>);
+struct Wake {
+    waker: Arc<Mutex<Option<Waker>>>,
+    plugins: Arc<OnceLock<Arc<Plugins>>>,
+}
 
 impl Wake {
     fn call(&self) {
-        if let Ok(queue) = queue() {
-            queue.notify();
+        if let Some(plugins) = self.plugins.get() {
+            plugins.queue().notify();
         }
-        let wake = lock(&self.0).clone();
+        let wake = lock(&self.waker).clone();
         if let Some(wake) = wake {
             wake();
         }
@@ -497,19 +493,30 @@ impl Wake {
     }
 }
 
-fn run(request: &Request, wake: &Waker, forms: bool) -> Result<Reply, String> {
+fn run(request: &Request, wake: &Waker, forms: bool, plugins: &Plugins) -> Result<Reply, String> {
     let (plugin, call) = (&request.bound.loaded.plugin, &request.call);
     let effect = match call {
         Call::Raster(RasterCall::Overlay { effect, .. } | RasterCall::Drag { effect, .. } | RasterCall::Button { effect, .. }) => Some(effect),
         _ => None,
     };
     let spec = effect.and_then(|effect| plugin.contributions().effects.iter().find(|spec| spec.id == *effect)).cloned().unwrap_or_default();
-    let schema = effectcraft_engine::docs::schema();
-    let mut host = Remote { bound: request.bound.clone(), queue: queue()?, wake: wake.clone(), gesture: request.gesture.clone(), forms, spec, schema };
+    let schema = plugins.schemas().schema();
+    let tickets = plugins.tickets().clone();
+    let mut host = Remote {
+        bound: request.bound.clone(),
+        queue: plugins.queue().clone(),
+        tickets: tickets.clone(),
+        asked: plugins.forms().clone(),
+        schemas: plugins.schemas().clone(),
+        wake: wake.clone(),
+        gesture: request.gesture.clone(),
+        forms,
+        spec,
+        schema,
+    };
     if matches!(call, Call::Raster(RasterCall::Button { .. })) {
         host.on_app(|_| ())?;
     }
-    let tickets = plugins().map(|plugins| plugins.tickets().clone()).unwrap_or_default();
     match call {
         Call::Core(CoreCall::Panel { .. }) => plugin.call_on_lane(call, None, CallHost::Core(&mut host), &tickets).map(|reply| Reply::Panel(reply, None)),
         Call::Core(CoreCall::Controls { .. }) => plugin
@@ -646,13 +653,20 @@ pub struct Panels {
 impl Default for Panels {
     fn default() -> Self {
         let wake = Wake::default();
+        let held = wake.plugins.clone();
         let waker = wake.waker();
         let answer = waker.clone();
         Panels {
             slots: HashMap::new(),
             overlays: HashMap::new(),
             tool: None,
-            lanes: Lanes::new(Arc::new(move |posted: &Posted| run(&posted.request, &answer, true)), waker),
+            lanes: Lanes::new(
+                Arc::new(move |posted: &Posted| {
+                    let plugins = held.get().ok_or("plugins are not available")?;
+                    run(&posted.request, &answer, true, plugins)
+                }),
+                waker,
+            ),
             newest: HashMap::new(),
             posted: 0,
             wake,
@@ -666,8 +680,8 @@ impl Default for Panels {
     }
 }
 
-fn find(surface: Surface) -> Result<(Arc<Loaded>, Call), String> {
-    let plugins = plugins().ok_or("plugins are not available")?;
+fn find(session: &Session, surface: Surface) -> Result<(Arc<Loaded>, Call), String> {
+    let plugins = plugins(session).ok_or("plugins are not available")?;
     match surface {
         Surface::Panel { plugin, panel, instance } => {
             let loaded = plugins.get(plugin).ok_or_else(|| format!("plugin `{plugin}` is not running"))?;
@@ -675,7 +689,7 @@ fn find(surface: Surface) -> Result<(Arc<Loaded>, Call), String> {
             Ok((loaded, Call::Core(CoreCall::Panel { panel: panel.to_string(), input })))
         }
         Surface::Control { effect, param, instance, value, .. } => {
-            let (_, loaded, local) = crate::manage::effect_owner(effect)?;
+            let (_, loaded, local) = plugins.effect_owner(effect)?;
             Ok((
                 loaded,
                 Call::Core(CoreCall::Controls { effect: local, param: param.to_string(), instance, value: value.to_string(), input: UiInput::default() }),
@@ -685,19 +699,28 @@ fn find(surface: Surface) -> Result<(Arc<Loaded>, Call), String> {
 }
 
 impl Panels {
+    fn attached(&self, session: &Session) -> Option<&Arc<Plugins>> {
+        if self.wake.plugins.get().is_none()
+            && let Some(plugins) = plugins(session)
+        {
+            let _ = self.wake.plugins.set(plugins);
+        }
+        self.wake.plugins.get()
+    }
+
     pub fn has_waker(&self) -> bool {
-        lock(&self.wake.0).is_some()
+        lock(&self.wake.waker).is_some()
     }
 
     pub fn set_waker(&mut self, wake: impl Fn() + Send + Sync + 'static) {
-        *lock(&self.wake.0) = Some(Arc::new(wake));
+        *lock(&self.wake.waker) = Some(Arc::new(wake));
     }
 
     pub fn frame(&mut self, session: &mut Session, now: Duration) -> Option<Duration> {
         self.now = now;
         self.deadline = Some(Instant::now() + WAIT);
         self.work(session);
-        let live = running_plugins();
+        let live = running_plugins(session);
         let current = |loaded: &Arc<Loaded>| live.iter().any(|running| Arc::ptr_eq(running, loaded));
         self.slots.retain(|_, slot| current(&slot.loaded));
         self.overlays.retain(|_, overlaid| current(&overlaid.bound.loaded));
@@ -727,7 +750,7 @@ impl Panels {
     /// of the panel calls of this frame. The call carries the selected keys and nothing else of the app's state.
     fn tell_listeners(&mut self, session: &Session, event: &AppEvent) {
         let keys = effectcraft_engine::docs::selected_keys(session);
-        for loaded in running_plugins() {
+        for loaded in running_plugins(session) {
             if !loaded.plugin.contributions().listens.contains(&event.topic()) {
                 continue;
             }
@@ -777,7 +800,7 @@ impl Panels {
     }
 
     pub fn command(&mut self, session: &Session, plugin: &str, command: &str) -> Result<(), String> {
-        let loaded = running(plugin)?;
+        let loaded = running(session, plugin)?;
         loaded.runnable(command)?;
         let gesture = Some(Gesture::command(&loaded, command));
         let bound = bound(loaded, session, Arc::downgrade(&self.open));
@@ -798,7 +821,7 @@ impl Panels {
     }
 
     pub fn show(&mut self, session: &mut Session, surface: Surface, size: [f32; 2]) -> Result<Shown<'_>, String> {
-        let (loaded, call) = find(surface)?;
+        let (loaded, call) = find(session, surface)?;
         let owner = surface.owner();
         let key = &owner;
         let slot = self.slots.entry(owner.clone()).or_insert_with(|| Slot::new(&loaded, session));
@@ -841,7 +864,7 @@ impl Panels {
 
     pub fn close(&mut self, session: &Session, surface: Surface) {
         self.slots.remove(&surface.owner());
-        if let Ok((loaded, Call::Core(CoreCall::Panel { panel, input }))) = find(surface) {
+        if let Ok((loaded, Call::Core(CoreCall::Panel { panel, input }))) = find(session, surface) {
             let call = Call::Core(CoreCall::Panel { panel, input: UiInput { closed: true, ..input } });
             let bound = bound(loaded, session, Arc::downgrade(&self.open));
             self.send(Request { key: Key::Slot(surface.owner()), bound, call, edit: None, gesture: None });
@@ -888,7 +911,7 @@ impl Panels {
     }
 
     fn work(&mut self, session: &mut Session) -> bool {
-        let queue = queue().ok();
+        let queue = self.attached(session).map(|plugins| plugins.queue().clone());
         let mut any = false;
         loop {
             let budget = *self.deadline.get_or_insert_with(|| Instant::now() + WAIT);
@@ -973,7 +996,7 @@ impl Panels {
     }
 
     pub(crate) fn wait(&mut self, session: &mut Session, done: impl Fn(&Panels) -> bool) {
-        let Ok(queue) = queue() else { return };
+        let Some(queue) = self.attached(session).map(|plugins| plugins.queue().clone()) else { return };
         while !done(self) && !self.spent() {
             if !self.work(session) {
                 queue.wait(POLL);
@@ -1059,8 +1082,8 @@ fn changed_layers(before: &Project, after: &Project, comp: Option<ItemId>) -> Ve
     changed
 }
 
-pub fn accept_drop(plugin: &str, paths: &[String]) {
-    let Some(loaded) = plugins().and_then(|plugins| plugins.get(plugin)) else { return };
+pub fn accept_drop(session: &Session, plugin: &str, paths: &[String]) {
+    let Some(loaded) = plugins(session).and_then(|plugins| plugins.get(plugin)) else { return };
     for path in paths {
         if let Err(error) = loaded.plugin.accept_drop(std::path::Path::new(path)) {
             log::warn!("{path} was dropped on `{plugin}` but stays closed to it: {error}");
@@ -1068,9 +1091,9 @@ pub fn accept_drop(plugin: &str, paths: &[String]) {
     }
 }
 
-pub fn drag_path(plugin: &str, root: craft_plugin_host::ui::Root, path: &str) -> Option<String> {
+pub fn drag_path(session: &Session, plugin: &str, root: craft_plugin_host::ui::Root, path: &str) -> Option<String> {
     use craft_plugin_host::ui::Root;
-    let loaded = plugins()?.get(plugin)?;
+    let loaded = plugins(session)?.get(plugin)?;
     let relative = std::path::Path::new(path);
     let plain = !path.is_empty() && relative.components().all(|part| matches!(part, std::path::Component::Normal(_)));
     let full = match root {
@@ -1085,7 +1108,7 @@ pub fn drag_path(plugin: &str, root: craft_plugin_host::ui::Root, path: &str) ->
 }
 
 pub fn panel_frame(session: &Session, plugin: &str, request: &FrameRequest) -> Result<crate::gate::Job<Pixels>, String> {
-    let loaded = plugins().and_then(|plugins| plugins.get(plugin)).ok_or_else(|| format!("the plug-in `{plugin}` is not running"))?;
+    let loaded = plugins(session).and_then(|plugins| plugins.get(plugin)).ok_or_else(|| format!("the plug-in `{plugin}` is not running"))?;
     if !loaded.plugin.granted(craft_plugin_host::Permission::DocumentRead) {
         return Err("a frame needs the plug-in's \"document.read\" permission; add it to `permissions` in plugin.json".into());
     }

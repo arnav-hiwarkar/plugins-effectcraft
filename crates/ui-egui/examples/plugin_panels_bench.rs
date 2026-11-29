@@ -41,7 +41,7 @@ fn main() {
     for dir in &bundles {
         plugins.load_for_session(dir).expect("the plugin loads");
     }
-    effectcraft_plugin::install(&mut session, Some(&work.join("config")));
+    effectcraft_plugin::pump(&mut session);
     session.execute("comp.new", json!({"name": "Bench", "width": 640, "height": 360, "duration": 2})).expect("comp.new");
     session.execute("layer.newSolid", json!({"color": "#808080"})).expect("layer.newSolid");
     let mut driver = Driver::new(EffectcraftApp::new(session), egui::vec2(1680.0, 1020.0));
@@ -54,7 +54,7 @@ fn main() {
     println!("no plugin panels, idle: best mean of {RUNS} runs {without:.3} ms");
     let panels = [("org.craftkit.glide", "glide"), ("org.craftkit.pulse", "pulse"), ("test.probe", "counter")];
     for (index, (plugin, panel)) in panels.iter().enumerate() {
-        let kind = PanelKind::plugin(plugin, panel);
+        let kind = PanelKind::plugin(&mut driver.app.ui.plugin_panels, plugin, panel);
         driver.app.show_panel(kind);
         let rect = egui::Rect::from_min_size(egui::pos2(40.0 + 420.0 * index as f32, 80.0), egui::vec2(400.0, 700.0));
         driver.app.apply_dock(Action::float(kind, rect)).expect("the panel floats");
@@ -63,7 +63,8 @@ fn main() {
         driver.step();
     }
     for (plugin, panel) in panels {
-        let shown = driver.app.ui.dock.is_visible(PanelKind::plugin(plugin, panel));
+        let kind = PanelKind::plugin(&mut driver.app.ui.plugin_panels, plugin, panel);
+        let shown = driver.app.ui.dock.is_visible(kind);
         assert!(shown, "{plugin} {panel} is not on screen");
     }
     let runs: Vec<(f64, f64)> = (0..RUNS).map(|_| driver.frames(FRAMES, |_, _| {})).collect();

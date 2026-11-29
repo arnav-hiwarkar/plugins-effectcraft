@@ -1,24 +1,30 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use craft_ext_core::catalogue::Revocation;
 use craft_ext_core::version::Version;
 use craft_ext_store::location;
 use craft_plugin::Read;
+use craft_plugin_adapter::AccessTable;
 use craft_plugin_host::PluginImage;
 use craft_plugin_host::forward::AppQueue;
 use craft_plugin_host::lifecycle::{AppAdapter, AppId, Changed, Lifecycle, Options, POLL_INTERVAL, StoreAt};
 use craft_plugin_host::ui::PanelPlace;
 use craft_plugin_host::{App, Bundle, Offer, RasterRegistry, TaskState};
+use effectcraft_engine::docs::SchemaCache;
 use effectcraft_engine::effects::dynamic::Registered;
+use effectcraft_engine::plugin_hooks::{PluginHook, PluginSide, PluginVeto};
+use effectcraft_engine::project::PluginUse;
 use effectcraft_engine::{EngineError, PluginContext, PluginItem, Session};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::data_only;
 use crate::effects;
-use crate::gate::SessionHost;
+use crate::forms::Forms;
+use crate::gate::{FilePicker, SessionHost};
+use crate::panels::Clipboard;
 
 pub use craft_plugin_host::lifecycle::{Loaded, PluginInfo, PluginState};
 
@@ -37,7 +43,27 @@ fn cached_revocations(suite: &Path) -> Vec<Revocation> {
     })
 }
 
-pub(crate) struct Ec;
+pub(crate) struct Ec {
+    access: Result<AccessTable, String>,
+    clipboard: OnceLock<Box<dyn Clipboard>>,
+    file_picker: OnceLock<FilePicker>,
+    locale: Mutex<Option<String>>,
+    forms: Arc<Forms>,
+}
+
+impl Ec {
+    pub(crate) fn new() -> Ec {
+        let access = AccessTable::from_tsv(include_str!("gate/census.tsv")).map_err(|error| format!("the plug-in command table is broken: {error}"));
+        if let Err(error) = &access {
+            log::error!("{error}");
+        }
+        Ec { access, clipboard: OnceLock::new(), file_picker: OnceLock::new(), locale: Mutex::new(None), forms: Arc::default() }
+    }
+
+    pub(crate) fn access(&self) -> Result<&AccessTable, String> {
+        self.access.as_ref().map_err(String::clone)
+    }
+}
 
 impl Offer for Ec {
     fn offers(&self, read: &Read) -> bool {
@@ -106,21 +132,69 @@ pub struct PluginTask {
 pub struct Plugins {
     lifecycle: Lifecycle<Ec>,
     queue: Arc<AppQueue<Session>>,
+    schemas: SchemaCache,
+    loaded_since_listed: std::sync::atomic::AtomicBool,
 }
 
 impl Plugins {
+    pub(crate) fn access(&self) -> Result<&AccessTable, String> {
+        self.lifecycle.app().access()
+    }
+
+    pub(crate) fn clipboard(&self) -> Result<&dyn Clipboard, String> {
+        self.lifecycle.app().clipboard.get().map(|clipboard| clipboard.as_ref()).ok_or_else(|| "this app has no clipboard".into())
+    }
+
+    pub(crate) fn file_picker(&self) -> Option<&FilePicker> {
+        self.lifecycle.app().file_picker.get()
+    }
+
+    pub(crate) fn forms(&self) -> &Arc<Forms> {
+        &self.lifecycle.app().forms
+    }
+
+    pub(crate) fn schemas(&self) -> &SchemaCache {
+        &self.schemas
+    }
+
+    pub(crate) fn changes_locale(&self, locale: &str) -> bool {
+        let mut applied = self.lifecycle.app().locale.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let changed = applied.as_deref().is_some_and(|current| current != locale);
+        if applied.as_deref() != Some(locale) {
+            *applied = Some(locale.to_string());
+        }
+        changed
+    }
+
+    pub(crate) fn running(&self) -> Vec<Arc<Loaded>> {
+        self.lifecycle.running()
+    }
+
+    pub(crate) fn running_plugin(&self, plugin: &str) -> Result<Arc<Loaded>, String> {
+        self.get(plugin).ok_or_else(|| format!("plugin `{plugin}` is not running"))
+    }
+
+    pub(crate) fn effect_owner(&self, effect_id: &str) -> Result<(String, Arc<Loaded>, String), String> {
+        let (loaded, local) = self.lifecycle.effect_owner(effect_id)?;
+        Ok((loaded.bundle.manifest.id.clone(), loaded, local))
+    }
+
+    pub(crate) fn queue(&self) -> &Arc<AppQueue<Session>> {
+        &self.queue
+    }
+
     /// The table a form or other answer the window gives later is ticketed in.
     pub fn tickets(&self) -> &craft_plugin_host::Tickets {
         self.lifecycle.tickets()
     }
 
     pub fn open(root: &Path, safe_mode: bool) -> Plugins {
-        Self::at(StoreAt::Private(root.to_path_buf()), safe_mode)
+        Self::at(StoreAt::Private(root.to_path_buf()), safe_mode, SchemaCache::default())
     }
 
-    fn at(store: StoreAt, safe_mode: bool) -> Plugins {
-        let lifecycle = Lifecycle::open(Ec, Options { store, safe_mode, revocations: cached_revocations, poll_interval: POLL_INTERVAL });
-        Plugins { lifecycle, queue: AppQueue::new() }
+    fn at(store: StoreAt, safe_mode: bool, schemas: SchemaCache) -> Plugins {
+        let lifecycle = Lifecycle::open(Ec::new(), Options { store, safe_mode, revocations: cached_revocations, poll_interval: POLL_INTERVAL });
+        Plugins { lifecycle, queue: AppQueue::new(), schemas, loaded_since_listed: Default::default() }
     }
 
     pub fn store_generation(&self) -> u64 {
@@ -129,7 +203,8 @@ impl Plugins {
 
     pub fn poll_store(&self, session: &mut Session) {
         let before = effectcraft_engine::effects::dynamic::snapshot();
-        if self.lifecycle.poll() != Changed::default() {
+        let loaded = self.loaded_since_listed.swap(false, std::sync::atomic::Ordering::AcqRel);
+        if self.lifecycle.poll() != Changed::default() || loaded {
             self.refresh_session(session, &before);
         }
     }
@@ -204,8 +279,11 @@ impl Plugins {
         self.lifecycle.uninstall(id).map(|_| ())
     }
 
+    /// Loads the plug-in in `dir` for this run. The session lists what it adds at its next [`pump`].
     pub fn load_for_session(&self, dir: &Path) -> Result<PluginInfo, String> {
-        self.lifecycle.load_for_session(dir).map(|(info, _)| info)
+        let (info, _) = self.lifecycle.load_for_session(dir)?;
+        self.loaded_since_listed.store(true, std::sync::atomic::Ordering::Release);
+        Ok(info)
     }
 
     pub fn reload(&self) {
@@ -252,18 +330,39 @@ impl Plugins {
     }
 }
 
-static PLUGINS: OnceLock<Plugins> = OnceLock::new();
+/// The plug-ins installed on `session` ([`install`], [`install_shared`]).
+pub fn plugins(session: &Session) -> Option<Arc<Plugins>> {
+    session.plugins.clone()?.into_any().downcast().ok()
+}
 
-pub fn plugins() -> Option<&'static Plugins> {
-    PLUGINS.get()
+fn installed(session: &Session) -> Result<Arc<Plugins>, String> {
+    plugins(session).ok_or_else(|| "plugins are not available".into())
 }
 
 const PLUGINS_DIR: &str = "Plugins";
 const DEVELOPMENT_PATH: &str = "EFFECTCRAFT_PLUGIN_PATH";
 const SAFE_MODE_VARIABLE: &str = "EFFECTCRAFT_SAFE_MODE";
 
-pub fn end_run() {
-    if let Some(plugins) = plugins() {
+pub fn set_clipboard(session: &Session, clipboard: Box<dyn Clipboard>) {
+    match plugins(session) {
+        Some(plugins) => {
+            let _ = plugins.lifecycle.app().clipboard.set(clipboard);
+        }
+        None => log::warn!("the clipboard was offered before plug-ins were installed, so plug-ins cannot use it"),
+    }
+}
+
+pub fn set_file_picker(session: &Session, picker: FilePicker) {
+    match plugins(session) {
+        Some(plugins) => {
+            let _ = plugins.lifecycle.app().file_picker.set(picker);
+        }
+        None => log::warn!("the file dialog was offered before plug-ins were installed, so plug-ins cannot open it"),
+    }
+}
+
+pub fn end_run(session: &Session) {
+    if let Some(plugins) = plugins(session) {
         plugins.end_run();
     }
 }
@@ -277,8 +376,8 @@ fn resolve_suite_root(private: Option<&Path>, extensions_override: bool) -> Resu
 
 /// The suite folder the running plug-ins come from, when they come from a shared suite store
 /// rather than a private test store.
-pub fn suite_root() -> Option<PathBuf> {
-    plugins()?.lifecycle.suite()
+pub fn suite_root(session: &Session) -> Option<PathBuf> {
+    plugins(session)?.lifecycle.suite()
 }
 
 enum Store<'a> {
@@ -299,21 +398,17 @@ fn store_at(store: Store) -> StoreAt {
     }
 }
 
-fn install_store(session: &mut Session, store: Store, safe_mode: bool) -> &'static Plugins {
-    let plugins = PLUGINS.get_or_init(|| {
-        let safe_mode = safe_mode || std::env::var_os(SAFE_MODE_VARIABLE).is_some_and(|value| value == "1");
-        let plugins = Plugins::at(store_at(store), safe_mode);
-        let development = std::env::var_os(DEVELOPMENT_PATH).filter(|_| !safe_mode);
-        for dir in development.iter().flat_map(std::env::split_paths) {
-            if let Err(error) = plugins.load_for_session(&dir) {
-                log::warn!("{DEVELOPMENT_PATH}: {}: {error}", dir.display());
-            }
+fn install_store(session: &mut Session, store: Store, safe_mode: bool) -> Arc<Plugins> {
+    let safe_mode = safe_mode || std::env::var_os(SAFE_MODE_VARIABLE).is_some_and(|value| value == "1");
+    let plugins = Arc::new(Plugins::at(store_at(store), safe_mode, session.schema.clone()));
+    let development = std::env::var_os(DEVELOPMENT_PATH).filter(|_| !safe_mode);
+    for dir in development.iter().flat_map(std::env::split_paths) {
+        if let Err(error) = plugins.load_for_session(&dir) {
+            log::warn!("{DEVELOPMENT_PATH}: {}: {error}", dir.display());
         }
-        plugins
-    });
-    session.plugin_commands = Some(command);
-    session.plugin_hooks = Some(crate::hooks::ask);
-    session.user_presets = Some(crate::presets::SuitePresets::open(&plugins.lifecycle.store_root()));
+    }
+    session.plugins = Some(plugins.clone());
+    session.user_presets = Some(crate::presets::SuitePresets::open(&plugins.lifecycle.store_root(), plugins.clone()));
     session.set_plugin_items(plugins.items());
     plugins
 }
@@ -322,41 +417,36 @@ fn install_store(session: &mut Session, store: Store, safe_mode: bool) -> &'stat
 /// `<config_dir>/Plugins` folder into it once. `private_suite` replaces the shared suite for a
 /// private data folder (tests, agents, a Nightly profile), unless `CRAFT_EXT_DIR` names one.
 /// In `safe_mode` no plug-in is started.
-pub fn install_shared(session: &mut Session, config_dir: Option<&Path>, private_suite: Option<&Path>, safe_mode: bool) -> &'static Plugins {
+pub fn install_shared(session: &mut Session, config_dir: Option<&Path>, private_suite: Option<&Path>, safe_mode: bool) -> Arc<Plugins> {
     let legacy = config_dir.map(|dir| dir.join(PLUGINS_DIR));
     install_store(session, Store::Shared { legacy, private: private_suite.map(Path::to_path_buf) }, safe_mode)
 }
 
 /// Plugins from a private store under `config_dir` (or the temporary folder), for tests and
 /// embedders that must not touch the shared one.
-pub fn install(session: &mut Session, config_dir: Option<&Path>) -> &'static Plugins {
+pub fn install(session: &mut Session, config_dir: Option<&Path>) -> Arc<Plugins> {
     let root = config_dir.map_or_else(|| std::env::temp_dir().join("effectcraft-plugins"), |dir| dir.join(PLUGINS_DIR));
     install_store(session, Store::Isolated(&root), false)
 }
 
-pub(crate) fn running(plugin: &str) -> Result<Arc<Loaded>, String> {
-    plugins().and_then(|p| p.get(plugin)).ok_or_else(|| format!("plugin `{plugin}` is not running"))
+pub(crate) fn running(session: &Session, plugin: &str) -> Result<Arc<Loaded>, String> {
+    installed(session)?.running_plugin(plugin)
 }
 
-pub(crate) fn effect_owner(effect_id: &str) -> Result<(String, Arc<Loaded>, String), String> {
-    let (loaded, local) = plugins().ok_or("plugins are not available")?.lifecycle.effect_owner(effect_id)?;
-    Ok((loaded.bundle.manifest.id.clone(), loaded, local))
+pub(crate) fn effect_owner(session: &Session, effect_id: &str) -> Result<(String, Arc<Loaded>, String), String> {
+    installed(session)?.effect_owner(effect_id)
 }
 
-pub(crate) fn queue() -> Result<Arc<AppQueue<Session>>, String> {
-    plugins().map(|plugins| plugins.queue.clone()).ok_or_else(|| "plugins are not available".into())
+pub(crate) fn running_plugins(session: &Session) -> Vec<Arc<Loaded>> {
+    plugins(session).map(|plugins| plugins.running()).unwrap_or_default()
 }
 
-pub(crate) fn running_plugins() -> Vec<Arc<Loaded>> {
-    plugins().map(|plugins| plugins.lifecycle.running()).unwrap_or_default()
+pub fn panel_spec(session: &Session, plugin: &str, panel: &str) -> Option<craft_plugin_host::ui::PanelSpec> {
+    plugins(session)?.get(plugin)?.plugin.contributions().panels.iter().find(|spec| spec.id == panel).cloned()
 }
 
-pub fn panel_spec(plugin: &str, panel: &str) -> Option<craft_plugin_host::ui::PanelSpec> {
-    plugins()?.get(plugin)?.plugin.contributions().panels.iter().find(|spec| spec.id == panel).cloned()
-}
-
-pub fn panel_request(plugin: &str, panel: &str, instance: Option<&str>, close: bool) -> Result<craft_plugin_host::ui::PanelSpec, String> {
-    let spec = panel_spec(plugin, panel).ok_or_else(|| format!("no running plug-in `{plugin}` has a panel `{panel}`"))?;
+pub fn panel_request(session: &Session, plugin: &str, panel: &str, instance: Option<&str>, close: bool) -> Result<craft_plugin_host::ui::PanelSpec, String> {
+    let spec = panel_spec(session, plugin, panel).ok_or_else(|| format!("no running plug-in `{plugin}` has a panel `{panel}`"))?;
     if matches!(spec.place, PanelPlace::Status | PanelPlace::Bar) {
         return Err(format!(
             "panel `{panel}` is a status item or an option bar, which the app shows by itself while the plug-in runs or its tool is active; it cannot be opened or closed"
@@ -369,16 +459,16 @@ pub fn panel_request(plugin: &str, panel: &str, instance: Option<&str>, close: b
     }
 }
 
-pub fn placed_panels(place: PanelPlace) -> Vec<(String, craft_plugin_host::ui::PanelSpec)> {
+pub fn placed_panels(session: &Session, place: PanelPlace) -> Vec<(String, craft_plugin_host::ui::PanelSpec)> {
     let at = |loaded: &Arc<Loaded>| {
         let panels = loaded.plugin.contributions().panels.iter().filter(|spec| spec.place == place);
         panels.map(|spec| (loaded.bundle.manifest.id.clone(), spec.clone())).collect::<Vec<_>>()
     };
-    running_plugins().iter().flat_map(at).collect()
+    running_plugins(session).iter().flat_map(at).collect()
 }
 
-pub fn image(plugin: &str, key: &str) -> Option<Arc<PluginImage>> {
-    plugins()?.get(plugin)?.plugin.image(key)
+pub fn image(session: &Session, plugin: &str, key: &str) -> Option<Arc<PluginImage>> {
+    plugins(session)?.get(plugin)?.plugin.image(key)
 }
 
 fn deadline(seconds: f64) -> Instant {
@@ -386,11 +476,11 @@ fn deadline(seconds: f64) -> Instant {
 }
 
 pub fn run_command(session: &mut Session, plugin: &str, command: &str) -> Result<(), String> {
-    crate::panels::run_command(session, running(plugin)?, command, deadline(DEFAULT_WAIT))
+    crate::panels::run_command(session, running(session, plugin)?, command, deadline(DEFAULT_WAIT))
 }
 
 pub fn pump(session: &mut Session) -> bool {
-    let Some(plugins) = plugins() else { return false };
+    let Some(plugins) = plugins(session) else { return false };
     plugins.poll_store(session);
     let mut running = false;
     for loaded in plugins.lifecycle.running() {
@@ -414,12 +504,12 @@ pub fn wait_for_tasks(session: &mut Session, timeout: f64) -> bool {
 }
 
 pub fn start_task(session: &mut Session, plugin: &str, task: &str, args: Value) -> Result<u64, String> {
-    let loaded = running(plugin)?;
+    let loaded = running(session, plugin)?;
     loaded.plugin.start(task, args, &SessionHost::new(session, &loaded)).map_err(|e| e.to_string())
 }
 
-pub fn cancel_task(plugin: &str, id: u64) -> Result<(), String> {
-    match running(plugin)?.plugin.cancel(id) {
+pub fn cancel_task(session: &Session, plugin: &str, id: u64) -> Result<(), String> {
+    match running(session, plugin)?.plugin.cancel(id) {
         true => Ok(()),
         false => Err(format!("plugin `{plugin}` has no task {id}")),
     }
@@ -434,7 +524,7 @@ fn session_command(session: &mut Session, plugins: &Plugins, id: &str, params: &
         }
         "plugin.run" => {
             let until = deadline(params.get("timeout").and_then(Value::as_f64).unwrap_or(DEFAULT_WAIT));
-            crate::panels::run_command(session, running(text("plugin")?)?, text("command")?, until).map(|()| Value::Null)
+            crate::panels::run_command(session, plugins.running_plugin(text("plugin")?)?, text("command")?, until).map(|()| Value::Null)
         }
         "plugin.startTask" => {
             let args = params.get("args").cloned().unwrap_or(Value::Null);
@@ -442,7 +532,7 @@ fn session_command(session: &mut Session, plugins: &Plugins, id: &str, params: &
         }
         "plugin.cancelTask" => {
             let task = params.get("id").and_then(Value::as_u64).ok_or("`plugin.cancelTask` needs an `id` number")?;
-            cancel_task(text("plugin")?, task).map(|()| Value::Null)
+            cancel_task(session, text("plugin")?, task).map(|()| Value::Null)
         }
         "plugin.tasks" => {
             let waited = params.get("wait").and_then(Value::as_bool) == Some(true);
@@ -457,21 +547,46 @@ fn session_command(session: &mut Session, plugins: &Plugins, id: &str, params: &
     }
 }
 
-fn command(session: &mut Session, id: &str, params: &Value) -> effectcraft_engine::Result<Value> {
-    let plugins = plugins().ok_or_else(|| EngineError::Other("plugins are not available".into()))?;
-    let effects_before = effectcraft_engine::effects::dynamic::snapshot();
-    let result = match plugins.lifecycle.store_command(id, params) {
-        Some(answer) => answer.map(|(value, _)| value),
-        None => session_command(session, plugins, id, params),
-    };
-    if id == "plugin.report"
-        && let Ok(Value::Object(report)) = &result
-        && let Some(url) = report.get("url").and_then(Value::as_str)
-    {
-        session.events.push(effectcraft_engine::Event::OpenUrl(url.to_string()));
+impl Drop for Plugins {
+    fn drop(&mut self) {
+        for loaded in self.lifecycle.running() {
+            loaded.plugin.cancel_all();
+            self.lifecycle.app().unregister(&loaded.bundle.manifest.id);
+        }
     }
-    plugins.refresh_session(session, &effects_before);
-    result.map_err(EngineError::Other)
+}
+
+impl PluginSide for Plugins {
+    fn command(&self, session: &mut Session, id: &str, params: &Value) -> effectcraft_engine::Result<Value> {
+        let effects_before = effectcraft_engine::effects::dynamic::snapshot();
+        let result = match self.lifecycle.store_command(id, params) {
+            Some(answer) => answer.map(|(value, _)| value),
+            None => session_command(session, self, id, params),
+        };
+        if id == "plugin.report"
+            && let Ok(Value::Object(report)) = &result
+            && let Some(url) = report.get("url").and_then(Value::as_str)
+        {
+            session.events.push(effectcraft_engine::Event::OpenUrl(url.to_string()));
+        }
+        self.refresh_session(session, &effects_before);
+        result.map_err(EngineError::Other)
+    }
+
+    fn hook(&self, session: &Session, hook: PluginHook, path: &str, files: &[String]) -> Vec<PluginVeto> {
+        crate::hooks::ask(self, session, hook, path, files)
+    }
+
+    fn installed(&self, id: &str) -> Option<PluginUse> {
+        let loaded = self.lifecycle.get(id)?;
+        let manifest = &loaded.bundle.manifest;
+        let digest = loaded.bundle.folder_digest().or_else(|| loaded.bundle.digest().ok());
+        Some(PluginUse { id: manifest.id.clone(), version: manifest.version.clone(), digest, name: Some(manifest.name.clone()) })
+    }
+
+    fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync> {
+        self
+    }
 }
 
 #[cfg(test)]

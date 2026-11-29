@@ -81,7 +81,7 @@ impl EffectcraftApp {
             ShotTarget::Window => None,
             ShotTarget::Rect(r) => Some(*r),
             ShotTarget::Panel(p) => {
-                let id = format!("panel.{}", p.id());
+                let id = format!("panel.{}", p.id(&self.ui.plugin_panels));
                 let found = self.auto.find(&id).ok_or_else(|| format!("the {} panel is not on screen", p.title()))?;
                 Some(found.rect)
             }

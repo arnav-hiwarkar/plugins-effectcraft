@@ -4,23 +4,23 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use craft_plugin::{Form, PickFile};
+use craft_plugin_adapter::AccessTable;
 use craft_plugin_host::{Access, Answer, CoreCallHost, CoreHost, FrameRequest, HookKind, HookReply, Permission, Pixels, Place, TimeReadsHost};
 use effectcraft_engine::Session;
 use effectcraft_engine::plugin_hooks::{PluginHook, PluginVeto};
 use serde_json::Value;
 
-use crate::manage::running_plugins;
-
 /// What a hook sees of the session about to write: it reads the project, renders frames and
 /// runs commands that only read; it changes nothing.
 pub(crate) struct ReadHost<'a> {
     session: &'a Session,
+    access: &'a AccessTable,
     reader: Option<Session>,
 }
 
 impl<'a> ReadHost<'a> {
-    pub(crate) fn new(session: &'a Session) -> Self {
-        ReadHost { session, reader: None }
+    pub(crate) fn new(session: &'a Session, access: &'a AccessTable) -> Self {
+        ReadHost { session, access, reader: None }
     }
 
     fn reader(&mut self) -> &mut Session {
@@ -43,7 +43,7 @@ impl<'a> ReadHost<'a> {
 impl CoreHost for ReadHost<'_> {
     fn access(&self, id: &str, params: &Value) -> Access {
         let mut needs = BTreeSet::new();
-        match crate::gate::needed(id, params, &mut needs) {
+        match crate::gate::needed(self.access, id, params, &mut needs) {
             Ok(()) if needs.iter().all(|need| *need == Permission::DocumentRead) => Access::Needs(needs.into_iter().collect()),
             Ok(()) => Access::Refused(format!("`{id}` changes the project or files, and a hook may only read")),
             Err(why) => Access::Refused(why),
@@ -136,7 +136,7 @@ impl CoreCallHost for ReadHost<'_> {
     }
 }
 
-pub(crate) fn ask(session: &Session, hook: PluginHook, path: &str, files: &[String]) -> Vec<PluginVeto> {
+pub(crate) fn ask(plugins: &crate::manage::Plugins, session: &Session, hook: PluginHook, path: &str, files: &[String]) -> Vec<PluginVeto> {
     let kind = match hook {
         PluginHook::BeforeSave => HookKind::BeforeSave,
         PluginHook::BeforeExport => HookKind::BeforeExport,
@@ -144,9 +144,17 @@ pub(crate) fn ask(session: &Session, hook: PluginHook, path: &str, files: &[Stri
         PluginHook::BeforeClose => HookKind::BeforeClose,
         PluginHook::AfterRender => HookKind::AfterRender,
     };
-    running_plugins()
+    let access = match plugins.access() {
+        Ok(access) => access,
+        Err(error) => {
+            log::warn!("no plug-in was asked about {path}: {error}");
+            return Vec::new();
+        }
+    };
+    plugins
+        .running()
         .iter()
-        .filter_map(|loaded| match loaded.plugin.hook_files(&mut ReadHost::new(session), kind, path, files) {
+        .filter_map(|loaded| match loaded.plugin.hook_files(&mut ReadHost::new(session, access), kind, path, files) {
             Ok(HookReply::Continue) => None,
             Ok(HookReply::Veto { reason }) => Some(PluginVeto { plugin: loaded.bundle.manifest.name.clone(), reason }),
             Err(error) => {
@@ -171,7 +179,8 @@ mod tests {
         s.execute("comp.new", json!({"name": "Spot", "width": 16, "height": 16, "frameRate": 24, "duration": 1})).unwrap();
         s.execute("layer.newSolid", json!({"name": "Watermark", "color": "#ffffff"})).unwrap();
         let revision = s.revision;
-        let mut host = ReadHost::new(&s);
+        let ec = crate::manage::Ec::new();
+        let mut host = ReadHost::new(&s, ec.access().unwrap());
         let Answer::Now(layers) = host.command("layer.tree", json!({})) else { panic!("an answer now") };
         assert!(layers.to_string().contains("Watermark"), "{layers}");
         assert!(matches!(host.access("layer.newSolid", &json!({})), Access::Refused(_)));

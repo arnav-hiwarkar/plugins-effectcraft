@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::EffectcraftApp;
 use crate::automation::Registry;
-use crate::dock::{PanelId, PanelKind};
+use crate::dock::{PanelKind, SlotId, plugin_panel_name};
 use crate::i18n::{tr, tr_args};
 use crate::theme::Tokens;
 
@@ -87,7 +87,7 @@ fn project_state(session: &Session) -> u64 {
 }
 
 fn owner_of(session: &Session, plugin: &str) -> Option<(Drawer, Arc<effectcraft_plugin::Loaded>)> {
-    let loaded = effectcraft_plugin::plugins()?.get(plugin)?;
+    let loaded = effectcraft_plugin::plugins(session)?.get(plugin)?;
     Some(((Arc::downgrade(&session.project_closed), Arc::downgrade(&loaded)), loaded))
 }
 
@@ -120,12 +120,14 @@ fn rendered(job: effectcraft_plugin::Job<effectcraft_plugin::Pixels>, fit: [usiz
 }
 
 impl Images {
-    fn texture(&mut self, ctx: &egui::Context, plugin: &str, key: &str) -> Option<egui::TextureId> {
-        self.textures.texture(ctx, plugin, key, effectcraft_plugin::image(plugin, key).as_deref())
+    fn texture(&mut self, session: Option<&Session>, ctx: &egui::Context, plugin: &str, key: &str) -> Option<egui::TextureId> {
+        let image = session.and_then(|session| effectcraft_plugin::image(session, plugin, key));
+        self.textures.texture(ctx, plugin, key, image.as_deref())
     }
 
-    pub fn prune(&mut self) {
-        self.textures.prune(|plugin| effectcraft_plugin::plugins().is_some_and(|plugins| plugins.get(plugin).is_some()));
+    pub fn prune(&mut self, session: &Session) {
+        let plugins = effectcraft_plugin::plugins(session);
+        self.textures.prune(|plugin| plugins.as_ref().is_some_and(|plugins| plugins.get(plugin).is_some()));
     }
 
     fn frame(
@@ -212,8 +214,8 @@ pub struct PanelInstance {
 }
 
 impl PanelInstance {
-    fn kind(&self) -> PanelKind {
-        PanelKind::plugin_instance(&self.plugin, &self.panel, &self.instance)
+    fn name(&self) -> String {
+        plugin_panel_name(&self.plugin, &self.panel, Some(&self.instance))
     }
 
     fn named(&self, plugin: &str, panel: &str, instance: &str) -> bool {
@@ -230,14 +232,15 @@ impl PanelInstance {
 }
 
 fn instance_of(app: &EffectcraftApp, kind: PanelKind) -> Option<&PanelInstance> {
-    app.ui.plugin_instances.iter().find(|open| open.kind() == kind)
+    let name = kind.id(&app.ui.plugin_panels);
+    app.ui.plugin_instances.iter().find(|open| open.name() == name)
 }
 
 fn forget_closed_instances(app: &mut EffectcraftApp) {
     use crate::dock::WorkspaceExt;
-    let (dock, saved) = (&app.ui.dock, &app.ui.saved_workspaces);
+    let (dock, saved, slots) = (&app.ui.dock, &app.ui.saved_workspaces, &app.ui.plugin_panels);
     let kept = |kind: PanelKind| dock.is_open(kind) || saved.values().any(|workspace| workspace.is_open(kind));
-    let closed: Vec<PanelInstance> = app.ui.plugin_instances.extract_if(.., |open| !kept(open.kind())).collect();
+    let closed: Vec<PanelInstance> = app.ui.plugin_instances.extract_if(.., |open| !PanelKind::find(&open.name(), slots).is_some_and(kept)).collect();
     for open in &closed {
         app.plugin_ui.panels.close(&app.session, open.surface());
     }
@@ -245,7 +248,8 @@ fn forget_closed_instances(app: &mut EffectcraftApp) {
 
 pub(crate) fn instance_titles(app: &EffectcraftApp) -> Vec<(PanelKind, String)> {
     let title = |open: &PanelInstance| {
-        app.session.plugin_items.iter().find(|item| open.of(item)).map(|item| (open.kind(), format!("{} {}", item.title, open.instance)))
+        let kind = PanelKind::find(&open.name(), &app.ui.plugin_panels)?;
+        app.session.plugin_items.iter().find(|item| open.of(item)).map(|item| (kind, format!("{} {}", item.title, open.instance)))
     };
     app.ui.plugin_instances.iter().filter_map(title).collect()
 }
@@ -255,11 +259,12 @@ pub fn running_panel(app: &EffectcraftApp, kind: PanelKind) -> Option<&PluginIte
         return None;
     }
     let instance = instance_of(app, kind);
+    let name = kind.id(&app.ui.plugin_panels);
     app.session.plugin_items.iter().find(|item| {
         item.panel
             && match instance {
                 Some(open) => open.of(item),
-                None => !item.multiple && PanelKind::plugin(&item.plugin, &item.id) == kind,
+                None => !item.multiple && plugin_panel_name(&item.plugin, &item.id, None) == name,
             }
     })
 }
@@ -289,7 +294,7 @@ pub fn panel(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, kind: Pane
     app.auto.add(&scope, rect, &title);
     let mut body = ui.new_child(UiBuilder::new().max_rect(rect.shrink(8.0)));
     let surface = Surface::Panel { plugin: &item.plugin, panel: &item.id, instance: instance.as_deref() };
-    app.plugin_ui.images.prune();
+    app.plugin_ui.images.prune(&app.session);
     let first_widget = app.auto.elements.len();
     let events = shown(app, &mut body, &scope, surface, rect, Some(key));
     for widget in &mut app.auto.elements[first_widget..] {
@@ -318,14 +323,14 @@ pub(crate) fn key_target(app: &EffectcraftApp, ctx: &egui::Context) -> Option<(O
     {
         return None;
     }
-    let keys = effectcraft_plugin::panel_spec(&item.plugin, &item.id)?.keys;
+    let keys = effectcraft_plugin::panel_spec(&app.session, &item.plugin, &item.id)?.keys;
     Some((owner, keys))
 }
 
 pub(crate) fn panel_menu(app: &mut EffectcraftApp, ui: &mut egui::Ui, kind: PanelKind) -> bool {
     let Some(Scoped { item, owner, scope, .. }) = scoped(app, kind) else { return false };
     let items = app.plugin_ui.panels.menu(&owner).to_vec();
-    let help = effectcraft_plugin::panel_spec(&item.plugin, &item.id).and_then(|spec| spec.help);
+    let help = effectcraft_plugin::panel_spec(&app.session, &item.plugin, &item.id).and_then(|spec| spec.help);
     let tokens = app.tokens;
     let source = Source { plugin: &item.plugin, images: &mut app.plugin_ui.images, session: None };
     let mut host = AppHost { source, auto: &mut app.auto, tokens, unanswered: &|_| false };
@@ -349,7 +354,7 @@ pub(crate) fn panel_menu(app: &mut EffectcraftApp, ui: &mut egui::Ui, kind: Pane
     picked
 }
 
-fn shown(app: &mut EffectcraftApp, body: &mut egui::Ui, scope: &str, surface: Surface, rect: Rect, scroll: Option<PanelId>) -> Vec<UiEvent> {
+fn shown(app: &mut EffectcraftApp, body: &mut egui::Ui, scope: &str, surface: Surface, rect: Rect, scroll: Option<SlotId>) -> Vec<UiEvent> {
     let tokens = app.tokens;
     let failed = |body: &mut egui::Ui, error: &str| body.label(RichText::new(tr_args("The plug-in panel failed: {}", &[&error])).color(tokens.danger));
     match app.plugin_ui.panels.show(&mut app.session, surface, [rect.width(), rect.height()]) {
@@ -389,8 +394,8 @@ fn row(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, plugin: &str, sp
     submit(app, ui, &owner, events, "");
 }
 
-pub(crate) fn status_items() -> Vec<(String, PanelSpec)> {
-    effectcraft_plugin::placed_panels(PanelPlace::Status)
+pub(crate) fn status_items(session: &Session) -> Vec<(String, PanelSpec)> {
+    effectcraft_plugin::placed_panels(session, PanelPlace::Status)
 }
 
 pub(crate) fn status_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, items: &[(String, PanelSpec)]) {
@@ -409,9 +414,10 @@ pub(crate) fn status_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect
 
 pub(crate) fn option_bar(app: &mut EffectcraftApp, ui: &mut egui::Ui, x: f32, cy: f32) -> f32 {
     let Some(tool) = super::plugin_tools::active(app).cloned() else { return x };
-    let tools = effectcraft_plugin::viewer::tools();
+    let tools = effectcraft_plugin::viewer::tools(&app.session);
     let options = tools.into_iter().find(|(plugin, spec)| *plugin == tool.plugin && spec.id == tool.tool).and_then(|(_, spec)| spec.options);
-    let Some(spec) = options.and_then(|panel| effectcraft_plugin::panel_spec(&tool.plugin, &panel)).filter(|spec| spec.place == PanelPlace::Bar) else {
+    let Some(spec) = options.and_then(|panel| effectcraft_plugin::panel_spec(&app.session, &tool.plugin, &panel)).filter(|spec| spec.place == PanelPlace::Bar)
+    else {
         return x;
     };
     let width = craft_plugin_ui::row_width(spec.size);
@@ -437,13 +443,17 @@ pub(crate) fn open(
     use crate::dock::WorkspaceExt;
     use craft_behavior::dock::Action;
     let close = request == Request::Close;
-    let spec = effectcraft_plugin::panel_request(plugin, panel, instance, close)?;
+    let spec = effectcraft_plugin::panel_request(&app.session, plugin, panel, instance, close)?;
     let instance = match (spec.multiple, instance) {
         (true, Some(key)) => Some(key.to_string()),
         (true, None) => (1..).map(|n: u32| n.to_string()).find(|key| !app.ui.plugin_instances.iter().any(|open| open.named(plugin, panel, key))),
         (false, _) => None,
     };
-    let kind = instance.as_ref().map_or_else(|| PanelKind::plugin(plugin, panel), |key| PanelKind::plugin_instance(plugin, panel, key));
+    let slots = &mut app.ui.plugin_panels;
+    let kind = match &instance {
+        Some(key) => PanelKind::plugin_instance(slots, plugin, panel, key),
+        None => PanelKind::plugin(slots, plugin, panel),
+    };
     let was_open = app.ui.dock.is_open(kind);
     if close {
         if instance.as_ref().is_some_and(|key| !app.ui.plugin_instances.iter().any(|open| open.named(plugin, panel, key))) {
@@ -452,7 +462,7 @@ pub(crate) fn open(
         if was_open {
             app.dock_command(ctx, Action::close(kind))?;
         }
-        return Ok(json!({"panel": kind.id(), "open": false}));
+        return Ok(json!({"panel": kind.id(&app.ui.plugin_panels), "open": false}));
     }
     if !was_open {
         let anchor = match spec.place {
@@ -474,12 +484,12 @@ pub(crate) fn open(
         app.ui.plugin_instances.push(PanelInstance { plugin: plugin.into(), panel: panel.into(), instance: key.clone() });
     }
     app.show_panel(kind);
-    Ok(json!({"panel": kind.id(), "open": true, "instance": instance}))
+    Ok(json!({"panel": kind.id(&app.ui.plugin_panels), "open": true, "instance": instance}))
 }
 
 pub(crate) fn paint_icon(app: &mut EffectcraftApp, painter: &egui::Painter, rect: Rect, kind: PanelKind, color: egui::Color32) -> bool {
     let Some(item) = running_panel(app, kind) else { return false };
-    let Some(icon) = effectcraft_plugin::panel_spec(&item.plugin, &item.id).and_then(|spec| spec.icon) else { return false };
+    let Some(icon) = effectcraft_plugin::panel_spec(&app.session, &item.plugin, &item.id).and_then(|spec| spec.icon) else { return false };
     let (plugin, title) = (item.plugin.clone(), item.title.clone());
     let source = Source { plugin: &plugin, images: &mut app.plugin_ui.images, session: Some(&app.session) };
     let mut host = AppHost { source, auto: &mut app.auto, tokens: app.tokens, unanswered: &|_| false };
@@ -492,10 +502,7 @@ fn typed(ui: &egui::Ui) -> String {
 }
 
 fn not_running(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, kind: PanelKind) {
-    let owner = match kind {
-        PanelKind::Plugin(id) => id.owner(),
-        _ => None,
-    };
+    let owner = kind.owner(&app.ui.plugin_panels).map(str::to_string);
     let installed = owner.and_then(|id| super::plugin_store::listed(app).into_iter().find(|plugin| plugin.id == id));
     let message = match installed {
         Some(plugin) => tr_args("{} is not running. Turn it on in Window ▸ Plug-ins ▸ Manage plugins.", &[&plugin.name]),
@@ -504,7 +511,7 @@ fn not_running(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect, kind: Pa
     let mut body = ui.new_child(UiBuilder::new().max_rect(rect.shrink(12.0)));
     body.label(RichText::new(message).color(app.tokens.text_dim));
     let manage = body.button(tr("Manage plugins..."));
-    app.auto.add_response(&format!("{}.manage", kind.id()), &manage, "Manage plugins...");
+    app.auto.add_response(&format!("{}.manage", kind.id(&app.ui.plugin_panels)), &manage, "Manage plugins...");
     if manage.clicked() {
         let ctx = ui.ctx().clone();
         if let Err(error) = crate::menus::invoke(app, &ctx, "window.plugins", json!({})) {
@@ -734,7 +741,7 @@ impl craft_plugin_ui::Host for AppHost<'_> {
     }
 
     fn texture(&mut self, ctx: &egui::Context, key: &str) -> Option<egui::TextureId> {
-        self.source.images.texture(ctx, self.source.plugin, key)
+        self.source.images.texture(self.source.session, ctx, self.source.plugin, key)
     }
 
     fn triangulate(&self) -> craft_plugin_ui::Triangulate {
@@ -743,7 +750,11 @@ impl craft_plugin_ui::Host for AppHost<'_> {
 
     fn drag(&self, drag: &Drag) -> Option<super::DragPayload> {
         match drag {
-            Drag::File { root, path } => effectcraft_plugin::drag_path(self.source.plugin, *root, path).map(|path| super::DragPayload::Files(vec![path])),
+            Drag::File { root, path } => self
+                .source
+                .session
+                .and_then(|session| effectcraft_plugin::drag_path(session, self.source.plugin, *root, path))
+                .map(|path| super::DragPayload::Files(vec![path])),
             Drag::Data { data } => Some(super::DragPayload::Plugin { plugin: self.source.plugin.to_string(), data: data.clone() }),
         }
     }
@@ -758,7 +769,9 @@ impl craft_plugin_ui::Host for AppHost<'_> {
     }
 
     fn accept_files(&mut self, paths: &[String]) {
-        effectcraft_plugin::accept_drop(self.source.plugin, paths);
+        if let Some(session) = self.source.session {
+            effectcraft_plugin::accept_drop(session, self.source.plugin, paths);
+        }
     }
 
     fn icon(&mut self, painter: &egui::Painter, rect: Rect, name: &str, color: egui::Color32) -> bool {
@@ -910,15 +923,24 @@ mod tests {
         let dropped = outside.path().join("footage.txt");
         std::fs::write(&dropped, "dropped footage").unwrap();
         let mut session = super::glide_tests::session_with(&[]);
-        load_probe();
-        let data = effectcraft_plugin::plugins().unwrap().get(PROBE).unwrap().data_dir.clone();
+        load_probe(&session);
+        let data = effectcraft_plugin::plugins(&session).unwrap().get(PROBE).unwrap().data_dir.clone();
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("user-target.txt"), dropped.to_str().unwrap()).unwrap();
         let refused = effectcraft_plugin::run_command(&mut session, PROBE, "read-user").unwrap_err();
         assert!(refused.contains("files.read"), "{refused}");
 
         let target = Widget::DropTarget { id: 5, children: vec![Widget::Label { text: "Drop a file".into(), style: TextStyle::Body }] };
-        let mut harness = harness_for(PROBE, vec![target]);
+        let tokens = Tokens::for_kind(Default::default());
+        let mut harness = Harness::new_ui_state(
+            move |ui, (events, session): &mut (Vec<UiEvent>, effectcraft_engine::Session)| {
+                let mut auto = Registry::default();
+                let mut images = Images::default();
+                let source = Source { plugin: PROBE, images: &mut images, session: Some(session) };
+                events.extend(draw(ui, std::slice::from_ref(&target), &tokens, &mut auto, "plugin.test.panel", source, &|_| false));
+            },
+            (Vec::new(), session),
+        );
         harness.run();
         let at = harness.get_all_by_value("Drop a file").next().map(|node| node.rect().center()).unwrap_or_default();
         let path = dropped.to_string_lossy().into_owned();
@@ -927,9 +949,9 @@ mod tests {
         harness.run();
         harness.drop_at(at);
         harness.run();
-        assert_eq!(harness.state(), &vec![UiEvent { id: 5, kind: UiEventKind::Drop(Dropped::Files { paths: vec![path] }) }]);
+        assert_eq!(harness.state().0, vec![UiEvent { id: 5, kind: UiEventKind::Drop(Dropped::Files { paths: vec![path] }) }]);
 
-        effectcraft_plugin::run_command(&mut session, PROBE, "read-user").unwrap();
+        effectcraft_plugin::run_command(&mut harness.state_mut().1, PROBE, "read-user").unwrap();
         assert_eq!(std::fs::read_to_string(data.join("read.txt")).unwrap(), "dropped footage");
     }
 

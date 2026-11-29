@@ -29,7 +29,7 @@ pub(super) fn with_app_panel() -> Harness<'static, EffectcraftApp> {
     let keep = session.active_comp().unwrap().layers[0].id;
     session.state.selected_layers = vec![keep];
     let mut harness = harness(session);
-    let kind = PanelKind::plugin(PROBE, "app");
+    let kind = PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, PROBE, "app");
     until(&mut harness, "the app panel registering", |h| super::running_panel(h.state(), kind).is_some());
     let ctx = harness.ctx.clone();
     crate::menus::invoke(harness.state_mut(), &ctx, "window.pluginPanel", json!({"plugin": PROBE, "panel": "app"})).unwrap();
@@ -53,7 +53,8 @@ fn with_the_probe_panel_focused_delete_and_cmd_d_reach_the_plugin_and_backspace_
     let mut harness = with_app_panel();
     let body = element(&harness, &format!("plugin.{PROBE}.app"));
     click(&mut harness, body.max - egui::vec2(12.0, 12.0), egui::PointerButton::Primary);
-    assert_eq!(harness.state().ui.focused, PanelKind::plugin(PROBE, "app"));
+    let app_panel = PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, PROBE, "app");
+    assert_eq!(harness.state().ui.focused, app_panel);
     harness.key_press(egui::Key::Delete);
     said(&mut harness, "pressed Delete");
     harness.event(egui::Event::PointerMoved(pos2(5.0, 790.0)));
@@ -76,11 +77,11 @@ fn a_panel_key_waits_while_a_file_dialog_is_up() {
         &wasm(&source, "modal-key-probe"),
         json!({"id": ID, "name": "Modal Shortcut Probe", "version": "1.0.0", "api": 3, "entry": {"wasm": "plugin.wasm"}}),
     );
-    let plugins = effectcraft_plugin::plugins().unwrap();
+    let plugins = effectcraft_plugin::plugins(&s).unwrap();
     plugins.load_for_session(probe.path()).unwrap();
-    effectcraft_plugin::install(&mut s, None);
+    effectcraft_plugin::pump(&mut s);
     let mut harness = harness(s);
-    let kind = PanelKind::plugin(ID, "keys");
+    let kind = PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, ID, "keys");
     until(&mut harness, "the shortcut probe registering", |h| super::running_panel(h.state(), kind).is_some());
     let ctx = harness.ctx.clone();
     crate::menus::invoke(harness.state_mut(), &ctx, "window.pluginPanel", json!({"plugin": ID, "panel": "keys"})).unwrap();
@@ -111,7 +112,7 @@ fn a_panel_key_waits_while_a_file_dialog_is_up() {
 #[test]
 fn the_panel_menu_lists_the_plugins_items_and_help_and_a_pick_reaches_the_plugin() {
     let mut harness = with_app_panel();
-    let menu = format!("panel.menu.{}", PanelKind::plugin(PROBE, "app").id());
+    let menu = format!("panel.menu.{}", crate::dock::plugin_panel_name(PROBE, "app", None));
     let button = element(&harness, &menu).center();
     click(&mut harness, button, egui::PointerButton::Primary);
     let help = format!("plugin.{PROBE}.app.help");
@@ -227,7 +228,8 @@ fn a_click_on_a_widget_of_the_panel_focuses_it_and_delete_then_reaches_the_plugi
         .rect()
         .center();
     click(&mut harness, widget, egui::PointerButton::Primary);
-    assert_eq!(harness.state().ui.focused, PanelKind::plugin(PROBE, "app"));
+    let app_panel = PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, PROBE, "app");
+    assert_eq!(harness.state().ui.focused, app_panel);
     harness.event(egui::Event::PointerMoved(pos2(5.0, 790.0)));
     harness.key_press(egui::Key::Delete);
     said(&mut harness, "pressed Delete");

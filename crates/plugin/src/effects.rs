@@ -16,7 +16,7 @@ use effectcraft_engine::project::{ChoiceOption, ParamUi};
 use effectcraft_engine::raster::AuxChannels;
 use effectcraft_engine::raster::channels3d::{self, AuxLookup};
 
-use crate::manage::{Loaded, Plugins, effect_owner};
+use crate::manage::{Loaded, Plugins};
 
 const PROBE_SIDE: u32 = 256;
 const STAMP_LIFETIME: std::time::Duration = std::time::Duration::from_millis(500);
@@ -250,8 +250,8 @@ impl ParamValues for Placed {
     }
 }
 
-pub fn plugin_param(effect: &str, param: &str) -> Option<Param> {
-    let (_, loaded, local) = crate::manage::effect_owner(effect).ok()?;
+pub fn plugin_param(session: &effectcraft_engine::Session, effect: &str, param: &str) -> Option<Param> {
+    let (_, loaded, local) = crate::manage::effect_owner(session, effect).ok()?;
     let spec = loaded.plugin.contributions().effects.iter().find(|spec| spec.id == local)?;
     spec.params.iter().find(|declared| declared.id == param).cloned()
 }
@@ -406,7 +406,7 @@ pub(crate) fn working_space(space: Option<ColorSpace>, linear: bool) -> WorkingS
 
 impl Plugins {
     pub fn instance_error(&self, effect_id: &str, instance: u64) -> Option<String> {
-        let kept = effect_owner(effect_id).ok().and_then(|(_, loaded, local)| loaded.plugin.render_error(&local, instance));
+        let kept = self.effect_owner(effect_id).ok().and_then(|(_, loaded, local)| loaded.plugin.render_error(&local, instance));
         kept.or_else(|| self.render_error(effect_id))
     }
 }

@@ -207,7 +207,7 @@ fn undo_labels(app: &App, steps: usize) -> Vec<String> {
 fn a_tool_gesture_edits_the_project_through_commands_as_one_undo_step() {
     let mut app = app("test.viewer-tool", &["document.read", "document.write"]);
     let mut panels = Panels::default();
-    assert!(tools().iter().any(|(plugin, spec)| *plugin == app.id && spec.id == "stamp" && spec.name == "Stamp"));
+    assert!(tools(&app.session).iter().any(|(plugin, spec)| *plugin == app.id && spec.id == "stamp" && spec.name == "Stamp"));
     let steps_before = app.session.history.undo.len();
     let events = [(ToolEventKind::Down, [4.0, 5.0]), (ToolEventKind::Move, [6.0, 7.0]), (ToolEventKind::Move, [8.0, 9.0]), (ToolEventKind::Up, [8.0, 9.0])];
     let texts = gesture(&mut app, &mut panels, &events);
@@ -268,7 +268,7 @@ fn a_plugin_built_before_viewer_controls_is_refused_with_rebuild_advice() {
     std::fs::write(bundle.path().join("plugin.json"), manifest.to_string()).unwrap();
     let loaded = format!("{:?}", app.plugins.load_for_session(bundle.path()));
     assert!(loaded.contains("rebuild the plugin with the current kit"), "{loaded}");
-    assert!(!tools().iter().any(|(plugin, _)| plugin == "test.viewer-legacy"), "it has no tools");
+    assert!(!tools(&app.session).iter().any(|(plugin, _)| plugin == "test.viewer-legacy"), "it has no tools");
 }
 
 fn hold_the_viewer(app: &mut App, panels: &mut Panels) {

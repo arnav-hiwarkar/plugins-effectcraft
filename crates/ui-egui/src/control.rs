@@ -355,7 +355,7 @@ fn set_ui(app: &mut EffectcraftApp, ctx: &egui::Context, p: &Value) -> Outcome {
             None => return err("unknown theme (dark, darker, light)"),
         }
     }
-    if let Some(f) = s("focused").and_then(PanelKind::from_name) {
+    if let Some(f) = s("focused").and_then(|name| PanelKind::from_name(name, &mut app.ui.plugin_panels)) {
         app.ui.focused = f;
     }
     if let Some(v) = p.get("viewer")
@@ -497,7 +497,7 @@ fn apply_anim_tools(app: &mut EffectcraftApp, m: &serde_json::Map<String, Value>
 /// is an error.
 fn panel(app: &mut EffectcraftApp, method: &str, p: &Value) -> Outcome {
     let s = |k: &str| p.get(k).and_then(Value::as_str);
-    let Some(panel) = s("panel").and_then(PanelKind::from_name) else { return err("unknown `panel`") };
+    let Some(panel) = s("panel").and_then(|name| PanelKind::from_name(name, &mut app.ui.plugin_panels)) else { return err("unknown `panel`") };
     if method == "ui.panel.show" {
         app.show_panel(panel);
     } else {
@@ -726,7 +726,7 @@ fn screenshot(app: &mut EffectcraftApp, ctx: &egui::Context, p: &Value) -> Outco
     // is issued (after the UI settles), so a panel that moves meanwhile is not cropped
     // with its old rectangle.
     let target = match s("panel") {
-        Some(name) => match PanelKind::from_name(name) {
+        Some(name) => match PanelKind::from_name(name, &mut app.ui.plugin_panels) {
             Some(pk) => crate::ShotTarget::Panel(pk),
             None => return err(format!("unknown panel `{name}`")),
         },
@@ -735,7 +735,7 @@ fn screenshot(app: &mut EffectcraftApp, ctx: &egui::Context, p: &Value) -> Outco
     // Asking for one element and silently capturing the whole window would hide a missing
     // panel: wait for it like any other not-yet-laid-out control.
     let missing = match &target {
-        crate::ShotTarget::Panel(pk) => app.auto.find(&format!("panel.{}", pk.id())).is_none(),
+        crate::ShotTarget::Panel(pk) => app.auto.find(&format!("panel.{}", pk.id(&app.ui.plugin_panels))).is_none(),
         crate::ShotTarget::Id(id) => app.auto.find(id).is_none(),
         crate::ShotTarget::Window | crate::ShotTarget::Rect(_) => false,
     };

@@ -472,7 +472,7 @@ fn a_worker_waiting_for_the_app_is_released_when_its_panels_and_session_close() 
         std::thread::sleep(ms(50));
         drop(panels);
         app.session = effectcraft_host::session();
-        effectcraft_plugin::install(&mut app.session, None);
+        app.session.plugins = Some(app.plugins.clone());
         release(&app);
         let _ = finished.send(app.run("greet"));
     });
@@ -544,7 +544,7 @@ fn native_lanes_probe(app: &App) -> String {
     });
     std::fs::write(source.path().join("plugin.json"), manifest.to_string()).unwrap();
     let shown = app.plugins.install(source.path()).unwrap();
-    super::approve(app.plugins, &shown);
+    super::approve(&app.plugins, &shown);
     id.into()
 }
 

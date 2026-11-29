@@ -69,8 +69,8 @@ impl Snapshot {
         }
     }
 
-    fn close_unowned_plugin_panels(&mut self) -> Result<(), String> {
-        let unowned = |panel: PanelKind| matches!(panel, PanelKind::Plugin(id) if id.owner().is_none());
+    fn close_unowned_plugin_panels(&mut self, slots: &crate::dock::Slots) -> Result<(), String> {
+        let unowned = |panel: PanelKind| matches!(panel, PanelKind::Plugin(_)) && panel.owner(slots).is_none();
         for workspace in std::iter::once(&mut self.dock).chain(self.saved_workspaces.values_mut()) {
             let actions: Vec<_> = workspace.panels().into_iter().filter(|panel| unowned(*panel)).map(craft_behavior::dock::Action::close).collect();
             if !actions.is_empty() {
@@ -113,6 +113,13 @@ impl Snapshot {
     }
 }
 
+/// The parts of a workspace file that hold panels. In the file a plug-in panel is its name; the workspace's own
+/// name and the open panel instances are text of their own and stay as they are.
+fn panel_fields(file: &mut serde_json::Value) -> impl Iterator<Item = &mut serde_json::Value> {
+    let fields = file.as_object_mut().into_iter().flat_map(|fields| fields.iter_mut());
+    fields.filter(|(name, _)| !matches!(name.as_str(), "workspace" | "plugin_instances")).map(|(_, field)| field)
+}
+
 pub(crate) struct WorkspaceStore {
     saved: Snapshot,
     last_attempt: f64,
@@ -130,6 +137,7 @@ impl WorkspaceStore {
             text.map(|text| {
                 let mut value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
                 let plugin_migration = legacy::migrate_plugin_ids(&mut value, items);
+                panel_fields(&mut value).for_each(|field| crate::dock::slots_for_names(field, &mut ui.plugin_panels));
                 let mut snapshot = if legacy::is_legacy(&value) {
                     let snapshot = legacy::migrate(value, ui)?;
                     original = Some(text);
@@ -149,7 +157,7 @@ impl WorkspaceStore {
                     snapshot
                 };
                 snapshot.validate()?;
-                snapshot.close_unowned_plugin_panels()?;
+                snapshot.close_unowned_plugin_panels(&ui.plugin_panels)?;
                 Ok(snapshot)
             })
             .transpose()
@@ -201,7 +209,9 @@ impl WorkspaceStore {
         }
         let snapshot = Snapshot::capture(ui);
         snapshot.validate()?;
-        let text = serde_json::to_string_pretty(&snapshot).map_err(|e| format!("serialize workspaces: {e}"))?;
+        let mut named = serde_json::to_value(&snapshot).map_err(|e| format!("serialize workspaces: {e}"))?;
+        panel_fields(&mut named).for_each(|field| crate::dock::names_for_slots(field, &ui.plugin_panels));
+        let text = serde_json::to_string_pretty(&named).map_err(|e| format!("serialize workspaces: {e}"))?;
         if text.len() > MAX_BYTES {
             return Err("workspace file exceeds 1 MiB".into());
         }

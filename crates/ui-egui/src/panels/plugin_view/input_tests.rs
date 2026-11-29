@@ -173,7 +173,7 @@ fn typed_text_reaches_a_floating_plugin_panel_after_a_click_in_it() {
     });
     open(&mut harness, json!({"plugin": PROBE, "panel": "notes", "instance": "afloat"}));
     fresh_note(&mut harness, "afloat");
-    let kind = crate::dock::PanelKind::plugin_instance(PROBE, "notes", "afloat");
+    let kind = crate::dock::PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", "afloat");
     float(&mut harness, kind);
     note_shown(&mut harness, "afloat");
     harness.state_mut().ui.focused = crate::dock::PanelKind::Timeline;
@@ -187,7 +187,7 @@ fn typed_text_reaches_a_floating_plugin_panel_after_a_click_in_it() {
 fn a_panel_chord_works_in_a_floating_plugin_panel() {
     use super::app_tests::{click, names, said, with_app_panel};
     let mut harness = with_app_panel();
-    let kind = crate::dock::PanelKind::plugin(PROBE, "app");
+    let kind = crate::dock::PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, PROBE, "app");
     float(&mut harness, kind);
     harness.state_mut().ui.focused = crate::dock::PanelKind::Timeline;
     let body = element(&harness, &format!("plugin.{PROBE}.app"));
@@ -201,7 +201,7 @@ fn a_panel_chord_works_in_a_floating_plugin_panel() {
 fn tab_walks_through_the_app_panel(back: bool) {
     use super::app_tests::with_app_panel;
     let mut harness = with_app_panel();
-    let kind = crate::dock::PanelKind::plugin(PROBE, "app");
+    let kind = crate::dock::PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, PROBE, "app");
     let controls = {
         let auto = &harness.state().auto;
         auto.elements.iter().filter(|element| element.panel == Some(kind) && element.response_id.is_some()).count()
@@ -239,7 +239,7 @@ fn escape_cancels_a_plugin_form_and_returns_focus() {
     use super::app_tests::{click, names, said, with_app_panel};
     use super::panel_tests::shows;
     let mut harness = with_app_panel();
-    let kind = crate::dock::PanelKind::plugin(PROBE, "app");
+    let kind = crate::dock::PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, PROBE, "app");
     let body = element(&harness, &format!("plugin.{PROBE}.app"));
     click(&mut harness, body.max - egui::vec2(12.0, 12.0), egui::PointerButton::Primary);
     assert_eq!(harness.state().ui.focused, kind);
@@ -262,10 +262,10 @@ fn escape_cancels_a_plugin_form_and_returns_focus() {
 #[test]
 fn every_plugin_widget_has_a_role_and_a_label_in_the_accesskit_tree() {
     use egui::accesskit::Role;
-    let harness = super::controls_tests::open_controls();
+    let mut harness = super::controls_tests::open_controls();
     let body = element(&harness, &format!("plugin.{PROBE}.controls"));
     let registered: Vec<egui::Rect> = {
-        let kind = crate::dock::PanelKind::plugin(PROBE, "controls");
+        let kind = crate::dock::PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, PROBE, "controls");
         let auto = &harness.state().auto;
         let rect = |r: [f32; 4]| egui::Rect::from_min_size(egui::pos2(r[0], r[1]), egui::vec2(r[2], r[3]));
         auto.elements.iter().filter(|element| element.panel == Some(kind) && element.response_id.is_some()).map(|element| rect(element.rect)).collect()
@@ -312,7 +312,8 @@ fn typed_text_in_a_plugin_panel_survives_a_slow_reply_that_echoes_older_text() {
         let input = h.query_all(egui_kittest::kittest::by().role(egui::accesskit::Role::TextInput)).find(|node| within.contains(node.rect().center()));
         input.and_then(|node| node.accesskit_node().value()).unwrap_or_default()
     };
-    let hold = effectcraft_plugin::plugins().expect("plugins are installed").get(PROBE).expect("the probe runs").bundle.dir.join("hold-notes");
+    let hold =
+        effectcraft_plugin::plugins(&harness.state().session).expect("plugins are installed").get(PROBE).expect("the probe runs").bundle.dir.join("hold-notes");
     std::fs::write(&hold, "").expect("hold the notes panel's call");
     type_note(&mut harness, "slow", "a");
     until(&mut harness, "the first call held by the plugin", |h| h.state().plugin_ui.panels.busy(&owner));

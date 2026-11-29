@@ -1,28 +1,19 @@
-use std::sync::Mutex;
-
 use effectcraft_engine::Session;
 use serde_json::json;
-
-static APPLIED: Mutex<String> = Mutex::new(String::new());
-
-const DEFAULT: &str = "en";
 
 /// Shows plugin labels written as `@key` in the app's interface language, such as `de` or
 /// `zh-hans`. Running plugins restart when the language changes, so their labels follow it.
 pub fn set_locale(session: &mut Session, language: &str) {
     let locale = tag(language);
-    {
-        let mut applied = APPLIED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let current = if applied.is_empty() { DEFAULT } else { applied.as_str() };
-        if current == locale {
-            return;
-        }
-        *applied = locale.clone();
+    let Some(plugins) = crate::plugins(session) else {
+        craft_plugin_host::set_locale(&locale);
+        return;
+    };
+    if !plugins.changes_locale(&locale) {
+        return;
     }
     craft_plugin_host::set_locale(&locale);
-    if crate::plugins().is_some()
-        && let Err(error) = session.execute("plugin.reload", json!({}))
-    {
+    if let Err(error) = session.execute("plugin.reload", json!({})) {
         log::warn!("plug-ins were not restarted for the language {locale}: {error}");
     }
 }

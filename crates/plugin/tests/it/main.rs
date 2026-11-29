@@ -77,7 +77,7 @@ fn exclusive() -> Hold {
 
 struct App {
     session: Session,
-    plugins: &'static Plugins,
+    plugins: std::sync::Arc<Plugins>,
     bundle: tempfile::TempDir,
     id: String,
     _hold: Hold,

@@ -392,12 +392,13 @@ impl Session {
         let path = plan.path.to_string_lossy().into_owned();
         if self.autosave.background && !cfg!(target_arch = "wasm32") {
             let project = self.project.clone();
+            let plugins = self.plugins.clone();
             let view = self.autosave_view();
             let config = self.config.clone();
             let job = plan.clone();
             let pending =
                 autosave::PendingWrite::spawn(plan.path.clone(), plan.slot, self.revision, self.path.clone(), self.script_ui.project_epoch, move || {
-                    let json = crate::commands::project_json(&project, &view, true).map_err(std::io::Error::other)?;
+                    let json = crate::commands::project_json(&project, &view, true, plugins.as_deref()).map_err(std::io::Error::other)?;
                     match &config {
                         Some(c) => job.write(c.files(), json.as_bytes()),
                         None => job.write(&crate::config::StdFiles, json.as_bytes()),
@@ -406,7 +407,8 @@ impl Session {
                 .map_err(fail)?;
             self.autosave.pending = Some(pending);
         } else {
-            let json = crate::commands::project_json(&self.project, &self.autosave_view(), true).map_err(|e| fail(std::io::Error::other(e)))?;
+            let json = crate::commands::project_json(&self.project, &self.autosave_view(), true, self.plugins.as_deref())
+                .map_err(|e| fail(std::io::Error::other(e)))?;
             plan.write(self.file_ops(), json.as_bytes()).map_err(fail)?;
             self.commit_autosave(path.clone(), plan.slot, self.revision);
         }

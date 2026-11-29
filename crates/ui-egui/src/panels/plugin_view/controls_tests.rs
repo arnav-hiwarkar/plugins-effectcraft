@@ -12,7 +12,7 @@ const CONTROLS: &str = "plugin.test.viewer-tool-ui.controls";
 
 pub(super) fn open_controls() -> Harness<'static, EffectcraftApp> {
     let mut harness = harness(probe_session());
-    let controls = PanelKind::plugin(PROBE, "controls");
+    let controls = PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, PROBE, "controls");
     until(&mut harness, "the controls panel registering", |h| crate::panels::plugin_view::running_panel(h.state(), controls).is_some());
     let ctx = harness.ctx.clone();
     crate::menus::invoke(harness.state_mut(), &ctx, "window.pluginPanel", json!({"plugin": PROBE, "panel": "controls"})).unwrap();

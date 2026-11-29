@@ -32,7 +32,7 @@ fn focused(harness: &Harness<'_, EffectcraftApp>, label: &str) -> bool {
 #[test]
 fn the_probe_tree_is_reached_with_tab_and_its_folders_open_from_the_keyboard_alone() {
     let mut harness = harness(probe_session());
-    let tree = PanelKind::plugin(PROBE, "tree");
+    let tree = PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, PROBE, "tree");
     until(&mut harness, "the tree panel registering", |h| crate::panels::plugin_view::running_panel(h.state(), tree).is_some());
     let ctx = harness.ctx.clone();
     crate::menus::invoke(harness.state_mut(), &ctx, "window.pluginPanel", json!({"plugin": PROBE, "panel": "tree"})).unwrap();

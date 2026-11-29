@@ -75,19 +75,23 @@ fn param_type(ui: &ParamUi, value: &Value) -> Option<PropType> {
     })
 }
 
-/// What EffectCraft's documents are made of: the motion family, a layer's transform, and every parameter of
-/// every effect the app can run now. Two effects that give one parameter name different types keep the first.
-/// It is built again when an effect is registered or leaves, so a plug-in's effect is in it once it is loaded.
-pub fn schema() -> Arc<Schema> {
-    static BUILT: Mutex<Option<(u64, Arc<Schema>)>> = Mutex::new(None);
-    let now = effectcraft_effects::dynamic::generation();
-    let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
-    match &*built {
-        Some((at, schema)) if *at == now => schema.clone(),
-        _ => {
-            let schema = Arc::new(build_schema());
-            *built = Some((now, schema.clone()));
-            schema
+#[derive(Clone, Default)]
+pub struct SchemaCache(Arc<Mutex<Option<(u64, Arc<Schema>)>>>);
+
+impl SchemaCache {
+    /// What EffectCraft's documents are made of: the motion family, a layer's transform, and every parameter of
+    /// every effect the app can run now. Two effects that give one parameter name different types keep the first.
+    /// It is built again when an effect is registered or leaves, so a plug-in's effect is in it once it is loaded.
+    pub fn schema(&self) -> Arc<Schema> {
+        let now = effectcraft_effects::dynamic::generation();
+        let mut built = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*built {
+            Some((at, schema)) if *at == now => schema.clone(),
+            _ => {
+                let schema = Arc::new(build_schema());
+                *built = Some((now, schema.clone()));
+                schema
+            }
         }
     }
 }

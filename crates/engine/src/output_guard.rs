@@ -906,8 +906,12 @@ impl Session {
     /// for a command that writes many.
     pub(crate) fn write_output_with(&self, protected: &Protected, path: &str, bytes: &[u8]) -> crate::Result<()> {
         self.check_guarded(protected, path)?;
-        self.plugins_before_export([path]).map_err(crate::EngineError::Other)?;
-        self.write_file(path, bytes)
+        self.guarded().export(path, bytes).map_err(|refused| {
+            crate::EngineError::Other(match refused {
+                craft_plugin_adapter::WriteError::Vetoed(reason) => format!("Not rendered: {reason}"),
+                craft_plugin_adapter::WriteError::Failed(reason) => reason,
+            })
+        })
     }
 
     /// [`Session::write_output_with`] without asking the plugins: the caller asked them about a

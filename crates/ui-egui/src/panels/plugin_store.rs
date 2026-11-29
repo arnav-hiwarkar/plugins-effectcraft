@@ -25,8 +25,8 @@ struct Manager {
 }
 
 impl Manager {
-    fn start(ctx: &egui::Context) -> Result<Manager, String> {
-        let suite = effectcraft_plugin::suite_root().ok_or("plug-ins are running from a private store, so the shared plug-in store is not available")?;
+    fn start(session: &effectcraft_engine::Session, ctx: &egui::Context) -> Result<Manager, String> {
+        let suite = effectcraft_plugin::suite_root(session).ok_or("plug-ins are running from a private store, so the shared plug-in store is not available")?;
         let backend = StoreBackend::open(suite, vec![effectcraft_plugin::app()])?;
         let scope = Scope::App { id: effectcraft_plugin::APP_ID.to_string(), version: effectcraft_plugin::APP_VERSION.to_string() };
         let wake = {
@@ -108,7 +108,7 @@ pub fn show(app: &mut EffectcraftApp, ctx: &egui::Context) {
         Some(manager) => manager,
         None => {
             app.plugin_store.queued.insert(0, Action::Refresh);
-            Manager::start(ctx)
+            Manager::start(&app.session, ctx)
         }
     };
     let queued = std::mem::take(&mut app.plugin_store.queued);
@@ -165,7 +165,7 @@ fn carry_out(app: &mut EffectcraftApp, ctx: &egui::Context, effect: Effect) {
 }
 
 fn tasks(app: &mut EffectcraftApp, ui: &mut egui::Ui, commands: &mut Vec<(&'static str, Value)>) {
-    let running = effectcraft_plugin::plugins().map(effectcraft_plugin::Plugins::tasks).unwrap_or_default();
+    let running = effectcraft_plugin::plugins(&app.session).map(|plugins| plugins.tasks()).unwrap_or_default();
     if running.is_empty() {
         return;
     }

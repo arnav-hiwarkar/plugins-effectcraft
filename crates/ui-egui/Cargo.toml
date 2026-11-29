@@ -31,6 +31,7 @@ effectcraft-gpu = { workspace = true }
 effectcraft-plugin = { workspace = true }
 craft-plugin = { workspace = true }
 craft-plugin-ui = { workspace = true }
+craft-plugin-adapter = { workspace = true }
 craft-ext-manager = { workspace = true }
 egui = { workspace = true }
 egui_extras = { workspace = true }

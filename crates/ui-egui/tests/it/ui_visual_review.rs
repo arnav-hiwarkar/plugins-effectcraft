@@ -31,8 +31,8 @@ fn all_ui_review_captures() {
             h.state_mut().show_panel(p);
             h.state_mut().ui.maximized = Some(p);
             h.run_steps(4);
-            assert!(h.state().auto.find(&format!("panel.{}", p.id())).is_some(), "{} opens", p.title());
-            h.render_serialized().unwrap().save(out.join(format!("{label}-{}.png", p.id()))).unwrap();
+            assert!(h.state().auto.find(&format!("panel.{}", p.id(&h.state().ui.plugin_panels))).is_some(), "{} opens", p.title());
+            h.render_serialized().unwrap().save(out.join(format!("{label}-{}.png", p.id(&h.state().ui.plugin_panels)))).unwrap();
         }
         h.state_mut().ui.maximized = None;
         for (name, dialog) in [
