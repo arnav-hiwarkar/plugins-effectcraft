@@ -443,7 +443,7 @@ fn handle_shortcuts_impl(app: &mut EffectcraftApp, ctx: &egui::Context, tab_only
     let binds = bindings(&app.session);
     for (key, mods, pressed, physical_key) in events {
         // (Per event: a shortcut can change the tool, the selection or the focused panel.)
-        let (focused, contexts) = (app.ui.focused.shortcut_scope(), active_contexts(app));
+        let (focused, contexts) = (app.ui.focused.shortcut_scope(&app.ui.plugin_panels), active_contexts(app));
         // Plain Spacebar runs its shortcut (Play Current Preview) on the release: held, it is
         // the Hand tool (After Effects), and a drag with it must not start or stop playback.
         if key == egui::Key::Space && (!pressed || !mods.any()) {

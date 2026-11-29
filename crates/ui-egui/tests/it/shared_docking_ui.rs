@@ -328,7 +328,7 @@ fn failed_close_preserves_viewer_lifecycle_and_maximize_state() {
     app.ui.maximized = Some(PanelKind::Viewer(42));
     app.ui.viewers.insert(42, Some(3));
     app.ui.active_viewer = 42;
-    app.ui.locked_tabs.insert(PanelKind::Viewer(42).id());
+    app.ui.locked_tabs.insert(PanelKind::Viewer(42).id(&app.ui.plugin_panels));
     let before = app.ui.clone();
     app.close_panel(PanelKind::Viewer(42));
     assert_eq!(app.ui.dock, before.dock);

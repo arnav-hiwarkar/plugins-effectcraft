@@ -2,8 +2,8 @@ use super::frontend::{file_dialog, frontend, run_engine};
 use super::shortcuts::system_paste_id;
 use super::*;
 
-pub fn panel_command_id(p: PanelKind) -> String {
-    format!("window.panel.{}", p.id())
+pub fn panel_command_id(p: PanelKind, slots: &crate::dock::Slots) -> String {
+    format!("window.panel.{}", p.id(slots))
 }
 
 /// The reveal shortcuts (P, S, R, T, A, E, M, F, L…). `add` (Shift+key) adds the property to
@@ -488,25 +488,27 @@ pub fn invoke(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, params: V
     }
     // Docking: {panel, anchor, zone: center|left|right|top|bottom}, {panel, rect?}, {panel?}.
     if let Some(op) = id.strip_prefix("window.").filter(|o| matches!(*o, "maximizePanel" | "dockPanel" | "floatPanel" | "closePanel")) {
-        let panel_of = |k: &str| params.get(k).and_then(Value::as_str).map(|s| PanelKind::from_name(s).ok_or(format!("unknown panel `{s}`")));
+        let panel_of = |slots: &mut crate::dock::Slots, k: &str| {
+            params.get(k).and_then(Value::as_str).map(|s| PanelKind::from_name(s, slots).ok_or(format!("unknown panel `{s}`")))
+        };
         match op {
             "maximizePanel" => {
-                let p = match panel_of("panel") {
+                let p = match panel_of(&mut app.ui.plugin_panels, "panel") {
                     Some(p) => p?,
                     None => app.panel_at(ctx.pointer_hover_pos()),
                 };
                 app.toggle_maximize(p);
-                return Ok(json!({"maximized": app.ui.maximized}));
+                return Ok(json!({"maximized": crate::dock::named(&app.ui.maximized, &app.ui.plugin_panels)}));
             }
             "closePanel" => {
-                let p = panel_of("panel").ok_or("closePanel: need `panel`")??;
+                let p = panel_of(&mut app.ui.plugin_panels, "panel").ok_or("closePanel: need `panel`")??;
                 if app.ui.dock.is_open(p) {
                     app.apply_dock(craft_behavior::dock::Action::close(p))?;
                 }
                 return Ok(Value::Null);
             }
             "floatPanel" => {
-                let p = panel_of("panel").ok_or("floatPanel: need `panel`")??;
+                let p = panel_of(&mut app.ui.plugin_panels, "panel").ok_or("floatPanel: need `panel`")??;
                 let r = match params.get("rect") {
                     Some(value) => {
                         let rect = serde_json::from_value::<[f32; 4]>(value.clone()).map_err(|_| "rect must contain four finite numbers")?;
@@ -524,9 +526,9 @@ pub fn invoke(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, params: V
                 // craft-ui's `window.panel.dock`: zones center/tab, left/right/top/bottom (a split
                 // beside the anchor), above/below; without an anchor a side zone docks along that
                 // edge of the whole workspace.
-                let p = panel_of("panel").ok_or("dockPanel: need `panel`")??;
+                let p = panel_of(&mut app.ui.plugin_panels, "panel").ok_or("dockPanel: need `panel`")??;
                 let mut command = json!({"command": "window.panel.dock", "panel": p});
-                if let Some(anchor) = panel_of("anchor") {
+                if let Some(anchor) = panel_of(&mut app.ui.plugin_panels, "anchor") {
                     command["anchor"] = json!(anchor?);
                     command["zone"] = json!("center");
                 }
@@ -536,7 +538,7 @@ pub fn invoke(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, params: V
                         command["zone"] = json!(zone);
                     }
                 }
-                if let Some(before) = panel_of("before") {
+                if let Some(before) = panel_of(&mut app.ui.plugin_panels, "before") {
                     command["before"] = json!(before?);
                 }
                 let command = crate::dock_command::DockCommand::parse("window.panel.dock", &command)
@@ -618,7 +620,7 @@ pub fn invoke(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, params: V
         "window.toggleCompTimeline" => {
             let to = if app.ui.focused == PanelKind::Timeline { crate::panels::viewers::active_panel(app) } else { PanelKind::Timeline };
             app.show_panel(to);
-            return Ok(json!({"focused": to.id()}));
+            return Ok(json!({"focused": to.id(&app.ui.plugin_panels)}));
         }
         // Alt+Shift+, / Alt+Shift+.: the previous / next tab of the focused panel's group.
         "window.nextPanel" | "window.previousPanel" => {
@@ -629,7 +631,7 @@ pub fn invoke(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, params: V
             if let Some(next) = group.get((i + step) % group.len().max(1)).copied() {
                 app.show_panel(next);
             }
-            return Ok(json!({"focused": app.ui.focused.id()}));
+            return Ok(json!({"focused": app.ui.focused.id(&app.ui.plugin_panels)}));
         }
         // Ctrl+Shift+W: with a viewer or the Timeline active, every open composition closes;
         // any other panel closes itself.
