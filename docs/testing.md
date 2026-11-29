@@ -2,7 +2,7 @@
 
 ```sh
 cargo test --workspace     # everything
-cargo xtask ci             # fmt, clippy -D warnings, tests, pdf-deps, lock-patches, layers, assets, wasm
+cargo xtask ci             # fmt, clippy -D warnings, tests, pdf-deps, lock-patches, layers, readmes, assets, wasm
 cargo xtask ci --affected  # the same gates, scoped to crates your change can affect
 ```
 

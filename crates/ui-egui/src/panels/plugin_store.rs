@@ -131,7 +131,7 @@ pub fn show(app: &mut EffectcraftApp, ctx: &egui::Context) {
             Ok(manager) => {
                 tasks(app, ui, &mut commands);
                 not_started(app, ui, &mut commands);
-                effects.extend(ui::show(&mut manager.model, ui, &theme(&t), &words));
+                effects.extend(ui::show(&mut manager.model, ui, &theme(&t), &words, &mut |id, response, label| app.auto.add_response(id, response, label)));
             }
             Err(error) => {
                 ui.label(RichText::new(error.as_str()).color(t.danger));
