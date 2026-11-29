@@ -54,6 +54,8 @@ counters! {
     loop_flag_reads,
     /// Compute dispatches recorded.
     dispatches,
+    /// The most compute dispatches one submitted encoder held (at most 256).
+    most_dispatches_per_submit,
     /// Draw calls recorded.
     draws,
     /// Compute pipelines built.
@@ -103,6 +105,10 @@ impl Counters {
 
     pub(crate) fn dispatch(&self) {
         Self::add(&self.dispatches, 1);
+    }
+
+    pub(crate) fn submitted(&self, dispatches: usize) {
+        self.most_dispatches_per_submit.fetch_max(dispatches as u64, Relaxed);
     }
 
     pub(crate) fn draw(&self) {
