@@ -12,6 +12,7 @@ use craft_plugin_host::forward::AppQueue;
 use craft_plugin_host::lifecycle::{AppAdapter, AppId, Changed, Lifecycle, Options, POLL_INTERVAL, StoreAt};
 use craft_plugin_host::ui::PanelPlace;
 use craft_plugin_host::{App, Bundle, Offer, RasterRegistry, TaskState};
+use effectcraft_engine::docs::SchemaCache;
 use effectcraft_engine::effects::dynamic::Registered;
 use effectcraft_engine::plugin_hooks::{PluginHook, PluginSide, PluginVeto};
 use effectcraft_engine::project::PluginUse;
@@ -131,6 +132,7 @@ pub struct PluginTask {
 pub struct Plugins {
     lifecycle: Lifecycle<Ec>,
     queue: Arc<AppQueue<Session>>,
+    schemas: SchemaCache,
 }
 
 impl Plugins {
@@ -148,6 +150,10 @@ impl Plugins {
 
     pub(crate) fn forms(&self) -> &Arc<Forms> {
         &self.lifecycle.app().forms
+    }
+
+    pub(crate) fn schemas(&self) -> &SchemaCache {
+        &self.schemas
     }
 
     pub(crate) fn changes_locale(&self, locale: &str) -> bool {
@@ -182,12 +188,12 @@ impl Plugins {
     }
 
     pub fn open(root: &Path, safe_mode: bool) -> Plugins {
-        Self::at(StoreAt::Private(root.to_path_buf()), safe_mode)
+        Self::at(StoreAt::Private(root.to_path_buf()), safe_mode, SchemaCache::default())
     }
 
-    fn at(store: StoreAt, safe_mode: bool) -> Plugins {
+    fn at(store: StoreAt, safe_mode: bool, schemas: SchemaCache) -> Plugins {
         let lifecycle = Lifecycle::open(Ec::new(), Options { store, safe_mode, revocations: cached_revocations, poll_interval: POLL_INTERVAL });
-        Plugins { lifecycle, queue: AppQueue::new() }
+        Plugins { lifecycle, queue: AppQueue::new(), schemas }
     }
 
     pub fn store_generation(&self) -> u64 {
@@ -389,7 +395,7 @@ fn store_at(store: Store) -> StoreAt {
 
 fn install_store(session: &mut Session, store: Store, safe_mode: bool) -> Arc<Plugins> {
     let safe_mode = safe_mode || std::env::var_os(SAFE_MODE_VARIABLE).is_some_and(|value| value == "1");
-    let plugins = Arc::new(Plugins::at(store_at(store), safe_mode));
+    let plugins = Arc::new(Plugins::at(store_at(store), safe_mode, session.schema.clone()));
     let development = std::env::var_os(DEVELOPMENT_PATH).filter(|_| !safe_mode);
     for dir in development.iter().flat_map(std::env::split_paths) {
         if let Err(error) = plugins.load_for_session(&dir) {

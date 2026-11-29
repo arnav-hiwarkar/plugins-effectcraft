@@ -128,7 +128,8 @@ fn refers_to_a_step(value: Option<&Value>) -> bool {
 
 impl<'a> SessionHost<'a> {
     pub fn new(session: &'a mut Session, plugin: &'a Loaded) -> Self {
-        SessionHost { session, plugin, schema: effectcraft_engine::docs::schema() }
+        let schema = session.schema.schema();
+        SessionHost { session, plugin, schema }
     }
 
     fn plugins(&self) -> Result<Arc<crate::manage::Plugins>, String> {
