@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use craft_plugin::{Cx, Frame, ParamKind, RenderCx, Value};
+use craft_plugin::{Cx, Frame, ParamKind, RasterCx, TimeCx, Value};
 
 use crate::path::Path;
 use crate::settings::Settings;
@@ -9,14 +9,14 @@ const SIZE: [usize; 2] = [160, 90];
 const COLUMNS: usize = 8;
 const ROWS: usize = 6;
 
-fn sampled_bytes(preset: f64) -> Vec<u8> {
+fn sampled_bytes(preset: &str) -> Vec<u8> {
     let mut params: BTreeMap<String, Value> = crate::spec::effect()
         .params
         .into_iter()
         .filter_map(|p| {
             let value = match p.kind {
                 ParamKind::Slider { default, .. } | ParamKind::Percent { default, .. } => Value::Number(default),
-                ParamKind::Popup { default, .. } => Value::Number(f64::from(default)),
+                ParamKind::Choice { default, .. } => Value::Text(default),
                 ParamKind::Point { default } => Value::List(vec![default[0] * SIZE[0] as f64, default[1] * SIZE[1] as f64]),
                 ParamKind::Color { default } => Value::List(default.to_vec()),
                 _ => return None,
@@ -24,10 +24,10 @@ fn sampled_bytes(preset: f64) -> Vec<u8> {
             Some((p.id, value))
         })
         .collect();
-    params.insert(crate::spec::PRESET.into(), Value::Number(preset));
-    let cx = RenderCx {
+    params.insert(crate::spec::PRESET.into(), Value::Text(preset.into()));
+    let cx = RasterCx {
         params,
-        time: 1.25,
+        time: Some(TimeCx { time: 1.25, ..Default::default() }),
         scale: 1.0,
         layer_size: [SIZE[0] as f64, SIZE[1] as f64],
         size: [SIZE[0] as u32, SIZE[1] as u32],
@@ -60,17 +60,17 @@ const ELECTRIC_BYTES: [u8; 144] = [
     220, 255, 181, 255, 255, 216, 255, 255, 244, 255, 255, 255, 255, 255, 255, 255, 255, 246, 255, 255,
 ];
 
-fn assert_within_one_level(preset: f64, golden: &[u8; 144]) {
+fn assert_within_one_level(preset: &str, golden: &[u8; 144]) {
     let worst = sampled_bytes(preset).iter().zip(golden).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
     assert!(worst <= 1, "largest 8-bit difference {worst}");
 }
 
 #[test]
 fn the_default_preset_matches_the_output_made_with_the_standard_library_within_one_level() {
-    assert_within_one_level(0.0, &DEFAULT_BYTES);
+    assert_within_one_level("default", &DEFAULT_BYTES);
 }
 
 #[test]
 fn the_pinned_electric_preset_matches_the_output_made_with_the_standard_library_within_one_level() {
-    assert_within_one_level(2.0, &ELECTRIC_BYTES);
+    assert_within_one_level("electric", &ELECTRIC_BYTES);
 }
