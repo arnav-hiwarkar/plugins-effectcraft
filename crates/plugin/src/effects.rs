@@ -898,7 +898,7 @@ mod tests {
     }
 
     #[test]
-    fn identity_rules_read_the_layers_param_values() {
+    fn identity_rules_read_the_param_values_of_the_layer() {
         let spec = EffectSpec::new("glow", "Glow", "Light")
             .param(Param::slider("amount", "Amount", 1.0, 0.0..=1.0))
             .param(Param::checkbox("enabled", "Enabled", true))
