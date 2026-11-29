@@ -60,11 +60,11 @@ impl Effect for Later {
         }
         let later = cx.at(0.75).ok_or("no parameters at 0.75 s")?;
         let seen = json!({
-            "comp_time_at_0_75": later.comp_time,
+            "comp_time_at_0_75": later.time.map(|time| time.comp_time),
             "seed": cx.seed,
             "pixel_aspect": cx.pixel_aspect.0,
-            "span": cx.span,
-            "comp_duration": cx.comp_duration,
+            "span": cx.time.and_then(|time| time.span),
+            "comp_duration": cx.time.map(|time| time.comp_duration),
         });
         host::write_file(Root::Data, "later.json", seen.to_string().as_bytes())
     }
