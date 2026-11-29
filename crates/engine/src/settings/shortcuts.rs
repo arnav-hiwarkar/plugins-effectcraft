@@ -170,8 +170,17 @@ fn ui_scope(id: &str) -> &'static str {
 }
 
 /// Every bindable command: menu entries, registry commands outside the menus, then the
-/// frontend's own commands.
+/// frontend's own commands. The Effect menu's entries are a session's: see [`bindables_in`].
 pub fn bindables(ui: &[UiCommand]) -> Vec<Bindable> {
+    bindables_of(crate::menus::entries().into_iter().map(|(path, e)| (path, std::borrow::Cow::Borrowed(e))).collect(), ui)
+}
+
+/// [`bindables`] with the effects of `s` among the menu entries, where its Effect menu lists them.
+pub fn bindables_in(s: &crate::Session, ui: &[UiCommand]) -> Vec<Bindable> {
+    bindables_of(crate::menus::entries_in(s), ui)
+}
+
+fn bindables_of(entries: Vec<(Vec<String>, std::borrow::Cow<'static, crate::menus::MenuEntry>)>, ui: &[UiCommand]) -> Vec<Bindable> {
     let mut out: Vec<Bindable> = vec![];
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut push = |b: Bindable, out: &mut Vec<Bindable>| {
@@ -187,7 +196,6 @@ pub fn bindables(ui: &[UiCommand]) -> Vec<Bindable> {
         seen.insert(b.key.clone(), out.len());
         out.push(b);
     };
-    let entries = crate::menus::entries();
     for (path, e) in &entries {
         let key = binding_key(&e.command, &e.params);
         // A plain entry also gets its command's further default keys.
@@ -575,7 +583,16 @@ impl ShortcutTable {
     /// [`ShortcutTable::build`] with the File ▸ Scripts entries of the scripts `scripts`, listed
     /// after the other File ▸ Scripts entries.
     pub fn build_with_scripts(maps: &Keymaps, ui: &[UiCommand], scripts: &[String]) -> ShortcutTable {
-        let mut bindables = bindables(ui);
+        Self::of(bindables(ui), maps, scripts)
+    }
+
+    /// [`ShortcutTable::build_with_scripts`] for the session `s`: its presets, its frontend's commands and the
+    /// effects it has, each bindable like any other menu entry.
+    pub fn build_in(s: &crate::Session, scripts: &[String]) -> ShortcutTable {
+        Self::of(bindables_in(s, &s.ui_commands), &s.keymaps, scripts)
+    }
+
+    fn of(mut bindables: Vec<Bindable>, maps: &Keymaps, scripts: &[String]) -> ShortcutTable {
         let at = bindables.iter().rposition(|b| b.path.starts_with(&["File".to_string(), "Scripts".to_string()])).map_or(bindables.len(), |i| i + 1);
         let new: Vec<Bindable> = script_bindables(scripts).into_iter().filter(|s| !bindables.iter().any(|b| b.key == s.key)).collect();
         bindables.splice(at..at, new);

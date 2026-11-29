@@ -613,7 +613,8 @@ mod tests {
         }
         let mut got = vec![];
         commands(&spec.menus, &mut got);
-        let want: Vec<(String, String)> = effectcraft_engine::menus::entries().into_iter().map(|(_, e)| (e.command.clone(), e.params.to_string())).collect();
+        let entries = effectcraft_engine::menus::entries_in(&app.session);
+        let want: Vec<(String, String)> = entries.iter().map(|(_, e)| (e.command.clone(), e.params.to_string())).collect();
         assert_eq!(got, want, "native menu must mirror the engine tree entry for entry");
         // Top-level menus in order.
         let tops: Vec<&str> = spec

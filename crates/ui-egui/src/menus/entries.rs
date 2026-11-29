@@ -152,15 +152,15 @@ pub(crate) fn entry_enabled(app: &EffectcraftApp, e: &MenuEntry) -> bool {
 
 /// Every menu entry, flattened with its submenu path.
 pub fn menu_items(app: &EffectcraftApp) -> Vec<MenuItem> {
-    effectcraft_engine::menus::entries()
+    effectcraft_engine::menus::entries_in(&app.session)
         .into_iter()
         .map(|(path, e)| MenuItem {
             id: e.command.clone(),
-            label: entry_label(app, e),
+            label: entry_label(app, &e),
             path,
-            shortcut: entry_shortcut(app, e),
-            enabled: entry_enabled(app, e),
-            checked: entry_checked(app, e),
+            shortcut: entry_shortcut(app, &e),
+            enabled: entry_enabled(app, &e),
+            checked: entry_checked(app, &e),
             params: e.params.clone(),
         })
         .collect()
