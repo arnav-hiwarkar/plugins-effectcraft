@@ -533,3 +533,56 @@ fn the_gpu_program_cache_follows_its_own_registrys_generation() {
     assert!(run_in(&one, "test.gpu.own-later").is_some());
     assert_eq!(built(kept), 1, "its own registry unloaded it, so its shader was dropped");
 }
+
+fn repeated_tint(passes: usize, padding: u32) -> GpuProgram {
+    GpuProgram { padding: [padding; 4], passes: (0..passes).map(|_| pass("tint", GpuSlot::Source, GpuSlot::Output)).collect(), ..Default::default() }
+}
+
+fn context(params: &Params) -> EffectCtx<'_> {
+    EffectCtx { params, time: 0.0, layer_size: [53.0, 37.0], seed: 1, adjustment: false, env: Default::default() }
+}
+
+#[test]
+fn an_encoder_is_submitted_at_256_dispatches_inside_plugin_programs_too() {
+    let Some(g) = gpu() else { return };
+    let ids = ["test.gpu.long-1", "test.gpu.long-2", "test.gpu.long-3", "test.gpu.long-4"];
+    ids.iter().for_each(|id| register(id, TINT_WGSL, repeated_tint(100, 3)));
+    let params = Params::default();
+    let chain: Vec<FxStep> = ids.iter().map(|id| FxStep { spec: effectcraft_effects::find(id).expect("registered"), ctx: context(&params) }).collect();
+    let cpu = chain.iter().fold(input(), |buf, step| effectcraft_effects::apply(step.spec, &step.ctx, buf));
+    g.ctx.reset_counters();
+    let out = g.effects(&chain, &input(), None).expect("the GPU runs the four plugin effects");
+    let counted = g.ctx.counters();
+    assert!(counted.dispatches >= 400, "{} dispatches", counted.dispatches);
+    assert!((1..=256).contains(&counted.most_dispatches_per_submit), "one submitted encoder held {} dispatches", counted.most_dispatches_per_submit);
+    assert_eq!((out.offset, out.img.width, out.img.height), (cpu.offset, cpu.img.width, cpu.img.height), "padded geometry");
+    let d = diff(&cpu.img, &out.img, 1e-4);
+    assert_eq!(d.over, 0, "split across submissions, the chain still renders like the CPU: worst {:?}", d.worst);
+}
+
+#[test]
+fn a_plugin_run_holds_back_its_source_from_the_encoder_that_made_it() {
+    let Some(g) = gpu() else { return };
+    let id = "test.gpu.borrowed-source";
+    register(id, TINT_WGSL, repeated_tint(1, 0));
+    let registered = dynamic::get(id).expect("registered");
+    let params = Params::default();
+    let (w, h) = (61, 29);
+    let mut maker = crate::context::Enc::lent(&g.ctx);
+    let source = maker.image(w, h);
+    maker.submit();
+    let mut runner = crate::context::Enc::new(&g.ctx);
+    let frame = crate::effects::GBuf { img: source, offset: [0.0, 0.0], scale: 1.0 };
+    let out = crate::fx_plugin::apply(&mut runner, &registered, &context(&params), frame).expect("the plugin runs on the GPU");
+    drop(maker);
+    let mut other = crate::context::Enc::lent(&g.ctx);
+    let junk = other.scratch(w, h);
+    other.submit();
+    drop(junk);
+    drop(other);
+    let pixels = runner.download(&out.img).expect("a readback");
+    assert!(
+        pixels.data.iter().flatten().all(|c| *c == 0.0),
+        "the plugin read its blank source, not another encoder's scratch that reused its texture before the run was submitted"
+    );
+}

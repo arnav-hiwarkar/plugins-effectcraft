@@ -1,0 +1,11 @@
+{
+  "id": "org.craftkit.organiser",
+  "name": "Project Organiser",
+  "version": "1.0.0",
+  "api": 3,
+  "author": "CraftKit",
+  "license": "MIT OR Apache-2.0",
+  "description": "File every composition and footage item into Comps, Footage, Solids and Missing folders, or duplicate a composition with every composition it nests, each in one undo step.",
+  "entry": { "wasm": "plugin.wasm" },
+  "permissions": ["document.write"]
+}

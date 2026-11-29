@@ -1,0 +1,6 @@
+{
+  "name": "Wipe In",
+  "effect": "ec.transition.linearwipe",
+  "params": { "angle": 90.0, "feather": 25.0 },
+  "keys": { "completion": [{ "time": 0.0, "value": 100.0 }, { "time": 0.8, "value": 0.0 }] }
+}

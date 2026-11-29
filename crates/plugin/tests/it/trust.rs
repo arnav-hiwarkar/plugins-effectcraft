@@ -17,7 +17,7 @@ fn installed(root: &Path, id: &str) -> (Plugins, tempfile::TempDir) {
 }
 
 fn listed(plugins: &Plugins, id: &str) -> PluginInfo {
-    plugins.list().into_iter().find(|info| info.id == id).unwrap()
+    plugins.list().unwrap().into_iter().find(|info| info.id == id).unwrap()
 }
 
 #[test]

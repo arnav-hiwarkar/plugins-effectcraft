@@ -18,6 +18,7 @@ it. Every context counts its own work with relaxed atomics, bumped once per call
 | `readbacks`, `readback_bytes` | `Enc::read_texture_with`, `Enc::read_keyed`, particle state, YUV export planes |
 | `loop_flag_reads` | `Enc::read_loop_flag`: the 4-byte loop-guard flag of a plugin effect |
 | `dispatches`, `draws` | `Enc::dispatch`, the display mips, Advanced 3D, particles, YUV; plugin and Advanced 3D draws |
+| `most_dispatches_per_submit` | `Enc::submit`: the most dispatches one submitted encoder held; an encoder is submitted at 256, inside a plugin program too |
 | `compute_pipelines`, `render_pipelines`, `shader_modules` | every pipeline and WGSL module built: built-in families, plugin kernels, host kernels, plugin draws, Advanced 3D, particles, YUV |
 | `plugin_passes` | each pass of a plugin GPU plan recorded (`fx_plugin::record`) |
 | `plugin_layers_copied` | layer inputs of a plugin pass fitted through a pixel copy |

@@ -34,13 +34,10 @@ pub(crate) fn apply(e: &mut Enc, registered: &Registered, ctx: &EffectCtx, mut b
         let blank = e.zeros(b.img.width, b.img.height);
         Inputs { source: &b.img, layers: vec![blank.clone(); program.layers.len()], sources: vec![blank; program.sources.len()] }
     };
-    e.uses(inputs.source);
-    inputs.layers.iter().chain(&inputs.sources).for_each(|image| e.uses(image));
     let (frame, passes) = ([inputs.source.width, inputs.source.height], program.passes.len());
-    match gpu.run(e, key, &program, inputs) {
+    match e.run_plugin(gpu, key, &program, inputs) {
         Ran::Done { output, flag } if builds => {
             e.holds_loop_flag(flag);
-            e.bound();
             b.img = output;
             log::debug!("gpu {}: plugin effect {} ran {passes} passes at {}x{}", g.name, key.id, frame[0], frame[1]);
             Some(b)

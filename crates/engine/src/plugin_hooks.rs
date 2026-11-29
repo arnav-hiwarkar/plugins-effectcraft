@@ -26,6 +26,14 @@ impl std::fmt::Display for PluginVeto {
     }
 }
 
+/// A preset a running plugin brings for an effect, its own or another's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginPreset {
+    pub plugin: String,
+    pub effect: String,
+    pub name: String,
+}
+
 /// The app's plugins, as the session reaches them (set by the host that loads plugins).
 pub trait PluginSide: Send + Sync {
     /// Runs the `plugin.*` command `id`.
@@ -37,6 +45,11 @@ pub trait PluginSide: Send + Sync {
 
     /// The running plugin `id` as a project saves it: its version, the digest of its build and its name.
     fn installed(&self, id: &str) -> Option<effectcraft_project::PluginUse>;
+
+    /// The presets the running plugins bring in their bundles, for the catalogue of what the app can run.
+    fn presets(&self) -> Vec<PluginPreset> {
+        Vec::new()
+    }
 
     /// This value as itself, for the host that set it to find its own type again.
     fn into_any(self: std::sync::Arc<Self>) -> std::sync::Arc<dyn std::any::Any + Send + Sync>;

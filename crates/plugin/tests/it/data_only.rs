@@ -126,7 +126,7 @@ fn a_malformed_data_only_bundle_is_refused_with_the_reason_and_installs_nothing(
     let refused = |name: &str, luts: &[(&str, &str)], presets: Value| {
         let (_source, dir) = pack(&format!("test.refused-{name}"), luts, presets);
         let error = app.plugins.install(&dir).unwrap_err();
-        assert!(app.plugins.list().iter().all(|info| info.id != format!("test.refused-{name}")), "{error}");
+        assert!(app.plugins.list().unwrap().iter().all(|info| info.id != format!("test.refused-{name}")), "{error}");
         error
     };
     let preset = |effect: &str, values: Value| json!([{"effect": effect, "name": "Look", "values": values}]);

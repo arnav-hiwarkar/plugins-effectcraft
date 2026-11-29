@@ -138,10 +138,6 @@ fn scene() -> FakeDoc {
             let one = |name: &str| PropSpec::new(name, number.clone()).animatable();
             transform.ty = PropType::Struct(vec![point("anchor"), point("position"), point("scale"), one("rotation")]);
         }
-        if kind.name == motion::EFFECT {
-            let corner = |name: &str| PropSpec::new(name, PropType::Point(2)).animatable();
-            kind.props.extend([corner("min"), corner("max"), PropSpec::new("search", number.clone()).animatable()]);
-        }
     }
     for (layer, name) in [(LAYER, "Tracked"), (TARGET, "Target")] {
         assert_eq!(doc.add_layer(name, LayerKind::Null), LayerId(layer));

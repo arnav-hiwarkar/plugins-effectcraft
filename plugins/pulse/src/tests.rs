@@ -1,22 +1,30 @@
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
+use craft_plugin::AudioRequest;
 use craft_plugin::doc_core::{DocInfo, DocRead, DocValue, NodeRef, PropSpec, PropType, Time, Unit, motion};
-use craft_plugin::{Result, Task};
+use craft_plugin_host::Samples;
 use craft_plugin_host::testing::{FakeDoc, TestPlugin, json};
-use serde_json::Value;
 
-use crate::analyse::{Request, audio_request, write_keys};
+use crate::analyse::{Analysis, Request, audio_request};
 use crate::dsp::{WINDOW, band_energy, fft, mono, spectrum, window_at};
 
-pub fn write(task: &Task) -> Result<Value> {
-    let (values, request): (Vec<f64>, Request) = serde_json::from_value(task.args().clone())?;
-    Ok(serde_json::to_value(write_keys(&values, &request)?)?)
-}
-
 const VALUES: [f64; 4] = [0.0, 50.0, 100.0, 25.0];
+const FPS: f64 = 10.0;
 
 fn request(comp: u64) -> Request {
-    Request { comp: NodeRef(comp), layer: None, low: 60.0, high: 250.0, fps: 10.0, duration: 0.4, write: true }
+    Request { comp: NodeRef(comp), layer: None, low: 60.0, high: 250.0, fps: FPS, duration: VALUES.len() as f64 / FPS, write: true }
+}
+
+fn heard(asked: &AudioRequest) -> Result<Samples, String> {
+    let rate = f64::from(asked.rate);
+    let sample = |at: u32| {
+        let seconds = asked.start + f64::from(at) / rate;
+        let frame = (seconds * FPS).round();
+        let level = VALUES.get(frame as usize).map_or(0.0, |value| value / 100.0);
+        let from_centre = ((seconds - frame / FPS) * rate).round();
+        (level * (TAU * 6.0 * from_centre / WINDOW as f64).sin()) as f32
+    };
+    Ok(Samples { channels: 1, rate: asked.rate, samples: (0..(asked.duration * rate).round() as u32).map(sample).collect() })
 }
 
 fn with_slider() -> FakeDoc {
@@ -26,22 +34,24 @@ fn with_slider() -> FakeDoc {
     doc
 }
 
-fn written(doc: FakeDoc) -> (TestPlugin, std::result::Result<Value, String>) {
+fn analysed(doc: FakeDoc) -> (TestPlugin, Result<Analysis, String>) {
     let plugin = TestPlugin::of(super::plugin);
     let comp = doc.comp.id.0;
     plugin.set_doc(doc);
-    let outcome = plugin.task("write", json!([VALUES, request(comp)]));
+    plugin.audio(heard);
+    let outcome = plugin.task("analyse", json!(request(comp))).map(|done| serde_json::from_value(done).unwrap());
     (plugin, outcome)
 }
 
 #[test]
 fn pulse_makes_a_null_effect_and_keys_in_one_undo_step() {
-    let (plugin, outcome) = written(with_slider());
+    let (plugin, outcome) = analysed(with_slider());
     let doc = plugin.doc();
     let layers = doc.layers();
     let [null] = layers.as_slice() else { panic!("{layers:?}") };
     assert_eq!((null.kind.as_str(), null.name.as_str()), ("null", "Pulse 60-250 Hz"));
-    assert_eq!(outcome, Ok(json!(null.id)));
+    let analysis = outcome.unwrap();
+    assert_eq!((analysis.target, analysis.keys, analysis.values), (Some(NodeRef(null.id.0)), VALUES.len(), VALUES.to_vec()));
     assert_eq!(doc.undo_steps(), ["Pulse 60-250 Hz"]);
     assert!(plugin.commands().is_empty(), "{:?}", plugin.commands());
     let effects = doc.read(&[DocRead::Children { node: NodeRef(null.id.0) }]).unwrap();
@@ -59,7 +69,7 @@ fn pulse_makes_a_null_effect_and_keys_in_one_undo_step() {
 #[test]
 fn a_refused_key_step_leaves_the_document_unchanged() {
     let before = FakeDoc::new();
-    let (plugin, outcome) = written(before.clone());
+    let (plugin, outcome) = analysed(before.clone());
     let error = outcome.unwrap_err();
     assert!(error.contains("slider"), "{error}");
     assert_eq!(plugin.doc(), before);

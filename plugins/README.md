@@ -6,8 +6,9 @@ from craft-libs at the `rev` the workspace `Cargo.toml` pins. They are the refer
 | Plugin | Kind | What it does |
 |---|---|---|
 | [Lumen Glow](lumen-glow) | Effect | A wide, energy-conserving glow from a pyramid of blurs, with threshold, falloff, aspect, tint, chromatic aberration and views |
-| [Ember](ember) | Effect | A deterministic 3D particle system: point, box, sphere or mask emitters, gravity, wind, drag, curl-noise turbulence and spin, colour, size and opacity over life, discs, streaks and sparks, motion blur and the comp camera |
+| [Ember](ember) | Effect | A deterministic 3D particle system: point, box, sphere, mask-path or layer-alpha emitters, gravity, wind, drag, curl-noise turbulence and spin, a floor to bounce on, colour, size and opacity over life with ramps, discs, streaks and sparks, motion blur and the comp camera |
 | [Plasma Beam](plasma-beam) | Effect | A white-hot core with layered coloured glow between two points or along the layer's masks, with presets, taper, trim, flicker and distortion |
+| [Stroke](stroke) | Effect | A capped, tapered line along the layer's Bézier masks, trimmed by arc length, with a glow of the stroke alone |
 | [Halo Flares](halo) | Effect | A lens flare from a light point: core glow, star rays, anamorphic streak, chromatic ring, iris ghosts along the line through the centre, lens-dirt bloom and a hoop, with six looks, edge trigger, shimmer, occlusion by another layer and Add or Screen compositing |
 | [Forge 3D](forge-3d) | Effect | Lit, depth-correct 3D models over a layer, drawn by GPU draw passes: a cube, sphere, torus, extruded star or the bundled OBJ model, a grid or ring replicator with a colour ramp, a material, and the comp's camera and lights |
 | [Curves](curves) | Effect and panel | Tone curves for RGB, red, green, blue and alpha drawn as a graph in Effect Controls, and a Curve Presets panel of thumbnails |
@@ -56,13 +57,28 @@ scales Glow Intensity, Spread and Bias. **Flicker** and **Distortion** (Amount, 
 **Render** composites with Add, Screen, On Transparent or On Black and boosts alpha. Each group is one `params!` struct in `src/spec.rs`
 because the ids repeat across groups.
 
+## Stroke
+
+Pick a **Mask**, or tick **All Masks** to stroke every mask of the layer; with neither, nothing is drawn. **Width** and **Colour** set the line; **Start** and **End** trim it by
+arc length, **Offset** slides the trimmed part along the path (round a closed mask) and **Taper** narrows it toward the end. **Glow**
+and **Glow Radius** add a soft halo blurred from the stroke alone. The Bézier tangents are followed, not the flattened outline;
+widths and the glow scale with the preview, and coverage is sampled on a grid that halves with the scale so a half-scale preview
+matches the full frame shrunk.
+
 ## Ember
 
-A deterministic particle system. **Emitter**: type (Point, Box, Sphere or Layer Masks), position in 3D, size, emission (Continuous or Burst),
-Particles/sec and Velocity as log sliders, direction and elevation, spread, inherited motion, seed, pre-run and Max Particles.
-**Physics**: gravity, wind, air resistance, turbulence with its scale and evolution, spin. **Particle**: life, shape (Soft Disc, Streak, Spark),
-size and its curve over life, three colours, intensity, opacity and fades. **Render**: Add or Normal blend, Comp Camera or Flat view, motion
-blur with shutter angle and samples. All controls are one `params!` struct in `src/spec.rs`.
+A deterministic particle system. **Emitter**: type (Point, Box, Sphere, Layer Masks or Layer Alpha), position in 3D, size, emission (Continuous or
+Burst), Particles/sec and Velocity as log sliders, direction and elevation, spread, inherited motion, seed, pre-run and Max Particles.
+Layer Masks emits along every mask of the layer, following its Bézier curves when the app sends them and its outline otherwise. Layer
+Alpha emits from the opaque pixels of the effect's input, the layer as the effects above Ember leave it, at the current frame; an
+instance with this emitter draws the whole frame at once, every other one draws in bands. **Physics**: gravity, wind, air resistance,
+turbulence with its scale and evolution, spin, and a **Floor**: a level plane in the particles' 3D space through **Floor Point**, which
+particles bounce off with **Bounce** of their speed. The comp camera sees the floor in perspective like the particles, so moving the
+camera moves where they land on screen. **Particle**: life, shape (Soft Disc, Streak, Spark), size and its curve over life (Constant,
+Shrink, Grow, Swell, or Drawn Curve from **Size Curve**), colour over life (**Colour From**) from three colours or from the **Colour Over Life** ramp (whose
+opacity also fades the particle), intensity, opacity and fades. **Render**: Add or Normal blend, Comp Camera or Flat view, motion blur with
+shutter angle and samples. All controls are one `params!` struct in `src/spec.rs`; new controls are added, never renamed, so saved
+projects load unchanged.
 
 ## Forge 3D
 
@@ -166,7 +182,8 @@ numbers seeded from the emitter seed, the substep and the particle index, so a f
 Every tenth frame, and the last frame stepped, are stored in the plugin cache under a hash of every parameter the
 simulation reads; a render steps forward from the nearest stored frame, and the cache is only a memo.
 `layout()` steps the simulation once per frame, builds the screen-space draw list and stores it with row bins of
-16 rows; each band of the parallel, pointwise render recalls the list and draws only the sprites in its bins.
+16 rows; each band of the parallel, pointwise render recalls the list and draws only the sprites in its bins. Layer Alpha is the
+exception: it reads its emitter from the input frame, so its layout asks for the whole frame and its render steps the simulation.
 `layout()` stops after 12 million particle-substeps and stores where it got to; the render finishes the catch-up.
 
 ```sh
@@ -174,8 +191,9 @@ cargo test --manifest-path plugins/ember/Cargo.toml --release            # unit 
 cargo run --manifest-path plugins/ember/Cargo.toml --release --example showcase -- <out-dir>   # camera PNG and timings
 ```
 
-Keyframed parameters are read at the current frame only, so the simulation uses today's values for its whole history;
-emitter motion is the constant `Emitter Motion` velocity, which `Inherit Emitter Motion` passes to new particles.
+Keyframed parameters are read at each simulated frame. The stored frames are keyed by the host's fingerprint of the
+parameters' history, so editing a keyframe starts a fresh simulation. The emitter's path is its real motion between
+frames, which **Inherit Emitter Motion** passes to new particles. The emitter shape (masks or opaque pixels) is the one at the current frame.
 
 ## How Curves works
 

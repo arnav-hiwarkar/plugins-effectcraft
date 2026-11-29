@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use craft_ext_core::catalogue::Revocation;
@@ -15,7 +15,7 @@ use craft_plugin_host::{App, Bundle, Offer, RasterRegistry, TaskState};
 use effectcraft_engine::docs::SchemaCache;
 use effectcraft_engine::effects::Effects;
 use effectcraft_engine::effects::dynamic::Registered;
-use effectcraft_engine::plugin_hooks::{PluginHook, PluginSide, PluginVeto};
+use effectcraft_engine::plugin_hooks::{PluginHook, PluginPreset, PluginSide, PluginVeto};
 use effectcraft_engine::project::PluginUse;
 use effectcraft_engine::{EngineError, PluginContext, PluginItem, Session};
 use serde::Serialize;
@@ -51,6 +51,7 @@ pub(crate) struct Ec {
     locale: Mutex<Option<String>>,
     forms: Arc<Forms>,
     effects: Arc<Effects>,
+    presets: Mutex<Vec<PluginPreset>>,
 }
 
 impl Ec {
@@ -59,7 +60,15 @@ impl Ec {
         if let Err(error) = &access {
             log::error!("{error}");
         }
-        Ec { access, clipboard: OnceLock::new(), file_picker: OnceLock::new(), locale: Mutex::new(None), forms: Arc::default(), effects: Arc::default() }
+        Ec {
+            access,
+            clipboard: OnceLock::new(),
+            file_picker: OnceLock::new(),
+            locale: Mutex::new(None),
+            forms: Arc::default(),
+            effects: Arc::default(),
+            presets: Mutex::default(),
+        }
     }
 
     pub(crate) fn access(&self) -> Result<&AccessTable, String> {
@@ -115,12 +124,19 @@ impl AppAdapter for Ec {
     }
 
     fn register_data(&self, bundle: &Bundle) -> Result<(), String> {
-        data_only::register(&self.effects, &bundle.manifest.id, data_only::check(bundle, &self.effects)?);
+        let manifest = &bundle.manifest;
+        data_only::register(&self.effects, &manifest.id, data_only::check(bundle, &self.effects)?);
+        let brought = manifest.contributes.presets.iter();
+        let brought = brought.map(|preset| PluginPreset { plugin: manifest.id.clone(), effect: preset.effect.clone(), name: preset.name.clone() });
+        let mut presets = self.presets.lock().unwrap_or_else(PoisonError::into_inner);
+        presets.retain(|preset| preset.plugin != manifest.id);
+        presets.extend(brought);
         Ok(())
     }
 
     fn unregister_data(&self, plugin: &str) {
         data_only::unregister(&self.effects, plugin);
+        self.presets.lock().unwrap_or_else(PoisonError::into_inner).retain(|preset| preset.plugin != plugin);
     }
 }
 
@@ -226,7 +242,7 @@ impl Plugins {
         self.lifecycle.end_run();
     }
 
-    pub fn list(&self) -> Vec<PluginInfo> {
+    pub fn list(&self) -> Result<Vec<PluginInfo>, String> {
         self.lifecycle.list()
     }
 
@@ -585,6 +601,10 @@ impl PluginSide for Plugins {
         let manifest = &loaded.bundle.manifest;
         let digest = loaded.bundle.folder_digest().or_else(|| loaded.bundle.digest().ok());
         Some(PluginUse { id: manifest.id.clone(), version: manifest.version.clone(), digest, name: Some(manifest.name.clone()) })
+    }
+
+    fn presets(&self) -> Vec<PluginPreset> {
+        self.lifecycle.app().presets.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn into_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync> {

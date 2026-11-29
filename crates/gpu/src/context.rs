@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, Weak};
 
-use craft_plugin_wgpu::{Counted, LoopCheck, LoopFlag, PluginGpu, Recorder};
+use craft_plugin_wgpu::{Counted, EffectKey, GpuProgram, Inputs, LoopCheck, LoopFlag, PluginGpu, Ran, Recorder};
 
 use effectcraft_effects::{Buf, Effects};
 use effectcraft_raster::Image;
@@ -39,9 +39,10 @@ const EFFECT_ENTRIES: &[&str] = &["box_h", "box_v", "directional", "glow_bright"
 /// can't unroll `classic3d`'s loops, #613) leaves its work to the CPU.
 const EXT_ENTRIES: &[&str] = &["classic3d"];
 
-/// What every kernel module starts with: the shared helpers and bindings, and `kernels.wgsl`
+/// What every kernel module starts with: the kit's shared helpers and bindings ([`craft_plugin_wgpu::COMMON_WGSL`]),
+/// and `kernels.wgsl`
 /// (the compositor's kernels, which declare `out` and helpers the effect files use).
-const BASE_WGSL: [&str; 2] = [include_str!("shaders/common.wgsl"), include_str!("shaders/kernels.wgsl")];
+const BASE_WGSL: [&str; 2] = [craft_plugin_wgpu::COMMON_WGSL, include_str!("shaders/kernels.wgsl")];
 
 /// The family whose module also gets the adapter's median implementation
 /// ([`crate::fx_noise::MedianKernel::source`]), chosen when the context is created.
@@ -610,7 +611,7 @@ impl Pool {
     }
 }
 
-/// Uniform parameter block shared by every kernel (see `shaders/common.wgsl`).
+/// Uniform parameter block shared by every kernel (see [`craft_plugin_wgpu::COMMON_WGSL`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Params {
     pub u: [[u32; 4]; 4],
@@ -1969,7 +1970,11 @@ pub(crate) struct KernelImages<'a> {
     pub out: &'a GpuImage,
 }
 
-impl Recorder for Enc<'_> {
+/// The kit's view of an [`Enc`] while it records a plugin program. Only [`Enc::run_plugin`] makes one,
+/// after naming the program's inputs ([`Enc::uses`]), so a plugin run cannot skip that.
+struct PluginRecording<'e, 'g>(&'e mut Enc<'g>);
+
+impl Recorder for PluginRecording<'_, '_> {
     type Image = GpuImage;
 
     fn texture(image: &GpuImage) -> &wgpu::Texture {
@@ -1977,25 +1982,26 @@ impl Recorder for Enc<'_> {
     }
 
     fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
-        Enc::encoder(self)
+        self.0.encoder()
     }
 
     fn image(&mut self, [w, h]: [u32; 2]) -> GpuImage {
-        Enc::image(self, w, h)
+        self.0.image(w, h)
     }
 
     fn scratch(&mut self, [w, h]: [u32; 2]) -> GpuImage {
-        Enc::scratch(self, w, h)
+        self.0.scratch(w, h)
     }
 
     fn fits(&self, [w, h]: [u32; 2]) -> bool {
-        self.g.fits(w, h)
+        self.0.g.fits(w, h)
     }
 
     fn counted(&mut self, event: Counted) {
-        self.g.counters.plugin(event);
+        self.0.g.counters.plugin(event);
         if event == Counted::Dispatch {
-            self.pending += 1;
+            self.0.pending += 1;
+            self.0.bound();
         }
     }
 }
@@ -2059,6 +2065,14 @@ impl<'g> Enc<'g> {
             self.uses(img);
         }
         self.encoder()
+    }
+
+    /// Records `program` for `effect` on `inputs`. Every input is named first ([`Enc::uses`]), and the
+    /// encoder is submitted at 256 dispatches inside the program as well as between kernels.
+    pub(crate) fn run_plugin(&mut self, gpu: &PluginGpu, effect: EffectKey<'_>, program: &GpuProgram, inputs: Inputs<'_, GpuImage>) -> Ran<GpuImage> {
+        self.uses(inputs.source);
+        inputs.layers.iter().chain(&inputs.sources).for_each(|image| self.uses(image));
+        gpu.run(&mut PluginRecording(self), effect, program, inputs)
     }
 
     pub(crate) fn holds_loop_flag(&mut self, flag: LoopFlag) {
@@ -2248,6 +2262,7 @@ impl<'g> Enc<'g> {
     pub fn submit(&mut self) {
         if let Some((enc, id)) = self.enc.take() {
             self.last_submit = Some(self.g.queue.submit([enc.finish()]));
+            self.g.counters.submitted(self.pending);
             self.guards.iter().for_each(|guard| guard.submitted());
             self.submitted_guards.append(&mut self.guards);
             if let Ok(mut p) = self.g.pool.lock() {
