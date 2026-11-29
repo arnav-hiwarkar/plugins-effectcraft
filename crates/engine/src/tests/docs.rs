@@ -758,4 +758,235 @@ mod edits {
         assert_eq!(after.iter().map(|key| key.time).collect::<Vec<_>>(), stored.iter().map(|key| key.time).collect::<Vec<_>>());
         assert!((after[0].out_ease[0].speed - stored[0].out_ease[0].speed).abs() < 1e-9, "keys written back as read are the keys the layer had");
     }
+
+    fn parent_of(doc: &mut Doc, node: NodeRef) -> Option<NodeRef> {
+        match super::read(doc, DocRead::Parent { node }) {
+            DocInfo::Node(parent) => parent.map(|parent| parent.node),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn layers_of(doc: &mut Doc, comp: NodeRef) -> Vec<NodeRef> {
+        of_kind(&nodes(doc, DocRead::Children { node: comp }), motion::LAYER)
+    }
+
+    fn undo_steps(doc: &Doc) -> usize {
+        doc.s.history.undo.len()
+    }
+
+    #[test]
+    fn a_deep_duplicate_and_source_swap_is_one_undo_step() {
+        let mut doc = doc();
+        let comp = doc.comp;
+        let ops = vec![
+            create(motion::COMP, ROOT, vec![("name", text("Nested"))]),
+            create(motion::LAYER, made(0), vec![("name", text("Inside")), ("kind", DocValue::Enum("null".into()))]),
+            create(motion::LAYER, comp, vec![("name", text("Shot")), ("kind", DocValue::Enum("footage".into())), ("source", DocValue::Node(Some(made(0))))]),
+        ];
+        let results = apply(&mut doc, "Nest", ops).unwrap();
+        let [DocMade::Node(nested), DocMade::Node(inside), DocMade::Node(shot)] = results[..] else { panic!("{results:?}") };
+        let steps = undo_steps(&doc);
+
+        let ops = vec![
+            DocOp::Duplicate { node: nested.into(), deep: true },
+            set(shot, "source", DocValue::Node(Some(made(0)))),
+            set(made(0), "name", text("Nested v2")),
+        ];
+        let results = apply(&mut doc, "Version", ops).unwrap();
+        let DocMade::Node(copy) = results[0] else { panic!("{results:?}") };
+        assert!(copy != nested && docs::kind_of(&doc.s.project, copy) == Some(motion::COMP));
+        let copied = layers_of(&mut doc, copy);
+        assert!(copied.len() == 1 && copied[0] != inside, "the copy has its own layer: {copied:?}");
+        assert_eq!(values(&mut doc, shot, &["source"], None), vec![Some(DocValue::Node(Some(copy.into())))]);
+        assert_eq!(values(&mut doc, copy, &["name"], None), vec![Some(text("Nested v2"))]);
+
+        assert_eq!(undo_steps(&doc), steps + 1, "the copy, the swap and the rename are one undo step");
+        doc.s.execute("edit.undo", json!({})).unwrap();
+        assert_eq!(docs::kind_of(&doc.s.project, copy), None);
+        assert_eq!(values(&mut doc, shot, &["source"], None), vec![Some(DocValue::Node(Some(nested.into())))]);
+    }
+
+    #[test]
+    fn precompose_moves_the_layers_and_returns_the_new_comp() {
+        let mut doc = doc();
+        let (comp, solid, null) = (doc.comp, doc.solid, doc.null);
+        let follower = NodeRef(doc.s.execute_checked("layer.newNull", json!({"name": "Follower"})).unwrap()["layer"].as_u64().unwrap());
+        doc.s.execute_checked("layer.setParent", json!({"layers": [follower.0], "parent": null.0})).unwrap();
+        let (steps, layers) = (undo_steps(&doc), layer_count(&doc));
+
+        let ops = vec![
+            create(motion::COMP, ROOT, vec![("name", text("Pre")), ("size", DocValue::Point(vec![64.0, 36.0])), ("duration", DocValue::Number(4.0))]),
+            DocOp::Move { node: solid.into(), parent: made(0), index: None },
+            DocOp::Move { node: null.into(), parent: made(0), index: None },
+            create(motion::LAYER, comp, vec![("name", text("Pre")), ("kind", DocValue::Enum("footage".into())), ("source", DocValue::Node(Some(made(0))))]),
+        ];
+        let results = apply(&mut doc, "Pre-compose", ops).unwrap();
+        let (DocMade::Node(pre), DocMade::Node(holder)) = (&results[0], &results[3]) else { panic!("{results:?}") };
+        let (pre, holder) = (*pre, *holder);
+        assert_eq!(docs::kind_of(&doc.s.project, pre), Some(motion::COMP), "the edit hands back the composition it made");
+        assert_eq!(layers_of(&mut doc, pre), [solid, null], "the layers are in the new composition, in the order they moved");
+        assert_eq!(parent_of(&mut doc, solid), Some(pre));
+        assert_eq!(values(&mut doc, solid, &["parent"], None), vec![Some(DocValue::Node(Some(null.into())))], "layers that moved together stay linked");
+        assert_eq!(values(&mut doc, follower, &["parent"], None), vec![Some(DocValue::Node(None))], "a layer left behind no longer follows one that moved");
+        assert_eq!(values(&mut doc, holder, &["source"], None), vec![Some(DocValue::Node(Some(pre.into())))]);
+        assert_eq!(layer_count(&doc), layers - 2 + 1);
+        let under_solid = nodes(&mut doc, DocRead::Children { node: solid });
+        assert!(!of_kind(&under_solid, motion::EFFECT).is_empty() && !of_kind(&under_solid, motion::MASK).is_empty(), "a moved layer keeps what it carries");
+
+        let inside_out = DocOp::Move { node: holder.into(), parent: pre.into(), index: None };
+        assert!(apply(&mut doc, "Loop", vec![inside_out]).is_err(), "a composition cannot hold the layer that shows it");
+        assert_eq!(undo_steps(&doc), steps + 1, "the whole pre-compose is one undo step");
+        doc.s.execute("edit.undo", json!({})).unwrap();
+        let back = layers_of(&mut doc, comp);
+        assert!(back.contains(&solid) && back.contains(&null) && back.len() == layers, "{back:?}");
+        assert_eq!(docs::kind_of(&doc.s.project, pre), None);
+        assert_eq!(values(&mut doc, follower, &["parent"], None), vec![Some(DocValue::Node(Some(null.into())))]);
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Shape {
+        kind: String,
+        props: Vec<(&'static str, DocValue)>,
+        inside: Vec<Shape>,
+    }
+
+    fn shape_tree(doc: &mut Doc, under: NodeRef) -> Vec<Shape> {
+        let found: Vec<_> = nodes(doc, DocRead::Children { node: under }).into_iter().filter(|node| node.kind.starts_with("shape-")).collect();
+        let mut tree = Vec::with_capacity(found.len());
+        for node in found {
+            let names: &[&'static str] = match node.kind.as_str() {
+                motion::SHAPE_PATH => &["name", "path"],
+                motion::SHAPE_FILL => &["name", "color"],
+                motion::SHAPE_STROKE => &["name", "color", "width"],
+                _ => &["name"],
+            };
+            let read = values(doc, node.node, names, None);
+            let props = names.iter().copied().zip(read).map(|(name, value)| (name, value.unwrap_or_else(|| panic!("{} has no {name}", node.kind)))).collect();
+            tree.push(Shape { kind: node.kind, props, inside: shape_tree(doc, node.node) });
+        }
+        tree
+    }
+
+    fn rebuild(tree: &[Shape], parent: Ref, ops: &mut Vec<DocOp>) {
+        for shape in tree {
+            let step = made(u32::try_from(ops.len()).unwrap());
+            ops.push(create(&shape.kind, parent, shape.props.clone()));
+            rebuild(&shape.inside, step, ops);
+        }
+    }
+
+    #[test]
+    fn set_shapes_round_trips_a_shape_tree_read() {
+        let mut doc = doc();
+        let comp = doc.comp;
+        let curve = BezierPath { vertices: vec![[0.0, 0.0], [30.0, 0.0], [15.0, 20.0]], ins: vec![[-2.0, 0.0]; 3], outs: vec![[2.0, 0.0]; 3], closed: true };
+        let shape_layer = |name: &str| create(motion::LAYER, comp, vec![("name", text(name)), ("kind", DocValue::Enum("shape".into()))]);
+        let ops = vec![
+            shape_layer("Mark"),
+            create(motion::SHAPE_GROUP, made(0), vec![("name", text("Badge"))]),
+            create(motion::SHAPE_PATH, made(1), vec![("name", text("Outline")), ("path", DocValue::Path(curve))]),
+            create(motion::SHAPE_FILL, made(1), vec![("color", DocValue::Color([0.0, 0.5, 1.0, 1.0]))]),
+            create(motion::SHAPE_GROUP, made(1), vec![("name", text("Edge"))]),
+            create(motion::SHAPE_STROKE, made(4), vec![("color", DocValue::Color([1.0, 0.25, 0.0, 1.0])), ("width", DocValue::Number(6.0))]),
+            create(motion::SHAPE_STROKE, made(0), vec![("width", DocValue::Number(3.0))]),
+            shape_layer("Copy"),
+        ];
+        let results = apply(&mut doc, "Mark", ops).unwrap();
+        let (DocMade::Node(mark), DocMade::Node(copy)) = (&results[0], &results[7]) else { panic!("{results:?}") };
+        let (mark, copy) = (*mark, *copy);
+        let read = shape_tree(&mut doc, mark);
+        assert!(read.len() == 2 && read[0].inside.len() == 3 && read[0].inside[2].inside.len() == 1, "{read:?}");
+
+        let starts_with = nodes(&mut doc, DocRead::Children { node: copy });
+        let mut ops: Vec<DocOp> =
+            starts_with.iter().filter(|node| node.kind.starts_with("shape-")).map(|node| DocOp::Delete { node: node.node.into() }).collect();
+        rebuild(&read, copy.into(), &mut ops);
+        apply(&mut doc, "Set Shapes", ops).unwrap();
+        assert_eq!(shape_tree(&mut doc, copy), read, "the tree written from a read is the tree that was read");
+        assert_eq!(shape_tree(&mut doc, mark), read);
+    }
+
+    struct Stills;
+
+    impl crate::Importer for Stills {
+        fn probe(&self, path: &str) -> Result<effectcraft_project::Footage, String> {
+            use effectcraft_project::{Footage, FootageKind};
+            Ok(Footage { path: path.into(), kind: FootageKind::Still, width: 16, height: 16, has_video: true, ..Default::default() })
+        }
+    }
+
+    fn file_ref(path: &std::path::Path) -> DocValue {
+        use sha2::{Digest, Sha256};
+        let bytes = std::fs::read(path).unwrap();
+        DocValue::Struct(BTreeMap::from([
+            ("path".to_string(), text(path.to_str().unwrap())),
+            ("digest".to_string(), DocValue::Bytes(Sha256::digest(&bytes).to_vec())),
+            ("size".to_string(), DocValue::Int(i64::try_from(bytes.len()).unwrap())),
+        ]))
+    }
+
+    fn file_path(doc: &mut Doc, footage: NodeRef) -> Option<DocValue> {
+        match values(doc, footage, &["file"], None).pop() {
+            Some(Some(DocValue::Struct(mut file))) => file.remove("path"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn footage_is_imported_from_a_file_ref_and_replaced_in_one_undo_step() {
+        let mut doc = doc();
+        doc.s.importer = Some(std::sync::Arc::new(Stills));
+        let comp = doc.comp;
+        let dir = tempfile::tempdir().unwrap();
+        let (plate, retake) = (dir.path().join("plate.png"), dir.path().join("retake.png"));
+        std::fs::write(&plate, b"the first take").unwrap();
+        std::fs::write(&retake, b"the second take, longer").unwrap();
+        let steps = undo_steps(&doc);
+
+        let ops = vec![
+            create(motion::FOLDER, ROOT, vec![("name", text("Plates"))]),
+            create(motion::FOOTAGE, made(0), vec![("file", file_ref(&plate))]),
+            create(motion::LAYER, comp, vec![("kind", DocValue::Enum("footage".into())), ("source", DocValue::Node(Some(made(1))))]),
+        ];
+        let results = apply(&mut doc, "Import", ops).unwrap();
+        let [DocMade::Node(folder), DocMade::Node(footage), DocMade::Node(layer)] = results[..] else { panic!("{results:?}") };
+        assert_eq!(docs::kind_of(&doc.s.project, footage), Some(motion::FOOTAGE));
+        assert_eq!(parent_of(&mut doc, footage), Some(folder));
+        assert_eq!(file_path(&mut doc, footage), Some(text(plate.to_str().unwrap())));
+        assert_eq!(values(&mut doc, layer, &["source"], None), vec![Some(DocValue::Node(Some(footage.into())))]);
+        assert_eq!(undo_steps(&doc), steps + 1, "the folder, the import and the layer are one undo step");
+
+        apply(&mut doc, "Retake", vec![set(footage, "file", file_ref(&retake))]).unwrap();
+        assert_eq!(file_path(&mut doc, footage), Some(text(retake.to_str().unwrap())));
+        assert_eq!(values(&mut doc, layer, &["source"], None), vec![Some(DocValue::Node(Some(footage.into())))], "the layer shows the same item");
+        assert_eq!(undo_steps(&doc), steps + 2);
+        doc.s.execute("edit.undo", json!({})).unwrap();
+        assert_eq!(file_path(&mut doc, footage), Some(text(plate.to_str().unwrap())), "one undo brings the first file back");
+        doc.s.execute("edit.undo", json!({})).unwrap();
+        assert_eq!((docs::kind_of(&doc.s.project, footage), docs::kind_of(&doc.s.project, folder)), (None, None));
+    }
+
+    #[test]
+    fn a_file_ref_with_another_digest_refuses_the_edit() {
+        let mut doc = doc();
+        doc.s.importer = Some(std::sync::Arc::new(Stills));
+        let dir = tempfile::tempdir().unwrap();
+        let plate = dir.path().join("plate.png");
+        std::fs::write(&plate, b"the file the plugin was given").unwrap();
+        let picked = file_ref(&plate);
+        std::fs::write(&plate, b"another file under the same name").unwrap();
+        let before = (doc.s.project.clone(), undo_steps(&doc));
+
+        let ops = vec![create(motion::FOLDER, ROOT, vec![("name", text("Plates"))]), create(motion::FOOTAGE, made(0), vec![("file", picked.clone())])];
+        let refused = apply(&mut doc, "Import", ops).unwrap_err();
+        assert!(refused.starts_with("step 1:") && refused.contains("digest"), "{refused}");
+        assert!(std::sync::Arc::ptr_eq(&doc.s.project, &before.0), "the folder made before the refused import is gone with it");
+        assert_eq!(undo_steps(&doc), before.1);
+
+        std::fs::write(&plate, b"the file the plugin was given").unwrap();
+        let made_now = apply(&mut doc, "Import", vec![create(motion::FOOTAGE, ROOT, vec![("file", picked.clone())])]).unwrap();
+        let DocMade::Node(footage) = made_now[0] else { panic!("{made_now:?}") };
+        std::fs::write(&plate, b"changed again").unwrap();
+        assert!(apply(&mut doc, "Replace", vec![set(footage, "file", picked)]).is_err(), "a replacement is checked the same way");
+    }
 }
