@@ -13,8 +13,7 @@ pub fn set_locale(session: &mut Session, language: &str) {
         return;
     }
     craft_plugin_host::set_locale(&locale);
-    if let Err(error) = session.execute("plugin.reload", json!({}))
-    {
+    if let Err(error) = session.execute("plugin.reload", json!({})) {
         log::warn!("plug-ins were not restarted for the language {locale}: {error}");
     }
 }
