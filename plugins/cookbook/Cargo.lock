@@ -193,7 +193,7 @@ dependencies = [
 [[package]]
 name = "craft-ext-core"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=ca7d1f81fb5cd200a094ee6f199af0d095446870#ca7d1f81fb5cd200a094ee6f199af0d095446870"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=85982bbafa479eb0733e019fcd71c276dabb961c#85982bbafa479eb0733e019fcd71c276dabb961c"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -204,7 +204,7 @@ dependencies = [
 [[package]]
 name = "craft-ext-market"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=ca7d1f81fb5cd200a094ee6f199af0d095446870#ca7d1f81fb5cd200a094ee6f199af0d095446870"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=85982bbafa479eb0733e019fcd71c276dabb961c#85982bbafa479eb0733e019fcd71c276dabb961c"
 dependencies = [
  "craft-ext-core",
  "craft-ext-store",
@@ -216,7 +216,7 @@ dependencies = [
 [[package]]
 name = "craft-ext-store"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=ca7d1f81fb5cd200a094ee6f199af0d095446870#ca7d1f81fb5cd200a094ee6f199af0d095446870"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=85982bbafa479eb0733e019fcd71c276dabb961c#85982bbafa479eb0733e019fcd71c276dabb961c"
 dependencies = [
  "craft-ext-core",
  "craft-plugin",
@@ -231,7 +231,7 @@ dependencies = [
 [[package]]
 name = "craft-plugin"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=ca7d1f81fb5cd200a094ee6f199af0d095446870#ca7d1f81fb5cd200a094ee6f199af0d095446870"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=85982bbafa479eb0733e019fcd71c276dabb961c#85982bbafa479eb0733e019fcd71c276dabb961c"
 dependencies = [
  "semver",
  "serde",
@@ -241,7 +241,7 @@ dependencies = [
 [[package]]
 name = "craft-plugin-helper"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=ca7d1f81fb5cd200a094ee6f199af0d095446870#ca7d1f81fb5cd200a094ee6f199af0d095446870"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=85982bbafa479eb0733e019fcd71c276dabb961c#85982bbafa479eb0733e019fcd71c276dabb961c"
 dependencies = [
  "bytemuck",
  "craft-plugin",
@@ -258,7 +258,7 @@ dependencies = [
 [[package]]
 name = "craft-plugin-host"
 version = "0.1.0"
-source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=ca7d1f81fb5cd200a094ee6f199af0d095446870#ca7d1f81fb5cd200a094ee6f199af0d095446870"
+source = "git+https://github.com/arnav-hiwarkar/plugins-craft-extensions?rev=85982bbafa479eb0733e019fcd71c276dabb961c#85982bbafa479eb0733e019fcd71c276dabb961c"
 dependencies = [
  "bytemuck",
  "craft-ext-core",

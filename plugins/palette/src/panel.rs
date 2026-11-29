@@ -55,8 +55,6 @@ impl PalettePanel {
 
     fn run(&mut self, row: usize) {
         let Some(item) = self.shown.get(row).and_then(|at| self.items.get(*at)).cloned() else { return };
-        // A run that went through stays done whatever becomes of the recent list: shown as refused, it would be
-        // run a second time.
         match self.shared.targets().and_then(|targets| run::run(&item, &targets)) {
             Ok(done) => {
                 let kept = items::remember(&mut self.recent, &item);
