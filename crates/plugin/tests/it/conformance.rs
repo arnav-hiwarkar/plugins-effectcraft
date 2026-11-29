@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use craft_plugin::doc_core::{DocEdit, DocOp, DocValue, NodeRef, PropPath, Ref, Seg};
 use craft_plugin::{HookKind, HookReply, Invoke, RasterCx, Read, Trigger};
-use craft_plugin_adapter::conformance::{self, Case, Edit, Subject};
+use craft_plugin_adapter::conformance::{self, Edit, Subject};
 use craft_plugin_host::lifecycle::{AppAdapter, Loaded};
 use craft_plugin_host::{CoreCallHost, EffectSpec};
 use effectcraft_engine::Session;
@@ -405,16 +405,5 @@ fn effectcraft_passes_the_adapter_conformance_suite() {
     for failure in &failures {
         eprintln!("{:?}: {}", failure.case, failure.why);
     }
-    let kit_gap = |failure: &conformance::Failure| match failure.case {
-        Case::Hooks => failure.why.contains("did not ask AfterRender"),
-        Case::ClaimedProfiles => failure.why.contains("`file` names no file"),
-        _ => false,
-    };
-    let (gaps, unexpected): (Vec<_>, Vec<_>) = failures.iter().partition(|failure| kit_gap(failure));
-    assert!(unexpected.is_empty(), "{unexpected:?}");
-    assert_eq!(
-        gaps.len(),
-        2,
-        "the kit suite answers BeforeExport with a veto while it checks AfterRender, and asks `read-inputs` for a file param it lacks; when it no longer does, drop this: {gaps:?}"
-    );
+    assert!(failures.is_empty(), "{failures:?}");
 }
