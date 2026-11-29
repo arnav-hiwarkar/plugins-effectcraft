@@ -5691,7 +5691,9 @@ fn layer_context_menu(
     let caps = LayerMenuCaps { source: caps.source || any_source, ..caps };
     crate::widgets::context_menu(resp, |ui| {
         layer_menu(ui, &targets, caps, (&mut app.auto, "timeline.layerMenu"), actions);
-        if let Some(params) = crate::menus::plugin_context_section(ui, &app.session.plugin_items, PluginContext::Layers, Some(layer.id.0), &mut app.auto, "timeline.layerMenu") {
+        if let Some(params) =
+            crate::menus::plugin_context_section(ui, &app.session.plugin_items, PluginContext::Layers, Some(layer.id.0), &mut app.auto, "timeline.layerMenu")
+        {
             actions.push(("layer.select".into(), json!({"layers": targets})));
             actions.push(("plugin.run".into(), params));
         }

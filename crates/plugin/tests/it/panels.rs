@@ -602,11 +602,7 @@ fn a_held_panel_call_lets_wasm_overlay_and_tool_calls_pass_but_holds_every_call_
     }
     for (plugin, sandboxed, [overlay, tool, command], after) in arrivals {
         assert_eq!(after, [true; 3], "{plugin}: every call answers once the panel call is released");
-        assert_eq!(
-            (overlay, tool),
-            (sandboxed, sandboxed),
-            "{plugin}: a wasm plugin's lanes pass a held panel call and a helper serves one call at a time"
-        );
+        assert_eq!((overlay, tool), (sandboxed, sandboxed), "{plugin}: a wasm plugin's lanes pass a held panel call and a helper serves one call at a time");
         assert!(!command, "{plugin}: a command waits for the held panel call");
     }
 }
@@ -714,7 +710,10 @@ fn a_command_its_plugin_turned_off_is_marked_off_and_refused_by_name_until_turne
         "automation sees the state the menus show"
     );
     assert_eq!(app.run("app-act"), Err("Probe turned its command `Probe Action` off for now, so it did not run".into()));
-    assert_eq!(panels.command(&app.session, &id, "app-act", Default::default()), Err("Probe turned its command `Probe Action` off for now, so it did not run".into()));
+    assert_eq!(
+        panels.command(&app.session, &id, "app-act", Default::default()),
+        Err("Probe turned its command `Probe Action` off for now, so it did not run".into())
+    );
     assert_eq!(set(&mut app, &mut panels, false), (false, Some(true)));
     assert_eq!(app.run("app-act"), Ok(()));
 }

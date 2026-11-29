@@ -265,4 +265,3 @@ fn a_timer_runs_with_no_panel_open() {
     let ticks: f64 = recorded(&harness, "ticks.txt").unwrap().parse().unwrap();
     assert!(ticks <= elapsed / 0.1 + 1.0, "{ticks} runs in {elapsed} s of a 100 ms timer");
 }
-
