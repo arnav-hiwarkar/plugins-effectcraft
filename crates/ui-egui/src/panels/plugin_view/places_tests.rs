@@ -70,7 +70,10 @@ fn new_notes_opens_numbered_instances_beside_the_timeline_that_keep_their_own_te
     until(&mut harness, "the probe's notes panel registering", |h| {
         h.state().session.plugin_items.iter().any(|item| item.plugin == PROBE && item.id == "notes")
     });
-    let (one, two) = (PanelKind::plugin_instance(PROBE, "notes", "1"), PanelKind::plugin_instance(PROBE, "notes", "2"));
+    let (one, two) = (
+        PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", "1"),
+        PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", "2"),
+    );
     assert_eq!(open(&mut harness, json!({"plugin": PROBE, "panel": "notes"}))["instance"], "1");
     assert!(harness.state().ui.dock.group_of(one).contains(&PanelKind::Timeline), "a never-placed Bottom panel opens beside the Timeline");
     until(&mut harness, "note 1", |h| {
@@ -91,7 +94,7 @@ fn new_notes_opens_numbered_instances_beside_the_timeline_that_keep_their_own_te
     let titles: Vec<String> =
         super::instance_titles(harness.state()).into_iter().filter(|(kind, _)| [one, two].contains(kind)).map(|(_, title)| title).collect();
     assert_eq!(titles, ["Notes 1", "Notes 2"]);
-    let tab = harness.state().auto.find(&format!("panel.tab.{}", two.id())).map(|tab| tab.label.clone());
+    let tab = harness.state().auto.find(&format!("panel.tab.{}", two.id(&harness.state().ui.plugin_panels))).map(|tab| tab.label.clone());
     assert_eq!(tab.as_deref(), Some("Notes 2"), "the second tab is titled with its key");
     open(&mut harness, json!({"plugin": PROBE, "panel": "notes", "instance": "1"}));
     until(&mut harness, "note 1 raised with its own text", |h| shows(h, "note 1: milk"));
@@ -111,7 +114,7 @@ pub(super) fn fresh_note(harness: &mut Harness<'_, EffectcraftApp>, instance: &s
         return;
     }
     let ctx = harness.ctx.clone();
-    let kind = PanelKind::plugin_instance(PROBE, "notes", instance);
+    let kind = PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", instance);
     harness.state_mut().dock_command(&ctx, craft_behavior::dock::Action::close(kind)).unwrap();
     until(harness, "an earlier test's instance forgotten", |h| {
         !h.state().ui.plugin_instances.iter().any(|open| open.plugin == PROBE && open.panel == "notes" && open.instance == instance)
@@ -134,7 +137,7 @@ fn a_closed_notes_instance_is_forgotten_so_the_next_new_notes_starts_empty() {
     type_note(&mut harness, "1", "milk");
     until(&mut harness, "note 1 holding its text", |h| shows(h, "note 1: milk"));
     let ctx = harness.ctx.clone();
-    let one = PanelKind::plugin_instance(PROBE, "notes", "1");
+    let one = PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", "1");
     harness.state_mut().dock_command(&ctx, craft_behavior::dock::Action::close(one)).unwrap();
     until(&mut harness, "the instance forgotten", |h| !h.state().ui.plugin_instances.iter().any(|open| open.plugin == PROBE && open.panel == "notes"));
     assert_eq!(open(&mut harness, json!({"plugin": PROBE, "panel": "notes"}))["instance"], "1");
@@ -146,9 +149,11 @@ fn a_closed_notes_instance_is_forgotten_so_the_next_new_notes_starts_empty() {
 #[test]
 fn two_instance_keys_whose_dock_keys_would_fold_together_open_two_tabs_with_their_own_text() {
     let _notes = NOTES.lock().unwrap_or_else(|e| e.into_inner());
-    assert_eq!(serde_json::to_value(PanelKind::plugin_instance(PROBE, "notes", "k384")).unwrap(), "plugin.test.viewer-tool-ui.notes#k384");
-    assert_eq!(serde_json::to_value(PanelKind::plugin_instance(PROBE, "notes", "k608")).unwrap(), "plugin.test.viewer-tool-ui.notes#k608");
     let mut harness = harness(probe_session());
+    for key in ["k384", "k608"] {
+        let kind = PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", key);
+        assert_eq!(crate::dock::named(&kind, &harness.state().ui.plugin_panels), format!("plugin.test.viewer-tool-ui.notes#{key}"));
+    }
     until(&mut harness, "the probe's notes panel registering", |h| {
         h.state().session.plugin_items.iter().any(|item| item.plugin == PROBE && item.id == "notes")
     });
@@ -159,7 +164,10 @@ fn two_instance_keys_whose_dock_keys_would_fold_together_open_two_tabs_with_thei
     open(&mut harness, json!({"plugin": PROBE, "panel": "notes", "instance": "k608"}));
     note_shown(&mut harness, "k608");
     until(&mut harness, "the second note, empty", |h| shows(h, "note k608: "));
-    let kinds: Vec<PanelKind> = harness.state().ui.plugin_instances.iter().filter(|open| open.plugin == PROBE).map(|open| open.kind()).collect();
+    let ui = &harness.state().ui;
+    let named = |open: &crate::panels::plugin_view::PanelInstance| crate::dock::plugin_panel_name(&open.plugin, &open.panel, Some(&open.instance));
+    let kinds: Vec<PanelKind> =
+        ui.plugin_instances.iter().filter(|open| open.plugin == PROBE).filter_map(|open| PanelKind::find(&named(open), &ui.plugin_panels)).collect();
     assert_eq!(kinds.len(), 2);
     assert_ne!(kinds[0], kinds[1]);
     assert!(kinds.iter().all(|kind| harness.state().ui.dock.is_open(*kind)), "both tabs are open");
@@ -193,7 +201,7 @@ fn a_notes_instance_named_1_and_a_panel_named_notes_dot_1_keep_their_own_text_an
     });
     until(&mut harness, "the instance keeping its own text beside the dotted panel", |h| shows(h, "note 1: milk"));
     let ctx = harness.ctx.clone();
-    let one = PanelKind::plugin_instance(PROBE, "notes", "1");
+    let one = PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", "1");
     harness.state_mut().dock_command(&ctx, craft_behavior::dock::Action::close(one)).unwrap();
     until(&mut harness, "the instance forgotten", |h| !h.state().ui.plugin_instances.iter().any(|open| open.plugin == PROBE && open.panel == "notes"));
     let field = element(&harness, &dotted);
@@ -227,8 +235,8 @@ fn a_notes_instance_in_a_saved_workspace_keeps_its_title_and_text_after_switchin
     harness.state_mut().set_workspace("Default");
     harness.run_steps(4);
     harness.state_mut().set_workspace("Notes Desk");
-    let kind = PanelKind::plugin_instance(PROBE, "notes", "w1");
-    let tab = format!("panel.tab.{}", kind.id());
+    let kind = PanelKind::plugin_instance(&mut harness.state_mut().ui.plugin_panels, PROBE, "notes", "w1");
+    let tab = format!("panel.tab.{}", kind.id(&harness.state().ui.plugin_panels));
     until(&mut harness, "the note's tab back with its title", |h| h.state().auto.find(&tab).is_some_and(|tab| tab.label == "Notes w1"));
     note_shown(&mut harness, "w1");
     type_note(&mut harness, "w1", " and tea");

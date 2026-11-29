@@ -206,7 +206,7 @@ fn focused_panel_outline_is_painted_over_the_panel_bodies() {
         let mut rects = vec![];
         h.output().shapes.iter().for_each(|c| flatten(&c.shape, c.clip_rect, &mut rects));
         // The one-pixel, unfilled outline round the focused panel's frame.
-        let body = rect(&h, &format!("panel.{}", panel.id()));
+        let body = rect(&h, &format!("panel.{}", panel.id(&h.state().ui.plugin_panels)));
         let outlines: Vec<usize> = rects
             .iter()
             .enumerate()

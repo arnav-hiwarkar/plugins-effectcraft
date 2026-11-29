@@ -14,7 +14,7 @@ fn open_preview(comp: &str) -> Harness<'static, EffectcraftApp> {
     let mut session = probe_session();
     session.execute("layer.newSolid", json!({"name": "Red", "color": "#ff0000"})).unwrap();
     let mut harness = harness(session);
-    let preview = PanelKind::plugin(PROBE, "preview");
+    let preview = PanelKind::plugin(&mut harness.state_mut().ui.plugin_panels, PROBE, "preview");
     until(&mut harness, "the preview panel registering", |h| super::running_panel(h.state(), preview).is_some());
     let ctx = harness.ctx.clone();
     crate::menus::invoke(harness.state_mut(), &ctx, "window.pluginPanel", json!({"plugin": PROBE, "panel": "preview"})).unwrap();

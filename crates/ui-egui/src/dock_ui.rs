@@ -34,9 +34,9 @@ pub fn default_float_rect(screen: Rect) -> Rect {
 
 /// A panel named by its title or id ("Effect Controls", "EffectControls") or its serialized
 /// form (`{"Viewer": 2}`).
-fn panel_param(value: &Value) -> Result<PanelKind, String> {
+fn panel_param(value: &Value, slots: &mut dock::Slots) -> Result<PanelKind, String> {
     match value.as_str() {
-        Some(name) => PanelKind::from_name(name).ok_or(format!("unknown panel `{name}`")),
+        Some(name) => PanelKind::from_name(name, slots).ok_or(format!("unknown panel `{name}`")),
         None => serde_json::from_value::<PanelKind>(value.clone()).map_err(|_| "unknown `panel`".to_string()),
     }
 }
@@ -54,7 +54,7 @@ pub(crate) fn route(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, par
     match id {
         "window.dockAction" => Some((|| {
             let value = params.get("action").cloned().ok_or("missing docking action")?;
-            let action: Action<PanelKind> = serde_json::from_value(value).map_err(|error| format!("invalid docking action: {error}"))?;
+            let action: Action<PanelKind> = dock::slotted(value, &mut app.ui.plugin_panels).map_err(|error| format!("invalid docking action: {error}"))?;
             check_raw_action(&action)?;
             app.apply_dock(action)?;
             Ok(Value::Null)
@@ -62,12 +62,12 @@ pub(crate) fn route(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, par
         "ui.dock.reset" => {
             let name = app.ui.workspace.clone();
             app.set_workspace(&name);
-            Some(Ok(json!({"docking": app.ui.dock})))
+            Some(Ok(json!({"docking": dock::named(&app.ui.dock, &app.ui.plugin_panels)})))
         }
         "ui.dock" => Some((|| {
             let command = DockCommand::parse("ui.dock", params).map_err(|error| format!("invalid ui.dock params: {error}"))?;
             app.run_dock_command(ctx, command)?;
-            Ok(json!({"docking": app.ui.dock}))
+            Ok(json!({"docking": dock::named(&app.ui.dock, &app.ui.plugin_panels)}))
         })()),
         _ if DockCommand::IDS.contains(&id) => Some((|| {
             let mut params = if params.is_object() { params.clone() } else { json!({}) };
@@ -75,7 +75,7 @@ pub(crate) fn route(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, par
                 // EffectCraft's panel names ("Effect Controls") as well as the serialized ids.
                 for key in ["panel", "anchor", "before"] {
                     if let Some(name) = fields.get(key).and_then(Value::as_str) {
-                        let panel = PanelKind::from_name(name).ok_or(format!("unknown panel `{name}`"))?;
+                        let panel = PanelKind::from_name(name, &mut app.ui.plugin_panels).ok_or(format!("unknown panel `{name}`"))?;
                         fields.insert(key.into(), json!(panel));
                     }
                 }
@@ -85,7 +85,8 @@ pub(crate) fn route(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, par
             Ok(Value::Null)
         })()),
         "window.panelWindow" => Some((|| {
-            let panel = panel_param(params.get("panel").ok_or("panelWindow: need `panel`")?).map_err(|e| format!("panelWindow: {e}"))?;
+            let panel =
+                panel_param(params.get("panel").ok_or("panelWindow: need `panel`")?, &mut app.ui.plugin_panels).map_err(|e| format!("panelWindow: {e}"))?;
             let window = match params.get("window") {
                 None | Some(Value::Null) => None,
                 Some(value) => Some(value.as_bool().ok_or("panelWindow: `window` must be true or false")?),
@@ -263,7 +264,9 @@ impl EffectcraftApp {
             out.push((PanelKind::Properties, format!("{}: {}", crate::i18n::command_label("window.panel", "Properties"), l.name)));
         }
         for item in self.session.plugin_items.iter().filter(|item| item.panel && !item.multiple) {
-            out.push((PanelKind::plugin(&item.plugin, &item.id), item.title.clone()));
+            if let Some(panel) = PanelKind::find(&dock::plugin_panel_name(&item.plugin, &item.id, None), &self.ui.plugin_panels) {
+                out.push((panel, item.title.clone()));
+            }
         }
         out.extend(panels::plugin_view::instance_titles(self));
         out
@@ -332,7 +335,7 @@ impl EffectcraftApp {
                 let plugin =
                     panels::plugin_view::running_panel(self, panel).and_then(|item| effectcraft_plugin::panel_spec(&self.session, &item.plugin, &item.id));
                 SpecRow {
-                    panel: panel.id(),
+                    panel: panel.key(),
                     label: titles.iter().find(|(p, _)| *p == panel).map_or_else(|| Self::logical_label(panel), |(_, t)| t.clone()),
                     swatch: swatches.iter().find(|(p, _)| *p == panel).map(|(_, swatch)| swatch.map(rgba)),
                     float_size: plugin.as_ref().map(|spec| craft_plugin_ui::float_size(spec.size).into()),
@@ -349,7 +352,7 @@ impl EffectcraftApp {
     /// Draw panel `p`'s body in `rect`: register its automation region, put the Composition Navigator above an active
     /// viewer when a nested-comp flow exists, then call the panel's `show` and (for a viewer) the sketch overlay.
     fn panel_body(&mut self, ui: &mut egui::Ui, p: PanelKind, rect: Rect) {
-        self.auto.add(&format!("panel.{}", p.id()), rect, p.title());
+        self.auto.add(&format!("panel.{}", p.id(&self.ui.plugin_panels)), rect, p.title());
         let mut content = rect.shrink(1.0);
         let viewer = p == panels::viewers::active_panel(self);
         if viewer && !self.ui.start_screen && panels::precomp::has_flow(self) {
@@ -361,7 +364,10 @@ impl EffectcraftApp {
             content.min.y = nav.max.y;
         }
         let mut child = ui.new_child(
-            egui::UiBuilder::new().max_rect(content).id_salt(("panel", p.id())).ui_stack_info(egui::UiStackInfo::default().with_tag(crate::widgets::PANEL_TAG)),
+            egui::UiBuilder::new()
+                .max_rect(content)
+                .id_salt(("panel", p.key()))
+                .ui_stack_info(egui::UiStackInfo::default().with_tag(crate::widgets::PANEL_TAG)),
         );
         child.set_clip_rect(content.intersect(ui.clip_rect()));
         panels::show(self, &mut child, p, content);
@@ -487,8 +493,8 @@ impl EffectcraftApp {
                 if panels::effect_controls::set_lock(self, on) != on {
                     self.ui.status = crate::i18n::tr("Select a layer to lock Effect Controls").to_string();
                 }
-            } else if !self.ui.locked_tabs.remove(&p.id()) {
-                self.ui.locked_tabs.insert(p.id().to_string());
+            } else if !self.ui.locked_tabs.remove(&p.id(&self.ui.plugin_panels)) {
+                self.ui.locked_tabs.insert(p.id(&self.ui.plugin_panels));
             }
         }
         if let Some(open) = menu {
@@ -543,13 +549,13 @@ impl EffectcraftApp {
         let mut found = Vec::new();
         for source in sources {
             let entry = match &source.kind {
-                SourceKind::Tab(panel) => (format!("panel.tab.{}", panel.id()), title(panel)),
+                SourceKind::Tab(panel) => (format!("panel.tab.{}", panel.id(&self.ui.plugin_panels)), title(panel)),
                 SourceKind::Document(panel, document) => {
                     let name = self.session.project.item(effectcraft_engine::project::ItemId(*document)).map_or_else(String::new, |item| item.name.clone());
-                    (format!("panel.tab.{}.{document}", panel.id()), name)
+                    (format!("panel.tab.{}.{document}", panel.id(&self.ui.plugin_panels)), name)
                 }
-                SourceKind::GroupBar(panel) => (format!("panel.drag.{}", panel.id()), "Move panel group".into()),
-                SourceKind::Overflow(panel) => (format!("panel.overflow.{}", panel.id()), "More panels".into()),
+                SourceKind::GroupBar(panel) => (format!("panel.drag.{}", panel.id(&self.ui.plugin_panels)), "Move panel group".into()),
+                SourceKind::Overflow(panel) => (format!("panel.overflow.{}", panel.id(&self.ui.plugin_panels)), "More panels".into()),
                 SourceKind::WindowGrip(panel) => match window(panel) {
                     Some(index) => (format!("panel.float.{index}.move"), "Move floating panel".into()),
                     None => continue,
@@ -560,8 +566,8 @@ impl EffectcraftApp {
                     None => continue,
                 },
                 SourceKind::Divider(DividerKind::Split(path)) => (format!("dock.gutter.{}", path_id(path)), "gutter".into()),
-                SourceKind::Divider(DividerKind::Groups(panel)) => (format!("dock.gutter.group.{}", panel.id()), "gutter".into()),
-                SourceKind::Divider(DividerKind::ColumnEdge(panel)) => (format!("dock.column.{}", panel.id()), "gutter".into()),
+                SourceKind::Divider(DividerKind::Groups(panel)) => (format!("dock.gutter.group.{}", panel.id(&self.ui.plugin_panels)), "gutter".into()),
+                SourceKind::Divider(DividerKind::ColumnEdge(panel)) => (format!("dock.column.{}", panel.id(&self.ui.plugin_panels)), "gutter".into()),
                 _ => continue,
             };
             found.push((entry, source.rect, source.id));
@@ -664,7 +670,7 @@ struct DocRow {
 
 impl PanelSpecs<PanelKind> for DockSpecs {
     fn spec(&self, panel: &PanelKind) -> PanelSpec {
-        let id = panel.id();
+        let id = panel.key();
         let Some(row) = self.rows.iter().find(|row| row.panel == id) else { return PanelSpec::new(panel.title()).host_body() };
         // Every panel body is EffectCraft's own egui code: the dock runs it with the window's style.
         let mut spec = PanelSpec::new(row.label.clone()).host_body();
@@ -731,7 +737,7 @@ fn has_lock(panel: PanelKind) -> bool {
 fn is_locked(app: &EffectcraftApp, panel: PanelKind) -> bool {
     match panel {
         PanelKind::EffectControls => app.ui.effect_controls_lock.is_some(),
-        _ => app.ui.locked_tabs.contains(&panel.id()),
+        _ => app.ui.locked_tabs.contains(&panel.id(&app.ui.plugin_panels)),
     }
 }
 
@@ -799,15 +805,16 @@ impl DockPanels<PanelKind> for EffectPanels<'_> {
             let (slot, _) = ui.allocate_exact_size(vec2(LOCK_W, height), Sense::hover());
             let lock = Rect::from_center_size(slot.center(), vec2(14.0, 14.0));
             let locked = is_locked(self.app, active);
-            if dock::lock_button(ui, lock, active, locked, &t, &mut self.app.auto) {
+            let id = active.id(&self.app.ui.plugin_panels);
+            if dock::lock_button(ui, lock, &id, locked, &t, &mut self.app.auto) {
                 self.locks.push(active);
             }
         }
         let (slot, _) = ui.allocate_exact_size(vec2(MENU_W, height), Sense::hover());
         let rect = Rect::from_center_size(slot.center(), vec2(18.0, 18.0));
-        let response = ui.interact(rect, egui::Id::unique(("panel-menu-button", active.id())), Sense::click());
+        let response = ui.interact(rect, egui::Id::unique(("panel-menu-button", active.key())), Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), "panel menu"));
-        self.app.auto.add_response(&format!("panel.menu.{}", active.id()), &response, "panel menu");
+        self.app.auto.add_response(&format!("panel.menu.{}", active.id(&self.app.ui.plugin_panels)), &response, "panel menu");
         let color = if response.hovered() { t.tab_text_active } else { t.tab_text };
         icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), Icon::Hamburger, color);
         crate::widgets::focus_outline(ui, &response, &t);

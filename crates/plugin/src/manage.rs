@@ -135,6 +135,7 @@ pub struct Plugins {
     lifecycle: Lifecycle<Ec>,
     queue: Arc<AppQueue<Session>>,
     schemas: SchemaCache,
+    loaded_since_listed: std::sync::atomic::AtomicBool,
 }
 
 impl Plugins {
@@ -196,7 +197,7 @@ impl Plugins {
     fn at(store: StoreAt, safe_mode: bool, schemas: SchemaCache, effects: Arc<Effects>) -> Plugins {
         let lifecycle =
             Lifecycle::open(Ec { effects, ..Ec::new() }, Options { store, safe_mode, revocations: cached_revocations, poll_interval: POLL_INTERVAL });
-        Plugins { lifecycle, queue: AppQueue::new(), schemas }
+        Plugins { lifecycle, queue: AppQueue::new(), schemas, loaded_since_listed: Default::default() }
     }
 
     pub fn store_generation(&self) -> u64 {
@@ -205,7 +206,8 @@ impl Plugins {
 
     pub fn poll_store(&self, session: &mut Session) {
         let before = self.lifecycle.app().effects.snapshot();
-        if self.lifecycle.poll() != Changed::default() {
+        let loaded = self.loaded_since_listed.swap(false, std::sync::atomic::Ordering::AcqRel);
+        if self.lifecycle.poll() != Changed::default() || loaded {
             self.refresh_session(session, &before);
         }
     }
@@ -280,8 +282,11 @@ impl Plugins {
         self.lifecycle.uninstall(id).map(|_| ())
     }
 
+    /// Loads the plug-in in `dir` for this run. The session lists what it adds at its next [`pump`].
     pub fn load_for_session(&self, dir: &Path) -> Result<PluginInfo, String> {
-        self.lifecycle.load_for_session(dir).map(|(info, _)| info)
+        let (info, _) = self.lifecycle.load_for_session(dir)?;
+        self.loaded_since_listed.store(true, std::sync::atomic::Ordering::Release);
+        Ok(info)
     }
 
     pub fn reload(&self) {

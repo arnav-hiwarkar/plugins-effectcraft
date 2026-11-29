@@ -56,62 +56,76 @@ pub enum PanelKind {
     /// Window ▸ VR Comp Editor (our own panel).
     VrCompEditor,
     #[serde(untagged)]
-    Plugin(PanelId),
+    Plugin(#[serde(with = "slot_mark")] SlotId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PanelId(usize);
+pub use craft_plugin_adapter::{SlotId, Slots};
 
-#[derive(Default)]
-struct PanelIds {
-    by_name: std::collections::HashMap<&'static str, PanelId>,
-    names: Vec<&'static str>,
-}
+const SLOT_MARK: &str = "plugin-slot:";
 
-impl PanelId {
-    fn table() -> std::sync::MutexGuard<'static, PanelIds> {
-        static IDS: std::sync::LazyLock<std::sync::Mutex<PanelIds>> = std::sync::LazyLock::new(Default::default);
-        IDS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+mod slot_mark {
+    use serde::Deserialize;
+
+    use super::{SLOT_MARK, SlotId};
+
+    pub fn serialize<S: serde::Serializer>(slot: &SlotId, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&format!("{SLOT_MARK}{}", slot.0))
     }
 
-    fn intern(name: &str) -> Self {
-        let mut ids = Self::table();
-        if let Some(id) = ids.by_name.get(name) {
-            return *id;
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<SlotId, D::Error> {
+        let mark = String::deserialize(deserializer)?;
+        let slot = mark.strip_prefix(SLOT_MARK).and_then(|number| number.parse().ok());
+        slot.map(SlotId).ok_or_else(|| serde::de::Error::custom("a plug-in panel is read by its name, through `slots_for_names`"))
+    }
+}
+
+/// The slot of the plug-in panel a saved layout or an automation call names `plugin.<owner>.<item>`, opened when
+/// it is not open yet. A slot stays open for the run, so a panel the layout still places keeps its name.
+fn slot_named(slots: &mut Slots, name: &str) -> Option<SlotId> {
+    let (owner, item) = name.strip_prefix("plugin.")?.rsplit_once('.')?;
+    (!owner.is_empty() && !item.is_empty()).then(|| slots.open(owner, item))
+}
+
+fn each_text(value: &mut serde_json::Value, change: &mut dyn FnMut(&mut String)) {
+    match value {
+        serde_json::Value::String(text) => change(text),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|item| each_text(item, change)),
+        serde_json::Value::Object(fields) => fields.values_mut().for_each(|field| each_text(field, change)),
+        _ => {}
+    }
+}
+
+/// What `live` writes for automation or a file: itself, with each plug-in panel as its name.
+pub fn named<T: Serialize>(live: &T, slots: &Slots) -> serde_json::Value {
+    let mut value = serde_json::to_value(live).unwrap_or_default();
+    names_for_slots(&mut value, slots);
+    value
+}
+
+/// Reads what automation or a file wrote, where a plug-in panel is its name.
+pub fn slotted<T: serde::de::DeserializeOwned>(mut saved: serde_json::Value, slots: &mut Slots) -> serde_json::Result<T> {
+    slots_for_names(&mut saved, slots);
+    serde_json::from_value(saved)
+}
+
+/// Makes a layout as it was saved, where a plug-in panel is its name, ready to read: each name becomes the slot
+/// it has in `slots`, opened here when the panel was not open.
+pub fn slots_for_names(saved: &mut serde_json::Value, slots: &mut Slots) {
+    each_text(saved, &mut |text| {
+        if let Some(slot) = slot_named(slots, text) {
+            *text = format!("{SLOT_MARK}{}", slot.0);
         }
-        let name = Box::leak(name.to_owned().into_boxed_str());
-        let id = Self(ids.names.len());
-        ids.names.push(name);
-        ids.by_name.insert(name, id);
-        id
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        Self::table().names[self.0]
-    }
-
-    pub(crate) fn owner(self) -> Option<&'static str> {
-        let (owner, _) = self.name().strip_prefix("plugin.")?.rsplit_once('.')?;
-        (owner != "#legacy").then_some(owner)
-    }
-
-    fn parse(name: &str) -> Option<Self> {
-        let (owner, tail) = name.strip_prefix("plugin.")?.rsplit_once('.')?;
-        (!owner.is_empty() && !tail.is_empty()).then(|| Self::intern(name))
-    }
+    });
 }
 
-impl Serialize for PanelId {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name())
-    }
-}
-
-impl<'de> Deserialize<'de> for PanelId {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let name = String::deserialize(deserializer)?;
-        Self::parse(&name).ok_or_else(|| serde::de::Error::custom("invalid plugin panel id"))
-    }
+/// Makes a layout written from the running app ready to save: each plug-in panel's slot becomes its name, which
+/// is what another run reads.
+pub fn names_for_slots(live: &mut serde_json::Value, slots: &Slots) {
+    each_text(live, &mut |text| {
+        if let Some(slot) = text.strip_prefix(SLOT_MARK).and_then(|number| number.parse().ok()) {
+            *text = PanelKind::Plugin(SlotId(slot)).id(slots);
+        }
+    });
 }
 
 impl PanelKind {
@@ -192,31 +206,52 @@ impl PanelKind {
             PanelKind::Plugin(_) => "Plug-in Panel",
         }
     }
-    pub fn id(self) -> String {
+    /// The id automation, shortcuts and saved layouts name the panel by. A plug-in panel's is its name in `slots`.
+    pub fn id(self, slots: &Slots) -> String {
         match self {
-            Self::Plugin(id) => id.name().to_string(),
+            Self::Plugin(slot) => slots.get(slot).map_or_else(|| format!("plugin.#legacy.{}", slot.0), |slot| slot.name()),
             _ => format!("{self:?}"),
         }
     }
+    /// The plug-in that owns a plug-in panel; `None` for the app's own panels and for a panel no plug-in claims.
+    pub fn owner(self, slots: &Slots) -> Option<&str> {
+        let Self::Plugin(slot) = self else { return None };
+        slots.get(slot).map(|slot| slot.owner.as_str()).filter(|owner| *owner != "#legacy")
+    }
     /// The shortcut scope of the panel: an additional viewer is a Composition panel.
-    pub fn shortcut_scope(self) -> String {
+    pub fn shortcut_scope(self, slots: &Slots) -> String {
         match self {
-            PanelKind::Viewer(_) => PanelKind::Composition.id(),
-            p => p.id(),
+            PanelKind::Viewer(_) => PanelKind::Composition.id(slots),
+            p => p.id(slots),
         }
     }
-    pub fn from_name(s: &str) -> Option<PanelKind> {
-        if let Some(id) = PanelId::parse(s) {
-            return Some(Self::Plugin(id));
+    /// A stand-in for the panel that needs no slot table: the same for one panel through a run, and never saved.
+    pub fn key(self) -> String {
+        match self {
+            Self::Plugin(slot) => format!("{SLOT_MARK}{}", slot.0),
+            _ => format!("{self:?}"),
         }
+    }
+    /// The panel `s` names. A plug-in panel that has no slot yet gets one.
+    pub fn from_name(s: &str, slots: &mut Slots) -> Option<PanelKind> {
+        match slot_named(slots, s) {
+            Some(slot) => Some(Self::Plugin(slot)),
+            None => Self::built_in(s),
+        }
+    }
+    /// The panel `s` names, when it is one of the app's own or a plug-in panel that already has a slot.
+    pub fn find(s: &str, slots: &Slots) -> Option<PanelKind> {
+        slots.named(s).map(|slot| Self::Plugin(slot.id)).or_else(|| Self::built_in(s))
+    }
+    fn built_in(s: &str) -> Option<PanelKind> {
         let n = s.to_ascii_lowercase().replace([' ', '_', '-', '&'], "");
         Self::ALL.iter().copied().find(|p| format!("{p:?}").to_ascii_lowercase() == n || p.title().to_ascii_lowercase().replace([' ', '&', '-'], "") == n)
     }
-    pub fn plugin(plugin: &str, panel: &str) -> PanelKind {
-        Self::Plugin(PanelId::intern(&plugin_panel_name(plugin, panel, None)))
+    pub fn plugin(slots: &mut Slots, plugin: &str, panel: &str) -> PanelKind {
+        Self::Plugin(slots.open(plugin, &panel_item(panel, None)))
     }
-    pub fn plugin_instance(plugin: &str, panel: &str, instance: &str) -> PanelKind {
-        Self::Plugin(PanelId::intern(&plugin_panel_name(plugin, panel, Some(instance))))
+    pub fn plugin_instance(slots: &mut Slots, plugin: &str, panel: &str, instance: &str) -> PanelKind {
+        Self::Plugin(slots.open(plugin, &panel_item(panel, Some(instance))))
     }
     /// Window-menu shortcut.
     pub fn window_shortcut(self) -> Option<&'static str> {
@@ -241,13 +276,16 @@ impl PanelKind {
     }
 }
 
-pub(crate) fn plugin_panel_name(plugin: &str, panel: &str, instance: Option<&str>) -> String {
+fn panel_item(panel: &str, instance: Option<&str>) -> String {
     let escape = |segment: &str| segment.replace('%', "%25").replace('.', "%2E").replace('#', "%23");
-    let panel = escape(panel);
     match instance {
-        Some(instance) => format!("plugin.{plugin}.{panel}#{}", escape(instance)),
-        None => format!("plugin.{plugin}.{panel}"),
+        Some(instance) => format!("{}#{}", escape(panel), escape(instance)),
+        None => escape(panel),
     }
+}
+
+pub(crate) fn plugin_panel_name(plugin: &str, panel: &str, instance: Option<&str>) -> String {
+    format!("plugin.{plugin}.{}", panel_item(panel, instance))
 }
 
 /// The docked tree plus floating windows.
@@ -581,8 +619,8 @@ pub fn referenced_panels(workspace: &Workspace) -> Vec<PanelKind> {
 /// A panel lock button (Composition viewers and the Timeline keep their comp while locked,
 /// Effect Controls its layer): a closed padlock while locked, an open one while unlocked.
 /// Returns true when clicked. Automation: `panel.tab.<panel>.lock`.
-pub fn lock_button(ui: &mut egui::Ui, rect: Rect, panel: PanelKind, locked: bool, t: &Tokens, reg: &mut crate::automation::Registry) -> bool {
-    let resp = ui.interact(rect, egui::Id::unique(("tab-lock", panel.id())), Sense::click());
+pub fn lock_button(ui: &mut egui::Ui, rect: Rect, panel: &str, locked: bool, t: &Tokens, reg: &mut crate::automation::Registry) -> bool {
+    let resp = ui.interact(rect, egui::Id::unique(("tab-lock", panel)), Sense::click());
     let color = if locked {
         t.tab_text_active
     } else if resp.hovered() {
@@ -591,7 +629,7 @@ pub fn lock_button(ui: &mut egui::Ui, rect: Rect, panel: PanelKind, locked: bool
         t.text_faint
     };
     icons::paint(ui.painter(), rect.shrink(2.0), if locked { Icon::Lock } else { Icon::LockOpen }, color);
-    reg.add_response(&format!("panel.tab.{}.lock", panel.id()), &resp, if locked { "Unlock" } else { "Lock" });
+    reg.add_response(&format!("panel.tab.{panel}.lock"), &resp, if locked { "Unlock" } else { "Lock" });
     crate::widgets::focus_outline(ui, &resp, t);
     resp.clicked()
 }
@@ -614,16 +652,21 @@ mod tests {
 
     #[test]
     fn a_plugin_panel_keeps_its_id_across_runs_and_round_trips_by_name() {
-        let counter = PanelKind::plugin("test.probe", "counter");
-        assert_ne!(counter, PanelKind::plugin("test.probe", "graph"));
-        assert_ne!(counter, PanelKind::plugin("test.other", "counter"));
-        let notes = PanelKind::plugin_instance("test.probe", "notes", "1");
-        assert_ne!(notes, PanelKind::plugin_instance("test.probe", "notes", "2"));
-        assert_ne!(notes, PanelKind::plugin("test.probe", "notes"));
-        assert_eq!(PanelKind::from_name(&counter.id()), Some(counter));
-        assert_eq!(serde_json::to_value(counter).unwrap(), "plugin.test.probe.counter");
-        assert_eq!(serde_json::to_value(notes).unwrap(), "plugin.test.probe.notes#1");
-        assert_eq!(serde_json::from_value::<PanelKind>(serde_json::json!("plugin.test.probe.notes#1")).unwrap(), notes);
+        let mut slots = Slots::default();
+        let counter = PanelKind::plugin(&mut slots, "test.probe", "counter");
+        assert_ne!(counter, PanelKind::plugin(&mut slots, "test.probe", "graph"));
+        assert_ne!(counter, PanelKind::plugin(&mut slots, "test.other", "counter"));
+        let notes = PanelKind::plugin_instance(&mut slots, "test.probe", "notes", "1");
+        assert_ne!(notes, PanelKind::plugin_instance(&mut slots, "test.probe", "notes", "2"));
+        assert_ne!(notes, PanelKind::plugin(&mut slots, "test.probe", "notes"));
+        assert_eq!(PanelKind::from_name(&counter.id(&slots), &mut slots), Some(counter));
+        assert_eq!(named(&counter, &slots), "plugin.test.probe.counter");
+        assert_eq!(named(&notes, &slots), "plugin.test.probe.notes#1");
+        assert_eq!(slotted::<PanelKind>(serde_json::json!("plugin.test.probe.notes#1"), &mut slots).unwrap(), notes);
+        let mut another_run = Slots::default();
+        let first_there = PanelKind::plugin(&mut another_run, "test.other", "graph");
+        let read_there = slotted::<PanelKind>(named(&notes, &slots), &mut another_run).unwrap();
+        assert!(read_there != first_there && named(&read_there, &another_run) == "plugin.test.probe.notes#1");
     }
 
     /// Only the title changes: existing saved workspace layouts still deserialize.
@@ -632,7 +675,7 @@ mod tests {
         let panel: PanelKind = serde_json::from_str("\"LumetriScopes\"").unwrap();
         assert_eq!(panel, LumetriScopes);
         assert_eq!(panel.title(), "Video Scopes");
-        assert_eq!(panel.id(), "LumetriScopes");
+        assert_eq!(panel.id(&Slots::default()), "LumetriScopes");
         assert_eq!(serde_json::to_string(&panel).unwrap(), "\"LumetriScopes\"");
     }
 
