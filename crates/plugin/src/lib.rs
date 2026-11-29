@@ -12,9 +12,9 @@ pub mod viewer;
 
 pub use craft_plugin_host::ui;
 pub use craft_plugin_host::{ControlsReply, PickFile, Pixels, PluginImage, TaskState, TaskStatus};
-pub use effects::plugin_param;
+pub use effects::{HeldRender, plugin_param};
 pub use forms::{AskedForm, Values, answer_form, asked_form};
-pub use gate::{FilePicker, Job};
+pub use gate::{FilePicker, Job, SessionHost};
 pub use locale::set_locale;
 pub use manage::{
     APP_ID, APP_VERSION, DEFAULT_WAIT, Loaded, PluginInfo, PluginState, PluginTask, Plugins, app, cancel_task, end_run, image, install, install_shared,

@@ -140,6 +140,10 @@ impl Plugins {
         self.lifecycle.app().access()
     }
 
+    pub fn adapter(&self) -> &dyn AppAdapter {
+        self.lifecycle.app()
+    }
+
     pub(crate) fn clipboard(&self) -> Result<&dyn Clipboard, String> {
         self.lifecycle.app().clipboard.get().map(|clipboard| clipboard.as_ref()).ok_or_else(|| "this app has no clipboard".into())
     }
